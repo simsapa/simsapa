@@ -129,7 +129,7 @@ the tool's first and easy pass, so the DN/MN rules are not written twice.
    - `thai_royal`: 45 volumes, 19,697 pages;
    - `thai_mcu`: 45 volumes, 25,155 pages, with `header` / `footer` / `display` columns;
    - `thai_mbu`: 91 volumes, 62,380 pages; `volumn_orig` maps each to its 45-volume number (the column name's misspelling is in the source and is kept verbatim).
-2. Store the four `.sql.bz2` files unchanged in `bootstrap-assets-resources/thai-tipitaka/`, with a `README.md` that records:
+2. Keep the four `.sql.bz2` files unchanged in a clone of the upstream repo at `bootstrap-assets-resources/thai-tipitaka/D-tipitaka/` (read from `1.2/`), with a `README.md` in `thai-tipitaka/` that records:
    - the upstream URL and the pinned commit SHA;
    - the sha256 of each file.
 
@@ -276,7 +276,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 ### 4.3a Phases and the alignment tool
 
 18a. **Why a separate tool.** Phase 2 alignment needs many rounds of rule changes, overrides and report reading, and a full bootstrap per round is too slow for that. The `tipitaka-xml-parser` / `fragments.sqlite3` pattern fits: a tool writes an intermediate database, and the bootstrap reads it. `dhammapada-suttacentral/tools/` and `jataka-commentary-extract` are the smaller precedents.
-18b. **Where it lives.** A sibling project, `thai-tipitaka-aligner` (the name is open, §8 Q11), beside `tipitaka-xml-parser` in `simsapa-ng-project/`. It has its own `CLAUDE.md`, `tasks/` and tests.
+18b. **Where it lives.** `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (settled, §8 Q11), its own git repo. It has its own `CLAUDE.md`, `tasks/` and tests.
     - **Inputs:** the four dumps and `alignment-overrides.toml` in `bootstrap-assets-resources/thai-tipitaka/`; the SuttaCentral `sya` references and uid order from `sc-data`; the `/pli/ms` titles from the dist appdata (read only).
     - **Output:** `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-aligned.sqlite3`, plus the report (item 18).
     - The dumps are loaded into a temporary database in the tool's own temp folder, never in the dist folder.
@@ -598,5 +598,5 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 8. ~~Edition dropdown and `siam` twins.~~ Settled in review: Siam Rath gets its own checkbox only. The dropdown, `PaliEditionPreference`, the API's `pali_edition` values and `pali_edition_twins` are unchanged, and a `siam` record is never a twin (items 45–46).
 9. ~~Reclaiming space after removal.~~ Settled in review: `VACUUM` at the next start, behind a marker and a free-space check (item 29).
 10. ~~The commentary search option.~~ Settled in review: both commentary options cover every commentary, the Thai one included, and are relabelled "Commentaries in Search" / "Commentaries in Translations" (item 46b).
-11. **The alignment tool's name and home.** The proposal is `thai-tipitaka-aligner`, a sibling of `tipitaka-xml-parser`, with its own git repo (§4.3a item 18b). Alternatives: a second binary in `tipitaka-xml-parser`, or a folder under `bootstrap-assets-resources/thai-tipitaka/tools/` like `dhammapada-suttacentral/tools/`.
+11. ~~The alignment tool's name and home.~~ Settled: `thai-tipitaka-parser` in `bootstrap-assets-resources/thai-tipitaka/`, with its own git repo (§4.3a item 18b).
 12. **Release with DN and MN only?** Phase 1 can go out in a database release with only DN and MN, the checkbox describing what is included, or wait for some phase-2 collections. The bundle's description line (item 24) has to say which collections it holds either way. Maintainer's choice.

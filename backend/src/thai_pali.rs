@@ -1,15 +1,26 @@
 //! Pāli in Thai script (the Siam Rath edition) and its romanization.
 //!
-//! `thai_pali_to_roman()` is the one romanizer: the bootstrap uses it to match
-//! Siam Rath headings to SuttaCentral titles, and the app uses it before a DPD
-//! lookup of a word selected on a `/pli/siam` page. The stored text stays in
-//! Thai script. See docs/thai-tipitaka-bundle.md.
+//! `thai_pali_to_roman()` is the one romanizer: the alignment tool uses it to
+//! match Siam Rath headings to SuttaCentral titles, and the app uses it before
+//! a DPD lookup of a word selected on a `/pli/siam` page. The stored text stays
+//! in Thai script. See docs/thai-tipitaka-bundle.md.
+//!
+//! **This file must stay std-only.** The alignment tool
+//! (`bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser`) includes
+//! it with `#[path]`, so a `use crate::…` or a dependency here breaks that
+//! build. The tool has a test that compiles and runs it.
 //!
 //! The orthography (cross-checked with Aksharamukha's Thai Pāli scheme):
 //!
 //! - a consonant carries an inherent `a`;
 //! - `ฺ` (phinthu) is the virama: the consonant has no vowel;
 //! - `ํ` (nikkhahit) is `ṃ`, and `ึ` is `iṃ`;
+//! - the Thai marks `์` `ั` `ะ` and the tone marks are silent. The Siam Rath
+//!   text does not use them in Pāli spelling (it writes `ฺ` and `ํ`, never
+//!   `์` or `สังฆ`); in `pali_siam` they occur only as stray characters at
+//!   line ends, source defects that the alignment report lists;
+//! - `ฎ` is not mapped: it never occurs as a consonant in `pali_siam` (only
+//!   as such a stray line-end character), so it is kept as it is;
 //! - `อ` is the carrier of an initial vowel (`อิ` = `i`, `เอ` = `e`);
 //! - `เ` `โ` `ไ` are written before the syllable's onset, a conjunct onset
 //!   included (`เทฺว` = `dve`), and are read after it.
@@ -30,7 +41,7 @@ fn consonant(c: char) -> Option<&'static str> {
         'ญ' => "ñ",
         'ฏ' => "ṭ",
         'ฐ' => "ṭh",
-        'ฑ' | 'ฎ' => "ḍ",
+        'ฑ' => "ḍ",
         'ฒ' => "ḍh",
         'ณ' => "ṇ",
         'ต' => "t",
@@ -306,6 +317,17 @@ mod tests {
         // A stray pre-posed vowel or mark does not panic or vanish wholly.
         assert_eq!(thai_pali_to_roman("เ"), "e");
         assert_eq!(thai_pali_to_roman("ฺ"), "");
+    }
+
+    #[test]
+    fn test_thai_spelling_marks_and_stray_characters() {
+        // Thanthakhat and mai han-akat are silent; Siam Rath has them only
+        // as stray line-end characters.
+        assert_eq!(thai_pali_to_roman("นิกฺกฑฺฒติ์"), "nikkaḍḍhati");
+        assert_eq!(thai_pali_to_roman("เจวั"), "ceva");
+        assert_eq!(thai_pali_to_roman("ลาภิมฺหีติ้"), "lābhimhīti");
+        // Do chada is not a Pāli consonant in this edition: kept unchanged.
+        assert_eq!(thai_pali_to_roman("โสฎ"), "soฎ");
     }
 
     #[test]
