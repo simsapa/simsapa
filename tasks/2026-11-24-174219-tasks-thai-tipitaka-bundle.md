@@ -16,8 +16,8 @@ Source PRD: [2026-11-24-174219-prd---thai-tipitaka-bundle.md](./2026-11-24-17421
 
 ### Backend (`backend/`)
 
-- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle()`.
-- `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()` and `is_thai_script_pali_uid()`.
+- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`.
+- `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()`.
 - `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>`; new `check_vacuum_appdata()` and `vacuum_appdata_marker` path.
 - `cpp/gui.cpp` - Call `check_vacuum_appdata()` after `check_remove_lang_index_dirs()`.
 - `backend/src/search/tokenizer.rs` - Thai segmenter tokenizer; `th_seg1_*` analyzers; per-language analyzer set mapping.
@@ -106,15 +106,15 @@ Update the file after completing each sub-task, not just after completing an ent
 
 **Depends on:** nothing.
 
-- [ ] 1.0 Backend foundations: the bundle registry table and `thai_pali_to_roman()` (PRD §4.5 items 29, 31; §4.7 item 37; §4.8 item 42)
-  - [ ] 1.1 Read `docs/language-download-implementation.md`, `docs/fulltext-index-storage-and-file-locking.md` and `docs/sutta-navigation-tree.md` ("The m | a | t buttons").
-  - [ ] 1.2 Create `backend/src/sutta_bundles.rs` with `SuttaBundle`, `SUTTA_BUNDLES` and the derived helpers above; register it in `backend/src/lib.rs`.
-  - [ ] 1.3 `parse_index_folder_name()`: `"th"` → `("th", None)`, `"th.thai_tipitaka"` → `("th", Some("thai_tipitaka"))`; each part non-empty `[A-Za-z0-9_-]+`; refuse `..`, `/`, `\`, empty parts, a second `.`. Unit tests, including `../x` and `th..x`.
-  - [ ] 1.4 Unit tests for `index_folder_for_record()` (`("pli","siam")` → `pli.thai_tipitaka`, `("pli","ms")` → `pli`, `("th","royal")` → `th.thai_tipitaka`, `("th","dhiranando")` → `th`) and `same_bundle_family()` (`th/royal`~`th/mbu` true; `th/royal`~`pli/siam` false; `pli/siam`~`th/mbu` false; `en/sujato`~`pli/cst` false; `th/dhiranando`~`th/royal` false).
-  - [ ] 1.5 Create `backend/src/thai_pali.rs` with `thai_pali_to_roman()`: consonant table with inherent `a`; `ฺ` as virama; `ํ` → `ṃ`; `ญ` → `ñ`, retroflexes `ฏ ฐ ฑ ฒ ณ` → `ṭ ṭh ḍ ḍh ṇ`, `ฬ` → `ḷ`; independent vowels `อ`-based (`อ`, `อา`, `อิ`, `อี`, `อุ`, `อู`, `เอ`, `โอ`); dependent vowels `า ิ ี ุ ู` and pre-posed `เ` `โ` `ไ` (reorder before the consonant cluster they precede); Thai digits `๐–๙`. Cross-check the tables against Aksharamukha / `paliscript`.
-  - [ ] 1.6 Unit tests on a hand-made list (at least: `ปุถุชฺชโน` → `puthujjano`, `ปฏิจฺจสมุปฺปาโท`, `สํยุตฺต`, `พฺรหฺมชาล`, `เมตฺตา`, `ไตฺร`/edge cases, `๑๒๓` → `123`). The full heading test against `/pli/ms` titles is added in task 3 (it needs the data).
-  - [ ] 1.7 Add `is_thai_script_pali_uid(uid) -> bool` (`uid` ends with `/pli/siam`) in `thai_pali.rs`, with tests.
-  - [ ] 1.8 `cd backend && cargo test sutta_bundles thai_pali` passes; `make build -B` builds.
+- [x] 1.0 Backend foundations: the bundle registry table and `thai_pali_to_roman()` (PRD §4.5 items 29, 31; §4.7 item 37; §4.8 item 42)
+  - [x] 1.1 Read `docs/language-download-implementation.md`, `docs/fulltext-index-storage-and-file-locking.md` and `docs/sutta-navigation-tree.md` ("The m | a | t buttons").
+  - [x] 1.2 Create `backend/src/sutta_bundles.rs` with `SuttaBundle`, `SUTTA_BUNDLES` and the derived helpers above; register it in `backend/src/lib.rs`.
+  - [x] 1.3 `parse_index_folder_name()`: `"th"` → `("th", None)`, `"th.thai_tipitaka"` → `("th", Some("thai_tipitaka"))`; each part non-empty `[A-Za-z0-9_-]+`; refuse `..`, `/`, `\`, empty parts, a second `.`. Unit tests, including `../x` and `th..x`.
+  - [x] 1.4 Unit tests for `index_folder_for_record()` (`("pli","siam")` → `pli.thai_tipitaka`, `("pli","ms")` → `pli`, `("th","royal")` → `th.thai_tipitaka`, `("th","dhiranando")` → `th`) and `same_bundle_family()` (`th/royal`~`th/mbu` true; `th/royal`~`pli/siam` false; `pli/siam`~`th/mbu` false; `en/sujato`~`pli/cst` false; `th/dhiranando`~`th/royal` false).
+  - [x] 1.5 Create `backend/src/thai_pali.rs` with `thai_pali_to_roman()`: consonant table with inherent `a`; `ฺ` as virama; `ํ` → `ṃ`; `ญ` → `ñ`, retroflexes `ฏ ฐ ฑ ฒ ณ` → `ṭ ṭh ḍ ḍh ṇ`, `ฬ` → `ḷ`; independent vowels `อ`-based (`อ`, `อา`, `อิ`, `อี`, `อุ`, `อู`, `เอ`, `โอ`); dependent vowels `า ิ ี ุ ู` and pre-posed `เ` `โ` `ไ` (reorder before the consonant cluster they precede); Thai digits `๐–๙`. Cross-check the tables against Aksharamukha / `paliscript`.
+  - [x] 1.6 Unit tests on a hand-made list (at least: `ปุถุชฺชโน` → `puthujjano`, `ปฏิจฺจสมุปฺปาโท`, `สํยุตฺต`, `พฺรหฺมชาล`, `เมตฺตา`, `ไตฺร`/edge cases, `๑๒๓` → `123`). The full heading test against `/pli/ms` titles is added in task 3 (it needs the data).
+  - [x] 1.7 Add `is_thai_script_pali_uid(uid) -> bool` (`uid` ends with `/pli/siam`) in `thai_pali.rs`, with tests.
+  - [x] 1.8 `cd backend && cargo test sutta_bundles thai_pali` passes; `make build -B` builds.
 
 ### 2.0 Source data and D-tipitaka parsing
 
@@ -133,6 +133,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [ ] 2.4 Run `cd bootstrap_cli && cargo test test_full_bootstrap_sources -- --ignored`.
   - [ ] 2.5 Create `bootstrap_cli/src/bootstrap/thai_tipitaka.rs` (module skeleton, registered in `bootstrap/mod.rs`) with `load_dumps(dir, temp_db_path)`: stream `bzip2` decompression into the SQLite connection, statement by statement (a dump is MySQL-flavoured: check whether it needs light statement rewriting — quoting, `ENGINE=`, escaped quotes — and do it in the loader, not on disk).
   - [ ] 2.6 Inspect the loaded tables: column names, page/line markers, how `[n]`, `{n}`, footnote markers and footnote blocks look in each edition; record the observed patterns in a comment block at the top of the parser and in the feature doc draft.
+  - [ ] 2.6a Count the Thai spelling-style marks in `pali_siam`: `์` (thanthakhat), `ั` (mai han-akat, as in the `สังฆ` spelling), `ึ`, `ะ`, `ำ`, and `ฎ`. `thai_pali_to_roman()` follows the Siam Rath style (`ฺ` / `ํ`) and treats `์` and `ั` as silent, while Aksharamukha's "Sajjhaya" spelling reads `์` as a virama and `ัง` as `ังฺ`. If `์` or `ั` occur in Pāli text, adopt that handling (written from the behaviour, not ported: Aksharamukha is GPL/AGPL and Simsapa is Apache-2.0) and add tests; if `ฎ` never occurs, drop its mapping.
   - [ ] 2.7 Write `join_pages()` per volume (and per `volumn_orig` for Mahamakut), keeping a page index per block for the report.
   - [ ] 2.8 Write `normalize_layout()`: line-break hyphen joining (`ของ-\nพระอริยะ` → `ของพระอริยะ`), collapse space runs, keep single spaces.
   - [ ] 2.9 Write `parse_blocks()`: headings, `[n]` paragraphs (Siam Rath, Royal, Mahamakut), `{n}` + `[n]` for MCU (`{n}` = Siam Rath number, `[n]` = MCU's own), Thai → Arabic digits for the numbers only.
@@ -168,7 +169,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [ ] 3.7 Implement the acceptance checks and the per-collection threshold config (a `const` table in the step, maintainer-editable); drop failing collections with a warning.
   - [ ] 3.8 Write the report: `dist/…/thai-tipitaka-alignment-report.md` and `thai-tipitaka-alignment-report.tsv`, with per edition × collection counts (by `sya`, title/order, override, range, left out), every `Disagreement`, unclassified Mahamakut paragraphs and multi-unit commentary sections (filled by task 4).
   - [ ] 3.9 Ignored regression test against the real dumps (§4.3 item 15): for each `*_reference.json`, first `sya<vol>.<n>`, check paragraph `n` exists in the edition's volume; assert the measured counts (Royal 4,274 / MCU 4,192 / Mahamakut 4,157 / Siam Rath 4,273 of 4,640). Run capped.
-  - [ ] 3.10 Ignored test: `thai_pali_to_roman()` of every Siam Rath heading that aligned by `sya` matches its `/pli/ms` title (report the mismatch list; fix the romanizer, not the data).
+  - [ ] 3.10 Ignored test: `thai_pali_to_roman()` of every Siam Rath heading that aligned by `sya` matches its `/pli/ms` title (report the mismatch list; fix the romanizer, not the data). Also convert each heading with `vidyut-lipi` (MIT; `Scheme::Thai` → `Scheme::Iast`), added to `bootstrap_cli` (or `backend`) as a **dev-dependency only**, never shipped (it pulls in `clap` and `wasm-bindgen`). Report every heading where the two romanizers disagree beside the `/pli/ms` mismatches. Its Thai tests are Sanskrit-only, so a disagreement is a lead to check, not a verdict.
   - [ ] 3.11 Unit tests on fixtures for 3.2–3.5 (a two-sutta volume, a disagreement, a shared paragraph, an override).
 
 ### 4.0 Record building

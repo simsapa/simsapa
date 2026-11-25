@@ -1,0 +1,188 @@
+//! Sutta bundles: optional downloads that come with a language selection.
+//!
+//! A bundle (the Thai Tipiṭaka) is linked to one language (`th`): selecting
+//! the language downloads the bundle too, and removing the language removes
+//! it. A bundle can hold records of more than one language (the Thai
+//! translations and the Siam Rath Pāli in Thai script), and ships its own
+//! fulltext index folders, `index/suttas/<lang>.<bundle>/`, beside the
+//! language's own `index/suttas/<lang>/`.
+//!
+//! `SUTTA_BUNDLES` is the only place the bundle's facts are written. Removal,
+//! the index folder of a record, and the related-text source preference all
+//! read it. See docs/thai-tipitaka-bundle.md.
+
+pub struct SuttaBundle {
+    /// The bundle code, used in the archive name (`suttas_bundle_<code>`) and
+    /// in the index folder names (`<lang>.<code>`).
+    pub code: &'static str,
+    /// The language whose selection brings the bundle.
+    pub language: &'static str,
+    /// The `(language, source_uid)` pairs of the bundle's records.
+    pub sources: &'static [(&'static str, &'static str)],
+}
+
+pub const SUTTA_BUNDLES: &[SuttaBundle] = &[SuttaBundle {
+    code: "thai_tipitaka",
+    language: "th",
+    sources: &[("pli", "siam"), ("th", "royal"), ("th", "mcu"), ("th", "mbu")],
+}];
+
+/// The bundle that selecting `lang` brings with it.
+pub fn bundle_for_language(lang: &str) -> Option<&'static SuttaBundle> {
+    SUTTA_BUNDLES.iter().find(|b| b.language == lang)
+}
+
+/// The bundle with this code.
+pub fn bundle_by_code(code: &str) -> Option<&'static SuttaBundle> {
+    SUTTA_BUNDLES.iter().find(|b| b.code == code)
+}
+
+/// The bundle that holds records of this language and source.
+pub fn bundle_for_source(language: &str, source_uid: &str) -> Option<&'static SuttaBundle> {
+    SUTTA_BUNDLES
+        .iter()
+        .find(|b| b.sources.iter().any(|&(l, s)| l == language && s == source_uid))
+}
+
+/// Whether records of this language and source belong to a bundle.
+pub fn is_bundle_source(language: &str, source_uid: &str) -> bool {
+    bundle_for_source(language, source_uid).is_some()
+}
+
+impl SuttaBundle {
+    /// The distinct languages of the bundle's records, in table order.
+    pub fn languages(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for &(l, _) in self.sources {
+            if !out.contains(&l) {
+                out.push(l);
+            }
+        }
+        out
+    }
+
+    /// The bundle's sources for one language.
+    pub fn sources_for_language(&self, lang: &str) -> Vec<&'static str> {
+        self.sources.iter().filter(|&&(l, _)| l == lang).map(|&(_, s)| s).collect()
+    }
+
+    /// The bundle's index folder names, one per language of its records
+    /// (`th.thai_tipitaka`, `pli.thai_tipitaka`).
+    pub fn index_folders(&self) -> Vec<String> {
+        self.languages().into_iter().map(|l| bundle_index_folder(self, l)).collect()
+    }
+}
+
+/// The index folder of a bundle's records of one language: `<lang>.<code>`.
+pub fn bundle_index_folder(bundle: &SuttaBundle, lang: &str) -> String {
+    format!("{}.{}", lang, bundle.code)
+}
+
+/// The `index/suttas/` folder a record is indexed in: its bundle's folder when
+/// its source belongs to a bundle, else the language's own folder. Each record
+/// is in exactly one folder.
+pub fn index_folder_for_record(language: &str, source_uid: &str) -> String {
+    match bundle_for_source(language, source_uid) {
+        Some(b) => bundle_index_folder(b, language),
+        None => language.to_string(),
+    }
+}
+
+/// Whether two `<lang>/<source>` pairs (`th/royal`, `th/mbu`) are of the same
+/// language and both belong to one bundle. Used by the related-text source
+/// preference: from `mn1/th/royal` the Thai commentary `mn1.att/th/mbu`
+/// ranks above the Pāli one. The language condition keeps `pli/siam` out of
+/// the Thai family, so from `mn1/pli/siam` the Pāli commentary still wins.
+pub fn same_bundle_family(lang_source_a: &str, lang_source_b: &str) -> bool {
+    let (Some((la, sa)), Some((lb, sb))) =
+        (lang_source_a.split_once('/'), lang_source_b.split_once('/'))
+    else {
+        return false;
+    };
+    if la != lb {
+        return false;
+    }
+    match (bundle_for_source(la, sa), bundle_for_source(lb, sb)) {
+        (Some(a), Some(b)) => a.code == b.code,
+        _ => false,
+    }
+}
+
+fn is_folder_name_part(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Parse an `index/suttas/` folder name: `th` → `("th", None)`,
+/// `th.thai_tipitaka` → `("th", Some("thai_tipitaka"))`. Each part is a
+/// non-empty `[A-Za-z0-9_-]+`, so a name from a marker file can never reach
+/// outside `index/suttas/` (`..`, `/`, `\` and empty parts are refused).
+pub fn parse_index_folder_name(name: &str) -> Option<(&str, Option<&str>)> {
+    match name.split_once('.') {
+        None => is_folder_name_part(name).then_some((name, None)),
+        Some((lang, bundle)) => {
+            (is_folder_name_part(lang) && is_folder_name_part(bundle)).then_some((lang, Some(bundle)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_index_folder_name() {
+        assert_eq!(parse_index_folder_name("th"), Some(("th", None)));
+        assert_eq!(parse_index_folder_name("pli"), Some(("pli", None)));
+        assert_eq!(parse_index_folder_name("zh-hant"), Some(("zh-hant", None)));
+        assert_eq!(
+            parse_index_folder_name("th.thai_tipitaka"),
+            Some(("th", Some("thai_tipitaka")))
+        );
+        for bad in ["", ".", "..", "../x", "th..x", "th.", ".th", "a/b", "a\\b", "th.a.b", "th/x.y", "th x", "ไทย"] {
+            assert_eq!(parse_index_folder_name(bad), None, "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn test_index_folder_for_record() {
+        assert_eq!(index_folder_for_record("pli", "siam"), "pli.thai_tipitaka");
+        assert_eq!(index_folder_for_record("pli", "ms"), "pli");
+        assert_eq!(index_folder_for_record("pli", "cst"), "pli");
+        assert_eq!(index_folder_for_record("th", "royal"), "th.thai_tipitaka");
+        assert_eq!(index_folder_for_record("th", "mcu"), "th.thai_tipitaka");
+        assert_eq!(index_folder_for_record("th", "mbu"), "th.thai_tipitaka");
+        assert_eq!(index_folder_for_record("th", "dhiranando"), "th");
+        // A bundle source under another language is not the bundle's.
+        assert_eq!(index_folder_for_record("en", "royal"), "en");
+    }
+
+    #[test]
+    fn test_same_bundle_family() {
+        assert!(same_bundle_family("th/royal", "th/mbu"));
+        assert!(same_bundle_family("th/mcu", "th/royal"));
+        assert!(!same_bundle_family("th/royal", "pli/siam"));
+        assert!(!same_bundle_family("pli/siam", "th/mbu"));
+        assert!(!same_bundle_family("en/sujato", "pli/cst"));
+        assert!(!same_bundle_family("th/dhiranando", "th/royal"));
+        assert!(!same_bundle_family("th", "th/royal"));
+    }
+
+    #[test]
+    fn test_bundle_lookups() {
+        let b = bundle_for_language("th").expect("th has a bundle");
+        assert_eq!(b.code, "thai_tipitaka");
+        assert!(bundle_for_language("pli").is_none());
+        assert!(bundle_for_language("en").is_none());
+        assert_eq!(bundle_by_code("thai_tipitaka").map(|b| b.language), Some("th"));
+        assert_eq!(b.languages(), vec!["pli", "th"]);
+        assert_eq!(b.sources_for_language("th"), vec!["royal", "mcu", "mbu"]);
+        assert_eq!(b.sources_for_language("pli"), vec!["siam"]);
+        assert_eq!(b.index_folders(), vec!["pli.thai_tipitaka", "th.thai_tipitaka"]);
+        assert!(is_bundle_source("pli", "siam"));
+        assert!(!is_bundle_source("pli", "ms"));
+        // Every folder name the registry produces parses back.
+        for f in b.index_folders() {
+            assert!(parse_index_folder_name(&f).is_some());
+        }
+    }
+}

@@ -13,6 +13,8 @@ pub mod query_task;
 pub mod cst_files;
 pub mod opentipitaka;
 pub mod pali_edition;
+pub mod sutta_bundles;
+pub mod thai_pali;
 pub mod sutta_uid_renames;
 pub mod footnotes;
 pub mod fulltext_status;
