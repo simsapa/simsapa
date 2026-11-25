@@ -107,6 +107,18 @@ describe("column_bar helpers", () => {
     expect(cb.option_text(opt("an5.91-100/pli/ms"))).toBe("Pāli (ms)");
   });
 
+  test("option_text labels the Thai Tipiṭaka records", () => {
+    const opt = (uid: string) => cb.to_option({
+      item_uid: uid, language: uid.split("/")[1], author: uid.split("/")[2],
+    });
+    expect(cb.option_text(opt("mn1/pli/siam"))).toBe("Pāli (siam)");
+    expect(cb.option_text(opt("mn1/th/royal"))).toBe("royal (th)");
+    expect(cb.option_text(opt("mn1/th/mcu"))).toBe("mcu (th)");
+    expect(cb.option_text(opt("mn1/th/mbu"))).toBe("mbu (th)");
+    expect(cb.option_text(opt("mn1.att/th/mbu"))).toBe("mbu (th, comm)");
+    expect(cb.option_text(opt("an1.1-10.att/th/mbu"))).toBe("mbu (th, comm)");
+  });
+
   test("next_unshown suggests the Pāli first, then unshown translations in order", () => {
     expect(cb.next_unshown(options, ["mn1/en/sujato"], "sidebyside")!.uid).toBe("mn1/pli/ms");
     expect(cb.next_unshown(options, ["mn1/en/sujato", "mn1/pli/ms"], "sidebyside")!.uid).toBe("mn1/en/bodhi");

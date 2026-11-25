@@ -3292,6 +3292,13 @@ body.lang-th h1, body.lang-th h2, body.lang-th h3, body.lang-th h4, body.lang-th
   font-family: "Sarabun", sans-serif;
 }
 
+.suttacentral.thai-tipitaka {
+  font-family: "Sarabun", sans-serif;
+}
+.suttacentral.thai-tipitaka header h1, .suttacentral.thai-tipitaka header ul li, .suttacentral.thai-tipitaka h1, .suttacentral.thai-tipitaka h2, .suttacentral.thai-tipitaka h3, .suttacentral.thai-tipitaka h4, .suttacentral.thai-tipitaka h5, .suttacentral.thai-tipitaka h6 {
+  font-family: "Sarabun", sans-serif;
+}
+
 a.sutta-link {
   text-decoration: none;
   border-bottom: 1px dashed black;

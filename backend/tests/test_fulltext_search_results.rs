@@ -271,3 +271,36 @@ fn test_sort_translations_groups_commentaries_with_their_translator() {
         ],
     );
 }
+
+/// The Siam Rath Pāli (`/pli/siam`) sorts after the `ms` and `cst` records of
+/// its kind, and the Thai Tipiṭaka translations sort with the other Thai ones.
+#[test]
+fn test_sort_translations_places_the_thai_tipitaka_records() {
+    let input = vec![
+        make_sutta(1, "mn1.att/th/mbu",  "th",  "MN 1 Mbu comm"),
+        make_sutta(2, "mn1/pli/siam",    "pli", "MN 1 Siam"),
+        make_sutta(3, "mn1/th/royal",    "th",  "MN 1 Royal"),
+        make_sutta(4, "mn1.att/pli/cst", "pli", "MN 1 Att CST"),
+        make_sutta(5, "mn1/pli/cst",     "pli", "MN 1 CST"),
+        make_sutta(6, "mn1/th/mbu",      "th",  "MN 1 Mbu"),
+        make_sutta(7, "mn1/pli/ms",      "pli", "MN 1 MS"),
+        make_sutta(8, "mn1/th/mcu",      "th",  "MN 1 Mcu"),
+    ];
+
+    let sorted = sort_translations(input);
+    let uids: Vec<&str> = sorted.iter().map(|s| s.uid.as_str()).collect();
+
+    assert_eq!(
+        uids,
+        vec![
+            "mn1/pli/ms",
+            "mn1/pli/cst",
+            "mn1/pli/siam",
+            "mn1.att/pli/cst",
+            "mn1/th/mbu",
+            "mn1.att/th/mbu",
+            "mn1/th/mcu",
+            "mn1/th/royal",
+        ],
+    );
+}

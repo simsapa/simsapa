@@ -675,6 +675,14 @@ The CST family is a uid ending in `/pli/cst` or `/en/opentipitaka`
 is in the family, or all are, with one base (`mn1.att/en/opentipitaka` does not
 align with `mn1/pli/cst`).
 
+A bundle's records are a third family (`text_family()`, by
+`sutta_bundles::bundle_for_source()`), across the bundle's languages: the Thai
+Tipiṭaka's `mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu` and `mn1/th/mbu` share
+the Siam Rath paragraph numbers, not SuttaCentral's or CST's segment keys. They
+align only with each other, on one base. They have no `content_json` today, so
+they always take the block fallback. The SuttaCentral Thai translations
+(`/th/dhiranando`) stay in the SuttaCentral family.
+
 > **Trap: the opened uid is a member even when it is not a column.** The aligned
 > view uses the *opened* text's template, and the column bar can remove or
 > replace the opened text. Opening `mn1/en/sujato` and showing `mn1/pli/cst` +
@@ -695,6 +703,8 @@ uses this function too:
 `default_english_for_pali` picks the column:
 
 - a `/pli/cst` text takes `<base>/en/opentipitaka`, and nothing else;
+- a Siam Rath text (`/pli/siam`) takes `<base>/th/royal`, the translation of
+  its own edition, when it is installed, and otherwise the English as below;
 - any other Pāli text takes Sujato's segmented English; without it, in
   `sort_suttas` order and leaving out `opentipitaka`, the first segmented
   English imported from SuttaCentral (`source_info` NULL), then any other

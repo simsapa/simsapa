@@ -452,7 +452,11 @@ The kind the tab already shows is pressed and does nothing: `text_kind_of_uid()`
 which also reads a division record's kind from its file name
 (`abh01a.att0.xml` is an aṭṭhakathā; an `.nrf` division is none of the three).
 Among several matches the same language and source as the opened record wins,
-then `pli/cst`, `pli/ms`, any Pāli record, and the lowest span.
+then another source of the same bundle and language (`same_bundle_family()`:
+from `mn1/th/royal`, the Thai commentary `mn1.att/th/mbu`), then `pli/cst`,
+`pli/ms`, any Roman-script Pāli record, and the lowest span. The Siam Rath
+`pli/siam` is Thai script, so it ranks with the other languages, and from
+`mn1/pli/siam` the **a** button opens `mn1.att/pli/cst`.
 
 **Which commentaries CST has at all** comes from `CST_COLLECTIONS` in
 `backend/src/cst_files.rs`: each SuttaCentral collection (`dhp`, `tha-ap`,

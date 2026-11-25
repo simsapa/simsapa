@@ -1721,7 +1721,16 @@ pub fn sort_suttas(res: Vec<Sutta>) -> Vec<Sutta> {
         (start.is_none(), start)
     };
     results.sort_by_cached_key(|s| (range_start(s), s.uid.clone()));
-    pli_others.sort_by_cached_key(|s| (sorts_as_commentary(&s.uid), numbered_first(s), s.uid.clone()));
+    // The Siam Rath edition (`/pli/siam`, Thai script) follows the CST records
+    // of its kind.
+    pli_others.sort_by_cached_key(|s| {
+        (
+            sorts_as_commentary(&s.uid),
+            crate::thai_pali::is_thai_script_pali_uid(&s.uid),
+            numbered_first(s),
+            s.uid.clone(),
+        )
+    });
     // Sort non-pli by language, with the AI English after the human translations
     // and its commentaries after its mūla records, then by sutta number and uid.
     remaining.sort_by_cached_key(|s| {

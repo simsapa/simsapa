@@ -144,6 +144,15 @@ body.lang-th
   h1, h2, h3, h4, h5, h6
     font-family: "Sarabun", sans-serif
 
+// The Thai Tipiṭaka records, in every column. The Siam Rath Pāli
+// (`/pli/siam`) is Thai script under a `lang-pli` body, so `body.lang-th`
+// does not reach it. The selectors outrank the `.suttacentral header` fonts.
+.suttacentral.thai-tipitaka
+  font-family: "Sarabun", sans-serif
+
+  header h1, header ul li, h1, h2, h3, h4, h5, h6
+    font-family: "Sarabun", sans-serif
+
 // Sutta link styling
 a.sutta-link
   text-decoration: none

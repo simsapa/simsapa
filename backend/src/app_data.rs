@@ -327,7 +327,8 @@ impl AppData {
     /// before `…/en/sujato` by uid (SuttaCentral's Suddhāso, suttas-core's Bodhi
     /// or PTS translators, Munindo, Nyanadipa) do not displace Sujato's. A
     /// column that cannot be shown is handled like a requested one: dropped in
-    /// Lines, a block in Columns.
+    /// Lines, a block in Columns. A Siam Rath text (`/pli/siam`) takes
+    /// `<base>/th/royal` when it exists, else the English as above.
     ///
     /// Reads uids over an indexed range, never the full rows. All of these have
     /// one base and one language, so uid order is `sort_suttas()` order.
@@ -339,6 +340,22 @@ impl AppData {
         let db_conn = &mut self.dbm.appdata.get_conn().expect("No appdata conn");
 
         let base = uid_base(&sutta.uid);
+
+        // Siam Rath Pāli is read beside the Royal Thai translation of the same
+        // edition (same paragraph numbers), when it is installed.
+        if crate::thai_pali::is_thai_script_pali_uid(&sutta.uid) {
+            let royal_uid = format!("{}/th/royal", base);
+            let royal: Option<String> = suttas
+                .filter(uid.eq(&royal_uid))
+                .select(uid)
+                .first(db_conn)
+                .optional()
+                .context("Database query failed for the Royal Thai of a Siam Rath text")?;
+            if royal.is_some() {
+                return Ok(royal);
+            }
+        }
+
         let english: Vec<(String, Option<bool>, Option<String>)> = suttas
             .filter(uid.ge(format!("{}/en/", base)))
             .filter(uid.lt(format!("{}/en0", base)))

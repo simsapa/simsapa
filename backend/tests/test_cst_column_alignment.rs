@@ -48,8 +48,13 @@ const HTML_ENGLISH_ONLY: &str = "dummy-mn2/en/bodhi";
 const PALI_MS_NO_ENGLISH: &str = "dummy-mn3/pli/ms";
 const PALI_MS_AI_ENGLISH: &str = "dummy-mn4/pli/ms";
 const AI_ENGLISH_ONLY: &str = "dummy-mn4/en/opentipitaka";
+const PALI_SIAM: &str = "dummy-mn5/pli/siam";
+const ROYAL_THAI: &str = "dummy-mn5/th/royal";
+const SIAM_ENGLISH: &str = "dummy-mn5/en/bodhi";
+const PALI_SIAM_NO_ROYAL: &str = "dummy-mn6/pli/siam";
+const SIAM_NO_ROYAL_ENGLISH: &str = "dummy-mn6/en/bodhi";
 
-const ALL_UIDS: [&str; 18] = [
+const ALL_UIDS: [&str; 23] = [
     PALI_CST,
     ENGLISH_OT,
     COMMENTARY_ENGLISH_OT,
@@ -68,6 +73,11 @@ const ALL_UIDS: [&str; 18] = [
     PALI_MS_NO_ENGLISH,
     PALI_MS_AI_ENGLISH,
     AI_ENGLISH_ONLY,
+    PALI_SIAM,
+    ROYAL_THAI,
+    SIAM_ENGLISH,
+    PALI_SIAM_NO_ROYAL,
+    SIAM_NO_ROYAL_ENGLISH,
 ];
 
 fn delete_fixture() {
@@ -163,6 +173,12 @@ fn set_up() -> Fixture {
     insert_text(PALI_MS_NO_ENGLISH, "pli", "ms", Some(&segmented_json(["ms-one", "ms-two"])), Some(sc_tmpl), None);
     insert_text(PALI_MS_AI_ENGLISH, "pli", "ms", Some(&segmented_json(["ms-one", "ms-two"])), Some(sc_tmpl), None);
     insert_text(AI_ENGLISH_ONLY, "en", "opentipitaka", Some(&segmented_json(["ot-one", "ot-two"])), Some(&english_tmpl), None);
+
+    insert_text(PALI_SIAM, "pli", "siam", None, None, Some("<p>siam</p>"));
+    insert_text(ROYAL_THAI, "th", "royal", None, None, Some("<p>royal</p>"));
+    insert_text(SIAM_ENGLISH, "en", "bodhi", None, None, Some("<p>bodhi</p>"));
+    insert_text(PALI_SIAM_NO_ROYAL, "pli", "siam", None, None, Some("<p>siam</p>"));
+    insert_text(SIAM_NO_ROYAL_ENGLISH, "en", "bodhi", None, None, Some("<p>bodhi</p>"));
 
     for (uid, position) in [
         (NAV_FIRST_COMMENTARY, 1),
@@ -580,6 +596,17 @@ fn an_english_with_no_segments_is_a_block_in_columns_and_dropped_in_lines() {
     assert!(render_default(PALI_MS_HTML_ENGLISH, SuttaLayout::SideBySide).contains("sbs-blocks"));
 
     assert_eq!(default_columns(PALI_MS_HTML_ENGLISH, SuttaLayout::LineByLine), [PALI_MS_HTML_ENGLISH]);
+}
+
+#[test]
+#[serial]
+fn a_siam_rath_text_opens_beside_the_royal_thai() {
+    let _fixture = set_up();
+
+    assert_eq!(default_columns(PALI_SIAM, SuttaLayout::SideBySide), [PALI_SIAM, ROYAL_THAI]);
+    assert!(render_default(PALI_SIAM, SuttaLayout::SideBySide).contains("sbs-blocks"));
+    // Without the Royal translation, the English as for any Pāli text.
+    assert_eq!(default_columns(PALI_SIAM_NO_ROYAL, SuttaLayout::SideBySide), [PALI_SIAM_NO_ROYAL, SIAM_NO_ROYAL_ENGLISH]);
 }
 
 #[test]

@@ -557,7 +557,10 @@ pub struct CommentaryStatus {
 /// record of the same reference is preferred, then one whose span shares a
 /// sutta with it ([`sutta_refs_are_related`]: `an5.91` → `an5.91-100.tik`).
 /// Among those: the same language and source as the opened record, then
-/// `pli/cst`, `pli/ms`, any Pāli record, anything, and the lowest span first.
+/// another source of the opened record's bundle in the same language
+/// ([`crate::sutta_bundles::same_bundle_family`]: from `mn1/th/royal` the Thai
+/// commentary `mn1.att/th/mbu`), then `pli/cst`, `pli/ms`, any Roman-script
+/// Pāli record (not `pli/siam`), anything, and the lowest span first.
 ///
 /// When nothing is found, the text is [`RelatedTextLookup::Missing`] if CST
 /// has no text of this kind for the collection at all
@@ -594,14 +597,16 @@ pub fn related_text_lookup(
         let lang_source = candidate.split_once('/').map(|(_, s)| s).unwrap_or("");
         if lang_source == opened_lang_source {
             0
-        } else if lang_source == "pli/cst" {
+        } else if crate::sutta_bundles::same_bundle_family(lang_source, opened_lang_source) {
             1
-        } else if lang_source == "pli/ms" {
+        } else if lang_source == "pli/cst" {
             2
-        } else if lang_source.starts_with("pli/") {
+        } else if lang_source == "pli/ms" {
             3
-        } else {
+        } else if lang_source.starts_with("pli/") && !crate::thai_pali::is_thai_script_pali_uid(candidate) {
             4
+        } else {
+            5
         }
     };
 

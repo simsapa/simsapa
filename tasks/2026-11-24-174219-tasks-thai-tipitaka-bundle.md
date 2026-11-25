@@ -55,15 +55,16 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - `backend/src/search/indexer.rs` - `build_sutta_index()` target shape; folder walkers parse `<lang>.<bundle>`.
 - `backend/src/storage_diagnostics.rs`, `backend/src/fulltext_status.rs` - Folder-name parsing.
 - `backend/src/asset_helpers.rs` - `import_suttas_lang_to_appdata()` also imports `suttas_bundle_*.sqlite3` (`is_sutta_import_db_name()`); `ATTACH`-based `import_suttas_from_db()` in one transaction with no `canonicalize()` (`SUTTAS_IMPORT_COLUMNS`); `clear_replaced_sutta_index_dirs()` removes an `index/suttas/<folder>/` before an archive's new copy is moved in.
-- `backend/src/db/appdata.rs` - `remove_sutta_languages()` removes the linked bundle through `delete_sutta_language_rows()` and writes every folder of `removal_index_folders()` to the marker; `installed_bundle_codes()` / `installed_bundles()`; `sort_translations()`.
+- `backend/src/db/appdata.rs` - `remove_sutta_languages()` removes the linked bundle through `delete_sutta_language_rows()` and writes every folder of `removal_index_folders()` to the marker; `installed_bundle_codes()` / `installed_bundles()`; `sort_suttas()` puts `siam` after `cst` (done).
 - `backend/src/db/mod.rs` - `installed_bundles()` pass-through.
-- `backend/src/app_data.rs` - `export_download_languages()` through `download_languages_to_export()` (adds an installed bundle's language); `default_english_for_pali()`, `refresh_language_caches()`.
-- `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam`; DPD query normalization entry point for romanized queries.
-- `backend/src/sutta_display.rs` - `columns_can_align()` bundle family.
+- `backend/src/app_data.rs` - `export_download_languages()` through `download_languages_to_export()` (adds an installed bundle's language); `default_english_for_pali()` (a `siam` text takes `th/royal`, done), `refresh_language_caches()`.
+- `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam` (done); DPD query normalization entry point for romanized queries.
+- `backend/src/sutta_display.rs` - `columns_can_align()` with `text_family()`: the bundle family (done).
 - `backend/src/pali_edition.rs` - Comment at `hide_twins_sql()`: a `siam` record is never a twin.
 - `backend/src/types.rs`, `backend/src/query_task.rs`, `backend/src/app_settings.rs` - `include_siam_mula` filter and setting.
 - `backend/src/cli_support.rs` - CLI filters pass `include_siam_mula: true`.
 - `backend/tests/test_import_suttas_from_db.rs` - **New.** The `ATTACH` import on temp DBs: replace by uid, range fill, FTS5 integrity, a path with `#`, `?`, `%`.
+- `backend/tests/test_related_sutta_uids.rs`, `backend/tests/test_cst_column_alignment.rs`, `backend/tests/test_fulltext_search_results.rs` - Thai Tipiṭaka cases: commentary tier, Siam Rath default column, sort order.
 - `backend/tests/test_sutta_bundle_removal.rs` - **New.** Removal of `th` with the bundle on a temp DB, `installed_bundle_codes()`, `download_languages_to_export()`.
 - `backend/src/update_checker.rs` - Tolerates `suttas_bundles` (no change); `test_release_entry_with_suttas_bundles`.
 - `backend/Cargo.toml` - Pinned segmenter crate (`=x.y.z`).
@@ -92,13 +93,14 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 
 ### Reader (`src-ts/`)
 
-- `src-ts/column_bar.ts`, `src-ts/column_bar.test.ts` - `text_kind_label()` and column sorting with `siam`, `royal`, `mcu`, `mbu`.
+- `src-ts/column_bar.ts`, `src-ts/column_bar.test.ts` - Labels of `siam`, `royal`, `mcu`, `mbu` (tests only; the order comes from the route).
+- `assets/sass/suttas.sass`, `assets/css/suttas.css` - `.suttacentral.thai-tipitaka` takes Sarabun, also for the Thai-script `/pli/siam`.
 - `src-ts/pali_word.ts` - Selection path, if romanization happens on the page.
 
 ### Docs
 
 - `docs/thai-tipitaka-bundle.md` - **New** feature doc.
-- `CLAUDE.md`, `docs/README.md`, `PROJECT_MAP.md`, `docs/sutta-navigation-tree.md`, `docs/fulltext-index-storage-and-file-locking.md`, `docs/user-data-and-sqlite-analyze.md`, `docs/language-download-implementation.md`, `docs/backend-cli-and-npm-package.md`, `docs/simsapa-cli-and-localhost-api.md`, `docs/releases-info-and-fallback.md`, `docs/bootstrap-preflight.md` - Updates (`docs/bootstrap-preflight.md`: the `thai_tipitaka` step flag and `--only-bundles`, done; `docs/language-download-implementation.md` "Language bundles", the CLI docs and `PROJECT_MAP.md`: the bundle download, done in 8.0).
+- `CLAUDE.md`, `docs/README.md`, `PROJECT_MAP.md`, `docs/sutta-navigation-tree.md`, `docs/fulltext-index-storage-and-file-locking.md`, `docs/user-data-and-sqlite-analyze.md`, `docs/language-download-implementation.md`, `docs/backend-cli-and-npm-package.md`, `docs/simsapa-cli-and-localhost-api.md`, `docs/releases-info-and-fallback.md`, `docs/bootstrap-preflight.md`, `docs/sutta-display-settings-and-multi-column-view.md` (§9: the bundle family, the Siam Rath default column, done) - Updates (`docs/sutta-navigation-tree.md`: the bundle tier of the source preference, done; `docs/bootstrap-preflight.md`: the `thai_tipitaka` step flag and `--only-bundles`, done; `docs/language-download-implementation.md` "Language bundles", the CLI docs and `PROJECT_MAP.md`: the bundle download, done in 8.0).
 
 ### Notes
 
@@ -383,17 +385,17 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 **Depends on:** 1.0; manual checks need the bundle records from 6.0/7.0.
 
-- [ ] 9.0 Reading (PRD §4.2 item 11, §4.8, §6)
-  - [ ] 9.1 **Deferred with 14.0** (no Thai commentary records before it), except excluding `siam` from the "any `pli/`" tier, which is needed now: Add the same-bundle-family tier (`same_bundle_family()`) to `source_rank` in `related_text_lookup()`; exclude `siam` from the "any `pli/`" tier. Keep the ranks of `pli/cst` and `pli/ms` relative to each other unchanged, because the existing `related_text_lookup` tests depend on them.
-  - [ ] 9.2 Tests with `dummy-`-free in-memory candidate lists: from `mn1/th/royal` → `mn1.att/th/mbu`; from `mn1/en/sujato` → `mn1.att/pli/cst`; from `mn1/pli/siam` → `mn1.att/pli/cst`; from `an1.5/th/mcu` → `an1.1-10.att/th/mbu`.
-  - [ ] 9.3 `default_english_for_pali()`: a `siam` record takes `<base>/th/royal` as its default column when it exists.
+- [x] 9.0 Reading (PRD §4.2 item 11, §4.8, §6)
+  - [x] 9.1 (Done in full, the tier is one line: no Thai commentary records exist before 14.0, so today it only ranks the Thai editions among themselves.) Add the same-bundle-family tier (`same_bundle_family()`) to `source_rank` in `related_text_lookup()`; exclude `siam` from the "any `pli/`" tier. Keep the ranks of `pli/cst` and `pli/ms` relative to each other unchanged, because the existing `related_text_lookup` tests depend on them.
+  - [x] 9.2 Tests with `dummy-`-free in-memory candidate lists: from `mn1/th/royal` → `mn1.att/th/mbu`; from `mn1/en/sujato` → `mn1.att/pli/cst`; from `mn1/pli/siam` → `mn1.att/pli/cst`; from `an1.5/th/mcu` → `an1.1-10.att/th/mbu`. (In `backend/tests/test_related_sutta_uids.rs`, with the commentary-table path, the way back to the mūla, and `pli/siam` out of the any-Pāli tier.)
+  - [x] 9.3 `default_english_for_pali()`: a `siam` record takes `<base>/th/royal` as its default column when it exists. (Else the English as for any Pāli text; test `a_siam_rath_text_opens_beside_the_royal_thai`.)
   - [ ] 9.4 **Deferred:** Find the Repeat-Pāli column arrangement code and exclude `siam` through `is_thai_script_pali_uid()`; settle §8 Q6 with the maintainer (proposal: `siam` as the Pāli column for a Thai reader when installed).
-  - [ ] 9.5 `columns_can_align()`: bundle records form their own family; test.
-  - [ ] 9.6 `/translations_for_sutta` and `src-ts/column_bar.ts` `text_kind_label()` / sorting: labels for the new sources; `sort_translations()` puts `siam` after `ms`, `cst`; `column_bar.test.ts` cases.
-  - [ ] 9.6a The Thai font for `/pli/siam` pages: the page body gets `lang-pli` (`app_data.rs`, `body_class`), so the `body.lang-th` Sarabun rule in `suttas.sass` does not apply to Thai-script Pāli. Give a `siam` record the Thai font (a `lang-th`/`script-thai` body class, or a rule on `.thai-tipitaka`, the bundle records' wrapper class).
+  - [x] 9.5 `columns_can_align()`: bundle records form their own family; test. (`text_family()`: the family spans the bundle's languages, so `pli/siam` aligns with `th/royal`; the SuttaCentral `th` texts stay SuttaCentral.)
+  - [x] 9.6 `/translations_for_sutta` and `src-ts/column_bar.ts` `text_kind_label()` / sorting: labels for the new sources; `sort_translations()` puts `siam` after `ms`, `cst`; `column_bar.test.ts` cases. (The labels needed no code change; `sort_suttas()` puts `siam` after the `cst` records of its kind, mūla or commentary, so it serves search results too; `test_sort_translations_places_the_thai_tipitaka_records`.)
+  - [x] 9.6a The Thai font for `/pli/siam` pages: the page body gets `lang-pli` (`app_data.rs`, `body_class`), so the `body.lang-th` Sarabun rule in `suttas.sass` does not apply to Thai-script Pāli. Give a `siam` record the Thai font (a `lang-th`/`script-thai` body class, or a rule on `.thai-tipitaka`, the bundle records' wrapper class). (Done with `.suttacentral.thai-tipitaka` in `suttas.sass`, so it applies in every column and outranks the `.suttacentral header` fonts.)
   - [ ] 9.6b **Deferred (refinement):** styling of the bundle records: `.paranum` is bold only inside `.cst`; the MCU own number `[n]` and the Siam Rath `{n}` could be told apart; `p.end-line` has no style.
-  - [ ] 9.7 Check the bundled font stack renders Thai with `ฺ` and `ํ` on tall consonants (ask the maintainer to look at a `/pli/siam` page); note the result in the feature doc.
-  - [ ] 9.8 `cd backend && cargo test helpers sutta_display`, `npx jest src-ts/column_bar.test.ts` pass.
+  - [ ] 9.7 **Deferred** (2026-11-25, until the bundle can be downloaded from the release assets): Check the bundled font stack renders Thai with `ฺ` and `ํ` on tall consonants (ask the maintainer to look at a `/pli/siam` page); note the result in the feature doc.
+  - [x] 9.8 `cd backend && cargo test helpers sutta_display`, `npx jest src-ts/column_bar.test.ts` pass. (2026-11-25: lib filters 165 passed; `test_related_sutta_uids` 37, `test_cst_column_alignment` 35, `test_fulltext_search_results` 4 passed; jest 19 passed. Full `cargo test --no-fail-fast`: 1778 passed, 2 failed, the two `test_gloss_headwords_snapshot` cases (`selected_index` 0 → 2), the known failure against the re-bootstrapped dist DB noted in 7.12. `make build -B` builds.)
 
 ### 10.0 Pāli lookups from Thai-script Pāli
 

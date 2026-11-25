@@ -27,15 +27,41 @@ pub fn is_cst_family_uid(uid: &str) -> bool {
 /// different passages side by side with no error. The aligned view uses the
 /// opened text's template, and the column bar can take the opened text out of
 /// the columns, so the opened uid counts as a column.
+///
+/// The records of a bundle ([`crate::sutta_bundles`], the Thai Tipiṭaka's
+/// `pli/siam`, `th/royal`, …) are a family of their own, in every language of
+/// the bundle. They have no segments today, so the multi-column view shows
+/// them by the block fallback.
 pub fn columns_can_align(opened_uid: &str, column_uids: &[&str]) -> bool {
-    let is_opened_cst = is_cst_family_uid(opened_uid);
-    if !is_opened_cst {
-        return !column_uids.iter().any(|col_uid| is_cst_family_uid(col_uid));
+    let opened_family = text_family(opened_uid);
+    if opened_family == TextFamily::SuttaCentral {
+        return column_uids.iter().all(|col_uid| text_family(col_uid) == TextFamily::SuttaCentral);
     }
     let opened_base = uid_base(opened_uid);
     column_uids
         .iter()
-        .all(|col_uid| is_cst_family_uid(col_uid) && uid_base(col_uid) == opened_base)
+        .all(|col_uid| text_family(col_uid) == opened_family && uid_base(col_uid) == opened_base)
+}
+
+/// The text family whose segment keys a uid's segments use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextFamily {
+    SuttaCentral,
+    Cst,
+    Bundle(&'static str),
+}
+
+fn text_family(uid: &str) -> TextFamily {
+    if is_cst_family_uid(uid) {
+        return TextFamily::Cst;
+    }
+    let mut parts = uid.split('/').skip(1);
+    if let (Some(language), Some(source)) = (parts.next(), parts.next())
+        && let Some(bundle) = crate::sutta_bundles::bundle_for_source(language, source)
+    {
+        return TextFamily::Bundle(bundle.code);
+    }
+    TextFamily::SuttaCentral
 }
 
 /// The Pāli text a translation is read beside. `mn1/en/opentipitaka` gives
@@ -201,6 +227,19 @@ mod tests {
         assert!(!columns_can_align("mn1/en/opentipitaka", &["mn1/en/sujato"]));
         assert!(!columns_can_align("mn1/pli/cst", &["mn1/pli/cst", "mn1.att/en/opentipitaka"]));
         assert!(!columns_can_align("vin02m4.mul0.xml/pli/cst", &["vin02m4.mul1.xml/en/opentipitaka"]));
+    }
+
+    #[test]
+    fn the_bundle_records_are_a_family_of_their_own() {
+        assert!(columns_can_align("mn1/pli/siam", &["mn1/pli/siam", "mn1/th/royal", "mn1/th/mcu"]));
+        assert!(columns_can_align("mn1/th/royal", &["mn1/th/mbu"]));
+        assert!(!columns_can_align("mn1/pli/siam", &["mn1/pli/ms"]));
+        assert!(!columns_can_align("mn1/th/royal", &["mn1/pli/cst"]));
+        assert!(!columns_can_align("mn1/th/royal", &["mn2/th/royal"]));
+        assert!(!columns_can_align("mn1/pli/ms", &["mn1/en/sujato", "mn1/th/royal"]));
+        assert!(!columns_can_align("mn1/pli/cst", &["mn1/pli/siam"]));
+        // The SuttaCentral Thai texts stay in the SuttaCentral family.
+        assert!(columns_can_align("mn1/pli/ms", &["mn1/th/dhiranando"]));
     }
 
     #[test]
