@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Whether import-me/user_dictionaries.sqlite3 existed before the last
 /// `export_user_data_for_removal()` started. See `discard_user_data_export()`.
 static DICT_SNAPSHOT_PREDATES_EXPORT: AtomicBool = AtomicBool::new(false);
-use simsapa_backend::asset_helpers::import_suttas_lang_to_appdata;
+use simsapa_backend::asset_helpers::{clear_replaced_sutta_index_dirs, import_suttas_lang_to_appdata};
 use simsapa_backend::logger::{info, error};
 use simsapa_backend::app_settings::LANGUAGES_JSON;
 
@@ -643,8 +643,11 @@ impl qobject::AssetManager {
                     }
                 };
 
-                // Import language databases before moving files
-                if extraction_success && download_file_name.starts_with("suttas_lang_") && download_file_name.ends_with(".tar.bz2") {
+                // Import language and bundle databases before moving files
+                let is_sutta_archive = (download_file_name.starts_with("suttas_lang_")
+                    || download_file_name.starts_with("suttas_bundle_"))
+                    && download_file_name.ends_with(".tar.bz2");
+                if extraction_success && is_sutta_archive {
                     let import_msg = QString::from(format!("Importing {}", &download_file_name));
                     crate::queue_or_log(&qt_thread, "asset_manager::download_urls_and_extract", move |mut qo| {
                         qo.as_mut().download_show_msg(import_msg);
@@ -677,6 +680,8 @@ impl qobject::AssetManager {
 
                 // Move extracted contents to assets only if extraction was successful
                 if extraction_success {
+                    // A sutta index folder is replaced whole, not merged.
+                    clear_replaced_sutta_index_dirs(&extract_temp_folder, &app_assets_folder);
                     match move_folder_contents(&extract_temp_folder, &app_assets_folder) {
                         Ok(_) => {}
                         Err(e) => {

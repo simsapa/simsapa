@@ -387,6 +387,11 @@ impl DbManager {
         self.appdata.get_sutta_languages()
     }
 
+    /// The codes of the installed sutta bundles (`sutta_bundles.rs`).
+    pub fn installed_bundles(&self) -> Vec<String> {
+        self.appdata.installed_bundles()
+    }
+
     /// Remove suttas and related data for specific language codes
     pub fn remove_sutta_languages<F>(&self, language_codes: Vec<String>, progress_callback: F) -> Result<bool>
     where

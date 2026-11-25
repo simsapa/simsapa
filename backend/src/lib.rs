@@ -1886,7 +1886,8 @@ pub fn append_remove_lang_index_marker(lang: &str) -> std::io::Result<()> {
 }
 
 /// Check for the remove_lang_index_dirs.txt marker file and remove the listed
-/// per-language fulltext index folders (index/suttas/<lang>).
+/// per-language fulltext index folders (index/suttas/<lang>, and a bundle's
+/// index/suttas/<lang>.<bundle>).
 ///
 /// This is called during app startup, before the fulltext searcher is opened,
 /// so no Tantivy readers hold the files (safe on Windows). The marker is
@@ -1923,9 +1924,9 @@ pub extern "C" fn check_remove_lang_index_dirs() {
     let mut all_ok = true;
 
     for lang in content.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        // Only accept plain language codes so a corrupted marker file cannot
-        // name a path outside index/suttas/.
-        if !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        // Only accept `<lang>` or `<lang>.<bundle>` folder names, so a
+        // corrupted marker file cannot name a path outside index/suttas/.
+        if crate::sutta_bundles::parse_index_folder_name(lang).is_none() {
             warn(&format!("Ignoring invalid language code in marker file: {}", lang));
             continue;
         }

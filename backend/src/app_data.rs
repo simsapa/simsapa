@@ -3372,11 +3372,7 @@ impl AppData {
             info(&format!("Created download_select_sanskrit_bundle.txt at {}", sanskrit_path.display()));
         }
 
-        // Filter out default languages
-        let filtered_languages: Vec<String> = languages
-            .into_iter()
-            .filter(|lang| lang != "san" && lang != "en" && lang != "pli")
-            .collect();
+        let filtered_languages = download_languages_to_export(languages, &self.dbm.installed_bundles());
 
         if !filtered_languages.is_empty() {
             let languages_csv = filtered_languages.join(", ");
@@ -5331,6 +5327,23 @@ impl AppData {
 pub const USER_DICTIONARIES_SNAPSHOT_FILE: &str = "user_dictionaries.sqlite3";
 
 /// The `import-me` folder the upgrade export writes to and startup restores from.
+/// The languages `download_languages.txt` lists for the download after a
+/// database upgrade: the installed sutta languages and the language of each
+/// installed bundle (whose selection brings the bundle back), without the
+/// languages every install has (`en`, `pli`, `san`). Sorted, no duplicates.
+pub fn download_languages_to_export(installed_languages: Vec<String>, installed_bundles: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = installed_languages;
+    for code in installed_bundles {
+        if let Some(bundle) = crate::sutta_bundles::bundle_by_code(code) {
+            out.push(bundle.language.to_string());
+        }
+    }
+    out.retain(|lang| lang != "san" && lang != "en" && lang != "pli");
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn user_data_import_dir() -> std::path::PathBuf {
     get_app_globals().paths.app_assets_dir.join("import-me")
 }

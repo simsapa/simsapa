@@ -43,7 +43,7 @@ use tar::Archive;
 
 use simsapa_backend::app_data::AppData;
 use simsapa_backend::app_settings::LANGUAGES_JSON;
-use simsapa_backend::asset_helpers::import_suttas_lang_to_appdata;
+use simsapa_backend::asset_helpers::{clear_replaced_sutta_index_dirs, import_suttas_lang_to_appdata, is_sutta_import_db_name};
 use simsapa_backend::cips_update::status_is_retryable;
 use simsapa_backend::errln;
 use simsapa_backend::logger::{error, info, warn};
@@ -232,8 +232,11 @@ pub fn archive_file_name(url: &str) -> Option<String> {
     if name.is_empty() { None } else { Some(name.to_string()) }
 }
 
+/// A language (`suttas_lang_*`) or bundle (`suttas_bundle_*`) archive, whose
+/// database is imported into `appdata.sqlite3`.
 fn is_language_archive(file_name: &str) -> bool {
-    file_name.starts_with("suttas_lang_") && file_name.ends_with(".tar.bz2")
+    (file_name.starts_with("suttas_lang_") || file_name.starts_with("suttas_bundle_"))
+        && file_name.ends_with(".tar.bz2")
 }
 
 // ---------------------------------------------------------------------------
@@ -724,15 +727,17 @@ fn install_archives(
             info(&format!("Successfully imported {}", file_name));
         }
 
-        // A language archive's own fulltext index (index/suttas/<lang>/) is
-        // merged into app-assets/index/ here.
+        // A language or bundle archive's own fulltext index
+        // (index/suttas/<folder>/) replaces the installed one whole: a merge
+        // would leave the old segment files beside the new meta.json.
+        clear_replaced_sutta_index_dirs(&folders.extract_temp, &folders.app_assets);
         move_folder_contents(&folders.extract_temp, &folders.app_assets)
             .map_err(|e| InstallError::Failed(format!("Failed to move files: {}", e)))?;
     }
     Ok(())
 }
 
-/// Import an extracted `suttas_lang_*` archive. `import_suttas_lang_to_appdata`
+/// Import an extracted `suttas_lang_*` or `suttas_bundle_*` archive. `import_suttas_lang_to_appdata`
 /// logs a failed database import and still returns `Ok`, and returns `Ok` when
 /// it finds no database at all; it removes each database it did import. So the
 /// outcome is read from the folder: the archive must hold a language database,
@@ -750,7 +755,7 @@ fn import_language_archive(
     };
 
     if databases("before the import")?.is_empty() {
-        return Err(failed("the archive contains no suttas_lang_*.sqlite3 database".to_string()));
+        return Err(failed("the archive contains no suttas_lang_*.sqlite3 or suttas_bundle_*.sqlite3 database".to_string()));
     }
     import_lang(extract_dir).map_err(failed)?;
 
@@ -761,8 +766,8 @@ fn import_language_archive(
     Ok(())
 }
 
-/// The `suttas_lang_*.sqlite3` files in `dir`, as `import_suttas_lang_to_appdata`
-/// selects them.
+/// The `suttas_lang_*.sqlite3` and `suttas_bundle_*.sqlite3` files in `dir`,
+/// as `import_suttas_lang_to_appdata` selects them.
 fn language_databases(dir: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -771,8 +776,7 @@ fn language_databases(dir: &Path) -> io::Result<Vec<String>> {
             continue;
         }
         if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && name.starts_with("suttas_lang_")
-            && name.ends_with(".sqlite3")
+            && is_sutta_import_db_name(name)
         {
             names.push(name.to_string());
         }
@@ -1234,6 +1238,38 @@ mod tests {
                 ]),
             ),
         ]
+    }
+
+    #[test]
+    fn test_bundle_archive_is_imported_and_replaces_its_index_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = folders(dir.path());
+        let old = f.app_assets.join("index/suttas/xx.dummy_bundle");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("old.segment"), b"old").unwrap();
+        let archives = vec![(
+            "suttas_bundle_dummy_bundle.tar.bz2".to_string(),
+            tar_bz2(&[
+                ("suttas_bundle_dummy_bundle.sqlite3", b"bundle db"),
+                ("index/suttas/xx.dummy_bundle/meta.json", b"{}"),
+            ]),
+        )];
+        let (base, _) = serve(archives, Serve::Ok);
+        let urls = vec![format!("{base}/suttas_bundle_dummy_bundle.tar.bz2")];
+
+        let imported: Mutex<usize> = Mutex::new(0);
+        let import_lang = |d: &Path| {
+            fs::remove_file(d.join("suttas_bundle_dummy_bundle.sqlite3")).map_err(|e| e.to_string())?;
+            *imported.lock().unwrap() += 1;
+            Ok(())
+        };
+        let cancel = AtomicBool::new(false);
+        download_and_install(&urls, &f, false, &cancel, &no_wait(), &import_lang).unwrap();
+
+        assert_eq!(*imported.lock().unwrap(), 1);
+        assert!(old.join("meta.json").is_file());
+        assert!(!old.join("old.segment").exists(), "the old index files are removed, not merged");
+        assert!(!f.app_assets.join("suttas_bundle_dummy_bundle.sqlite3").exists());
     }
 
     #[test]

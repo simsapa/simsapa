@@ -73,6 +73,27 @@ impl SuttaBundle {
     }
 }
 
+/// The records that removing `lang` deletes besides its own
+/// (`language = lang`): the `(language, source_uid)` pairs of its bundle under
+/// other languages (for `th`, the Siam Rath `pli/siam`).
+pub fn removal_other_language_sources(lang: &str) -> Vec<(&'static str, &'static str)> {
+    match bundle_for_language(lang) {
+        Some(b) => b.sources.iter().copied().filter(|&(l, _)| l != lang).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The `index/suttas/` folders that removing `lang` makes obsolete: the
+/// language's own and its bundle's (`th`, `th.thai_tipitaka`,
+/// `pli.thai_tipitaka`).
+pub fn removal_index_folders(lang: &str) -> Vec<String> {
+    let mut out = vec![lang.to_string()];
+    if let Some(b) = bundle_for_language(lang) {
+        out.extend(b.index_folders());
+    }
+    out
+}
+
 /// The index folder of a bundle's records of one language: `<lang>.<code>`.
 pub fn bundle_index_folder(bundle: &SuttaBundle, lang: &str) -> String {
     format!("{}.{}", lang, bundle.code)
@@ -140,6 +161,18 @@ mod tests {
         );
         for bad in ["", ".", "..", "../x", "th..x", "th.", ".th", "a/b", "a\\b", "th.a.b", "th/x.y", "th x", "ไทย"] {
             assert_eq!(parse_index_folder_name(bad), None, "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn test_removal_plan() {
+        assert_eq!(removal_other_language_sources("th"), vec![("pli", "siam")]);
+        assert!(removal_other_language_sources("en").is_empty());
+        assert!(removal_other_language_sources("pli").is_empty());
+        assert_eq!(removal_index_folders("th"), vec!["th", "pli.thai_tipitaka", "th.thai_tipitaka"]);
+        assert_eq!(removal_index_folders("en"), vec!["en"]);
+        for name in removal_index_folders("th") {
+            assert!(parse_index_folder_name(&name).is_some(), "{name}");
         }
     }
 

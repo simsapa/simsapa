@@ -45,24 +45,26 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 
 ### Backend (`backend/`)
 
-- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`.
+- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`, `removal_other_language_sources()`, `removal_index_folders()`.
 - `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()` / `thai_digits()` (Arabic → Thai, for the printed paragraph numbers). Std-only (the tool includes it); `ฎ` unmapped, `์` / `ั` silent (they occur in `pali_siam` only as stray line-end characters).
-- `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>`; new `check_vacuum_appdata()` and `vacuum_appdata_marker` path.
+- `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>` (done, via `parse_index_folder_name()`); new `check_vacuum_appdata()` and `vacuum_appdata_marker` path.
 - `cpp/gui.cpp` - Call `check_vacuum_appdata()` after `check_remove_lang_index_dirs()`.
 - `backend/src/search/tokenizer.rs` - Thai segmenter tokenizer; `th_seg1_*` analyzers; per-language analyzer set mapping.
 - `backend/src/search/schema.rs` - `build_sutta_schema()` reads analyzer names from the mapping.
 - `backend/src/search/searcher.rs` - `open_indexes()` with `<lang>.<bundle>` folders, several indexes per language.
 - `backend/src/search/indexer.rs` - `build_sutta_index()` target shape; folder walkers parse `<lang>.<bundle>`.
 - `backend/src/storage_diagnostics.rs`, `backend/src/fulltext_status.rs` - Folder-name parsing.
-- `backend/src/asset_helpers.rs` - `import_suttas_lang_to_appdata()` also imports `suttas_bundle_*.sqlite3`; `ATTACH`-based `import_suttas_from_db()` with no `canonicalize()`.
-- `backend/src/db/appdata.rs` - `remove_sutta_languages()` removes the linked bundle; `sort_translations()`; installed-bundle query.
-- `backend/src/db/mod.rs` - Pass-through for the new installed-bundle query.
-- `backend/src/app_data.rs` - `export_download_languages()`, `default_english_for_pali()`, `refresh_language_caches()`.
+- `backend/src/asset_helpers.rs` - `import_suttas_lang_to_appdata()` also imports `suttas_bundle_*.sqlite3` (`is_sutta_import_db_name()`); `ATTACH`-based `import_suttas_from_db()` in one transaction with no `canonicalize()` (`SUTTAS_IMPORT_COLUMNS`); `clear_replaced_sutta_index_dirs()` removes an `index/suttas/<folder>/` before an archive's new copy is moved in.
+- `backend/src/db/appdata.rs` - `remove_sutta_languages()` removes the linked bundle through `delete_sutta_language_rows()` and writes every folder of `removal_index_folders()` to the marker; `installed_bundle_codes()` / `installed_bundles()`; `sort_translations()`.
+- `backend/src/db/mod.rs` - `installed_bundles()` pass-through.
+- `backend/src/app_data.rs` - `export_download_languages()` through `download_languages_to_export()` (adds an installed bundle's language); `default_english_for_pali()`, `refresh_language_caches()`.
 - `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam`; DPD query normalization entry point for romanized queries.
 - `backend/src/sutta_display.rs` - `columns_can_align()` bundle family.
 - `backend/src/pali_edition.rs` - Comment at `hide_twins_sql()`: a `siam` record is never a twin.
 - `backend/src/types.rs`, `backend/src/query_task.rs`, `backend/src/app_settings.rs` - `include_siam_mula` filter and setting.
 - `backend/src/cli_support.rs` - CLI filters pass `include_siam_mula: true`.
+- `backend/tests/test_import_suttas_from_db.rs` - **New.** The `ATTACH` import on temp DBs: replace by uid, range fill, FTS5 integrity, a path with `#`, `?`, `%`.
+- `backend/tests/test_sutta_bundle_removal.rs` - **New.** Removal of `th` with the bundle on a temp DB, `installed_bundle_codes()`, `download_languages_to_export()`.
 - `backend/src/update_checker.rs` - Tolerates `suttas_bundles` (no change); `test_release_entry_with_suttas_bundles`.
 - `backend/Cargo.toml` - Pinned segmenter crate (`=x.y.z`).
 - `assets/languages.json` - The `th` entry gains a `bundle` object.
@@ -70,12 +72,12 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 ### API, CLI
 
 - `api/src/helpers.rs` - API filters pass `include_siam_mula: true`.
-- `backend_cli/src/setup.rs` - `setup_urls()` adds the bundle URL for `th`; `available_languages()` reads the `bundle` object; `install_archives()` imports `suttas_bundle_*`.
+- `backend_cli/src/setup.rs` - `install_archives()` imports `suttas_bundle_*` and clears a replaced index folder before the move (done; test `test_bundle_archive_is_imported_and_replaces_its_index_folder`). To come (8.10): `setup_urls()` adds the bundle URL for `th`; `available_languages()` reads the `bundle` object.
 - `backend_cli/src/db_upgrade.rs` - Upgrade path from the marker file, with the bundle.
 
 ### Bridges and QML (`bridges/`)
 
-- `bridges/src/asset_manager.rs` - `get_available_languages()` keeps `code|name|count`; new `get_language_bundles()`; `download_urls_and_extract()` imports `suttas_bundle_*.tar.bz2`; `get_installed_bundles()`.
+- `bridges/src/asset_manager.rs` - `download_urls_and_extract()` imports `suttas_bundle_*.tar.bz2` and clears a replaced index folder before the move (done). To come (8.1): `get_available_languages()` keeps `code|name|count`; new `get_language_bundles()`, `get_installed_bundles()`.
 - `bridges/src/sutta_bridge.rs` - `get/set_include_siam_mula_in_search_results`, `has_siam_records()`.
 - `bridges/assets/qml/com/profoundlabs/simsapa/AssetManager.qml`, `.../SuttaBridge.qml` - qmllint stubs.
 - `bridges/assets/qml/LanguageBundleHelper.js` (or `.qml`) - **New.** The shared language ↔ bundle helper.
@@ -104,6 +106,7 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - Rust tests: `cd backend && cargo test`, `cd bootstrap_cli && cargo test`, `cd api && cargo test`, `cd backend_cli && cargo test`; `make rust-test` runs all four. QML: `make qml-test`. TypeScript: `npx jest src-ts/column_bar.test.ts`.
 - The full bootstrap and the ignored real-data tests are heavy jobs: check language servers, `free -h`, `df -h .` in the dist folder, and run them under `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=2G` with limited parallelism. Tell the maintainer the cap before a bootstrap.
 - Adding a crate to `backend/Cargo.toml` triggers a large rebuild: warn first, and run the build capped.
+- A fresh `backend/target` for the full `cargo test` with debug info takes over 40 GB (about 95 test binaries) and filled the disk on 2026-11-25. Run it with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` (about 4 GB), and check `df -h .` first.
 
 ## Instructions for Completing Tasks
 
@@ -320,24 +323,24 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 **Depends on:** 1.0; tested with a language archive, and with the bundle archive from 6.0.
 
-- [ ] 7.0 App-side import, upgrade and removal (PRD §4.5 items 25, 27, 29)
-  - [ ] 7.1 Rewrite `import_suttas_from_db()` as specified; list the columns from the `suttas` table definition once (a `const` string), matching column order with `appdata_schema.rs`. For `ATTACH`, bind the plain path as a parameter (`ATTACH ? AS imp`). Diesel already opens with `SQLITE_OPEN_URI`, but a `file:` URI needs `?` / `#` / `%` escaping that a plain path avoids. `normalize_path_for_sqlite()` still strips the Windows `\\?\` prefix.
+- [x] 7.0 App-side import, upgrade and removal (PRD §4.5 items 25, 27, 29)
+  - [x] 7.1 Rewrite `import_suttas_from_db()` as specified; list the columns from the `suttas` table definition once (a `const` string), matching column order with `appdata_schema.rs`. (Done: `SUTTAS_IMPORT_COLUMNS`; `ATTACH` and `DETACH` bracket the transaction, since SQLite refuses `ATTACH` inside one; the path is made absolute by `std::path::absolute()` + `normalize_lexically()`, and a missing file is an error before `ATTACH` could create it.) For `ATTACH`, bind the plain path as a parameter (`ATTACH ? AS imp`). Diesel already opens with `SQLITE_OPEN_URI`, but a `file:` URI needs `?` / `#` / `%` escaping that a plain path avoids. `normalize_path_for_sqlite()` still strips the Windows `\\?\` prefix.
   - [ ] 7.1a **Deferred:** Measure the one-transaction cost on the dist DB copy: time, peak WAL/journal size, and peak disk use (archive + extracted DB and indexes + journal + appdata growth). Put the peak in the feature doc. If the peak free space it needs is well above `installed_bytes`, show the peak in the mobile warning (8.4), not only the installed size.
-  - [ ] 7.2 Test with a `dummy-` language DB built in the test (rows with and without range columns): rows replaced by uid, range columns filled, no duplicate, cleanup by the same uid list.
-  - [ ] 7.3 Generalize `import_suttas_lang_to_appdata()` to also import `suttas_bundle_*.sqlite3`; keep the single `ANALYZE`; update the log text.
-  - [ ] 7.4 `download_urls_and_extract()`: treat `suttas_bundle_*.tar.bz2` like `suttas_lang_*` (import, `refresh_language_caches()`, then `move_folder_contents()` moves `index/suttas/<lang>.<bundle>/`). No searcher reinit (the flow ends on the Quit screen). `move_folder_contents()` merges into an existing folder file by file, so a re-download would leave the old Tantivy segment files orphaned beside the new `meta.json`. For the bundle's (and the language's) `index/suttas/<folder>/`, remove the target folder before the move. This is a pre-existing gap for languages; fixing it for both is a small change.
-  - [ ] 7.5 Add the row for the bundle import to the table in `docs/user-data-and-sqlite-analyze.md`.
-  - [ ] 7.6 `remove_sutta_languages()`: for a language with a bundle, also delete the bundle's other-language rows (`pli`/`siam`) and append the bundle index folders to the marker; leave `pali_edition_twins` alone.
+  - [x] 7.2 Test with a `dummy-` language DB built in the test (rows with and without range columns): rows replaced by uid, range columns filled, no duplicate, cleanup by the same uid list.
+  - [x] 7.3 Generalize `import_suttas_lang_to_appdata()` to also import `suttas_bundle_*.sqlite3`; keep the single `ANALYZE`; update the log text.
+  - [x] 7.4 `download_urls_and_extract()`: treat `suttas_bundle_*.tar.bz2` like `suttas_lang_*` (import, `refresh_language_caches()`, then `move_folder_contents()` moves `index/suttas/<lang>.<bundle>/`). No searcher reinit (the flow ends on the Quit screen). `move_folder_contents()` merges into an existing folder file by file, so a re-download would leave the old Tantivy segment files orphaned beside the new `meta.json`. For the bundle's (and the language's) `index/suttas/<folder>/`, remove the target folder before the move. This is a pre-existing gap for languages; fixing it for both is a small change. (Done: `clear_replaced_sutta_index_dirs()` in `asset_helpers.rs`, called before the move in the GUI and in `simsapa setup`.)
+  - [x] 7.5 Add the row for the bundle import to the table in `docs/user-data-and-sqlite-analyze.md`.
+  - [x] 7.6 `remove_sutta_languages()`: for a language with a bundle, also delete the bundle's other-language rows (`pli`/`siam`) and append the bundle index folders to the marker; leave `pali_edition_twins` alone.
   - [ ] 7.6a **Deferred:** Reclaim disk space after removal (PRD item 29): `remove_sutta_languages()` writes `vacuum_appdata.txt` (new `AppGlobalPaths.vacuum_appdata_marker`) when it deleted rows.
   - [ ] 7.6b **Deferred:** Add `check_vacuum_appdata()` (`#[unsafe(no_mangle)] extern "C"` in `backend/src/lib.rs`, declared and called in `cpp/gui.cpp` right after `check_remove_lang_index_dirs()`, inside the storage-reachable branch). It checks free space on the DB's volume with `fs4::statvfs()` (≥ DB size plus a margin), runs `VACUUM` on its own short-lived connection, and deletes the marker on success. It keeps the marker and logs when space is short or `VACUUM` fails. Use `try_exists()`, never `.exists()`.
   - [ ] 7.6c **Deferred:** Bracket it with `STARTUP-TRACE` logs; ask the maintainer to time it on a device after removing Thai. If it is too slow, show a "Freeing disk space…" message, or move it to the end of the removal job (record the outcome in the feature doc).
   - [ ] 7.6d **Deferred:** Tests on a temp copy of a small database (never the dist one): the marker is consumed after `VACUUM` and the file shrinks; the marker is kept when the free-space check is forced to fail. Add the `VACUUM` row to `docs/user-data-and-sqlite-analyze.md`; also mention it in `docs/startup-sequence-and-caches.md`.
-  - [ ] 7.7 **Deferred with 5.0** (no bundle index folders before it): `check_remove_lang_index_dirs()`: accept names that pass `parse_index_folder_name()`; tests that `../x`, `th..x`, `a/b`, `.` are refused.
-  - [ ] 7.8 Test: insert `dummy-` rows `…/th/royal`, `…/pli/siam`, `…/pli/ms`, `…/pli/cst` (use a `dummy` language code mapped in a test-only bundle, or a temp DB, so real `th` rows are not touched); removal deletes the bundle rows, lists the three folders, keeps `/pli/ms` and `/pli/cst`.
-  - [ ] 7.9 Add a backend query `installed_bundles()` (any row with a bundle source) and expose it through `db/mod.rs`.
-  - [ ] 7.10 `export_download_languages()` / `get_sutta_languages()`: `th` is written when only bundle rows exist and when only SuttaCentral `th` rows exist; tests for both.
-  - [ ] 7.11 `backend_cli/src/setup.rs`: `install_archives()` / `import_language_archive()` accept `suttas_bundle_*` archives and DBs; `is_language_archive()` covers both.
-  - [ ] 7.12 `cd backend && cargo test`, `cd backend_cli && cargo test` (capped) pass.
+  - [x] 7.7 (Done with 7.6, which now writes `<lang>.<bundle>` names to the marker; the refusals are tested in `test_parse_index_folder_name`.) `check_remove_lang_index_dirs()`: accept names that pass `parse_index_folder_name()`; tests that `../x`, `th..x`, `a/b`, `.` are refused.
+  - [x] 7.8 Test: insert `dummy-` rows `…/th/royal`, `…/pli/siam`, `…/pli/ms`, `…/pli/cst` (use a `dummy` language code mapped in a test-only bundle, or a temp DB, so real `th` rows are not touched); removal deletes the bundle rows, lists the three folders, keeps `/pli/ms` and `/pli/cst`.
+  - [x] 7.9 Add a backend query `installed_bundles()` (any row with a bundle source) and expose it through `db/mod.rs`.
+  - [x] 7.10 `export_download_languages()` / `get_sutta_languages()`: `th` is written when only bundle rows exist and when only SuttaCentral `th` rows exist; tests for both. (Done: `download_languages_to_export()` also adds the language of each installed bundle; `tests/test_sutta_bundle_removal.rs`.)
+  - [x] 7.11 `backend_cli/src/setup.rs`: `install_archives()` / `import_language_archive()` accept `suttas_bundle_*` archives and DBs; `is_language_archive()` covers both.
+  - [x] 7.12 `cd backend && cargo test`, `cd backend_cli && cargo test` (capped) pass. (2026-11-25: backend 1770 passed, 2 failed; the two are `test_gloss_headwords_snapshot` (`selected_index` 0 → 2), which fails the same way on the unchanged HEAD against the re-bootstrapped dist DB. backend_cli 229 passed; `make build -B` builds.)
 
 ### 8.0 Download and language UI
 
