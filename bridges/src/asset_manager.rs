@@ -60,6 +60,17 @@ pub mod qobject {
         #[qinvokable]
         fn get_available_languages(self: Pin<&mut AssetManager>) -> QStringList;
 
+        /// The bundles described in the compiled `languages.json`, as a JSON
+        /// array of `{language, code, title, archive_bytes, installed_bytes,
+        /// collections, collections_label}`. Read by LanguageBundleHelper.
+        #[qinvokable]
+        fn get_language_bundles(self: Pin<&mut AssetManager>) -> QString;
+
+        /// The codes of the bundles with records in the database. Needs the
+        /// app data, so not for the first-run download window.
+        #[qinvokable]
+        fn get_installed_bundles(self: Pin<&mut AssetManager>) -> QStringList;
+
         #[qinvokable]
         fn get_init_languages(self: Pin<&mut AssetManager>) -> QString;
 
@@ -301,6 +312,25 @@ impl qobject::AssetManager {
         }
 
         langs
+    }
+
+    fn get_language_bundles(self: Pin<&mut Self>) -> QString {
+        let bundles = simsapa_backend::sutta_bundles::language_bundles_from_json(LANGUAGES_JSON);
+        match serde_json::to_string(&bundles) {
+            Ok(json) => QString::from(&json),
+            Err(e) => {
+                error(&format!("get_language_bundles(): {}", e));
+                QString::from("[]")
+            }
+        }
+    }
+
+    fn get_installed_bundles(self: Pin<&mut Self>) -> QStringList {
+        let mut res = QStringList::default();
+        for code in simsapa_backend::get_app_data().dbm.installed_bundles() {
+            res.append(QString::from(&code));
+        }
+        res
     }
 
     /// Read download_languages.txt if it exists in app_assets_dir

@@ -146,6 +146,110 @@ pub fn parse_index_folder_name(name: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
+/// A bundle as the app's `languages.json` describes it, in the `bundle`
+/// object of its language's entry. The download windows show it beside the
+/// language selector.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LanguageBundleEntry {
+    /// The language whose selection brings the bundle.
+    pub language: String,
+    pub code: String,
+    pub title: String,
+    pub archive_bytes: u64,
+    pub installed_bytes: u64,
+    /// Collection codes in canon order (`dn`, `mn`).
+    pub collections: Vec<String>,
+    /// The collections as names: "Dīgha and Majjhima Nikāya".
+    pub collections_label: String,
+}
+
+/// The bundles described in a `languages.json` text. Entries without a
+/// `bundle` object (every language but `th`, and every entry of an older
+/// file) are skipped, and so is a bundle the registry does not know or one
+/// whose language is not its registry language: the app could neither import
+/// nor remove it.
+pub fn language_bundles_from_json(languages_json: &str) -> Vec<LanguageBundleEntry> {
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(languages_json) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in &entries {
+        let (Some(language), Some(bundle)) =
+            (entry.get("code").and_then(|v| v.as_str()), entry.get("bundle"))
+        else {
+            continue;
+        };
+        let Some(code) = bundle.get("code").and_then(|v| v.as_str()) else { continue };
+        match bundle_by_code(code) {
+            Some(b) if b.language == language => {}
+            _ => continue,
+        }
+        let collections: Vec<String> = bundle
+            .get("collections")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        out.push(LanguageBundleEntry {
+            language: language.to_string(),
+            code: code.to_string(),
+            title: bundle.get("title").and_then(|v| v.as_str()).unwrap_or(code).to_string(),
+            archive_bytes: bundle.get("archive_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+            installed_bytes: bundle.get("installed_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+            collections_label: collections_label(&collections),
+            collections,
+        });
+    }
+    out
+}
+
+/// The display name of a bundle collection code. The Nikāyas are named
+/// without "Nikāya", which `collections_label()` adds once to the group.
+fn collection_name(code: &str) -> (String, bool) {
+    let nikaya = match code {
+        "dn" => Some("Dīgha"),
+        "mn" => Some("Majjhima"),
+        "sn" => Some("Saṃyutta"),
+        "an" => Some("Aṅguttara"),
+        "kn" => Some("Khuddaka"),
+        _ => None,
+    };
+    if let Some(n) = nikaya {
+        return (n.to_string(), true);
+    }
+    let name = match code {
+        "vinaya" | "vin" => "Vinaya Piṭaka".to_string(),
+        "abhidhamma" | "abhi" => "Abhidhamma Piṭaka".to_string(),
+        other => other.to_string(),
+    };
+    (name, false)
+}
+
+fn join_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {}", init.join(", "), last),
+    }
+}
+
+/// The bundle's collections as one phrase: `["dn", "mn"]` → "Dīgha and
+/// Majjhima Nikāya". The Nikāyas share one "Nikāya"; other collections
+/// follow under their own names. An unknown code is shown as it is.
+pub fn collections_label(codes: &[String]) -> String {
+    let mut nikayas = Vec::new();
+    let mut others = Vec::new();
+    for code in codes {
+        let (name, is_nikaya) = collection_name(code);
+        if is_nikaya { nikayas.push(name) } else { others.push(name) }
+    }
+    let mut parts = Vec::new();
+    if !nikayas.is_empty() {
+        parts.push(format!("{} Nikāya", join_names(&nikayas)));
+    }
+    parts.extend(others);
+    join_names(&parts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +321,47 @@ mod tests {
         for f in b.index_folders() {
             assert!(parse_index_folder_name(&f).is_some());
         }
+    }
+
+    #[test]
+    fn test_collections_label() {
+        let l = |c: &[&str]| collections_label(&c.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(l(&["dn", "mn"]), "Dīgha and Majjhima Nikāya");
+        assert_eq!(l(&["dn"]), "Dīgha Nikāya");
+        assert_eq!(l(&["dn", "mn", "sn"]), "Dīgha, Majjhima and Saṃyutta Nikāya");
+        assert_eq!(l(&["dn", "mn", "vinaya"]), "Dīgha and Majjhima Nikāya and Vinaya Piṭaka");
+        assert_eq!(l(&["xyz"]), "xyz");
+        assert_eq!(l(&[]), "");
+    }
+
+    #[test]
+    fn test_language_bundles_from_json() {
+        let json = r#"[
+          {"code": "de", "name": "Deutsch", "sutta_count": 5},
+          {"code": "th", "name": "ไทย", "sutta_count": 7,
+           "bundle": {"code": "thai_tipitaka", "title": "Thai Tipiṭaka",
+                      "archive_bytes": 10, "installed_bytes": 20,
+                      "counts": {"siam": 1, "royal": 2, "mcu": 3, "mbu": 4},
+                      "collections": ["dn", "mn"]}},
+          {"code": "en", "name": "English", "sutta_count": 1,
+           "bundle": {"code": "thai_tipitaka", "title": "wrong language"}},
+          {"code": "fr", "name": "Français", "sutta_count": 1,
+           "bundle": {"code": "unknown_bundle"}}
+        ]"#;
+        let bundles = language_bundles_from_json(json);
+        assert_eq!(bundles, vec![LanguageBundleEntry {
+            language: "th".to_string(),
+            code: "thai_tipitaka".to_string(),
+            title: "Thai Tipiṭaka".to_string(),
+            archive_bytes: 10,
+            installed_bytes: 20,
+            collections: vec!["dn".to_string(), "mn".to_string()],
+            collections_label: "Dīgha and Majjhima Nikāya".to_string(),
+        }]);
+        // A file without bundles, and a broken file, give none.
+        assert!(language_bundles_from_json(r#"[{"code": "th", "name": "ไทย", "sutta_count": 3}]"#).is_empty());
+        assert!(language_bundles_from_json("not json").is_empty());
+        // The compiled file parses (with or without a bundle object).
+        let _ = language_bundles_from_json(crate::app_settings::LANGUAGES_JSON);
     }
 }

@@ -45,7 +45,7 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 
 ### Backend (`backend/`)
 
-- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`, `removal_other_language_sources()`, `removal_index_folders()`.
+- `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`, `removal_other_language_sources()`, `removal_index_folders()`; `LanguageBundleEntry`, `language_bundles_from_json()`, `collections_label()` (the `bundle` objects of `languages.json` for the download windows and `simsapa setup`).
 - `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()` / `thai_digits()` (Arabic → Thai, for the printed paragraph numbers). Std-only (the tool includes it); `ฎ` unmapped, `์` / `ั` silent (they occur in `pali_siam` only as stray line-end characters).
 - `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>` (done, via `parse_index_folder_name()`); new `check_vacuum_appdata()` and `vacuum_appdata_marker` path.
 - `cpp/gui.cpp` - Call `check_vacuum_appdata()` after `check_remove_lang_index_dirs()`.
@@ -72,16 +72,17 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 ### API, CLI
 
 - `api/src/helpers.rs` - API filters pass `include_siam_mula: true`.
-- `backend_cli/src/setup.rs` - `install_archives()` imports `suttas_bundle_*` and clears a replaced index folder before the move (done; test `test_bundle_archive_is_imported_and_replaces_its_index_folder`). To come (8.10): `setup_urls()` adds the bundle URL for `th`; `available_languages()` reads the `bundle` object.
-- `backend_cli/src/db_upgrade.rs` - Upgrade path from the marker file, with the bundle.
+- `backend_cli/src/setup.rs` - `install_archives()` imports `suttas_bundle_*` and clears a replaced index folder before the move (done; test `test_bundle_archive_is_imported_and_replaces_its_index_folder`). `available_languages()` reads the `bundle` object (`LanguageInfo.bundle`); `setup_urls()` adds the bundle URL for `th`; `bundle_notes()`.
+- `backend_cli/src/db_upgrade.rs` - The upgrade's URLs include the bundle (`test_upgrade_urls_with_th_fetch_the_bundle`), and its archive list names it.
 
 ### Bridges and QML (`bridges/`)
 
-- `bridges/src/asset_manager.rs` - `download_urls_and_extract()` imports `suttas_bundle_*.tar.bz2` and clears a replaced index folder before the move (done). To come (8.1): `get_available_languages()` keeps `code|name|count`; new `get_language_bundles()`, `get_installed_bundles()`.
+- `bridges/src/asset_manager.rs` - `download_urls_and_extract()` imports `suttas_bundle_*.tar.bz2` and clears a replaced index folder before the move; `get_available_languages()` keeps `code|name|count`; `get_language_bundles()` (JSON), `get_installed_bundles()`.
 - `bridges/src/sutta_bridge.rs` - `get/set_include_siam_mula_in_search_results`, `has_siam_records()`.
 - `bridges/assets/qml/com/profoundlabs/simsapa/AssetManager.qml`, `.../SuttaBridge.qml` - qmllint stubs.
-- `bridges/assets/qml/LanguageBundleHelper.js` (or `.qml`) - **New.** The shared language ↔ bundle helper.
-- `bridges/assets/qml/tst_LanguageBundleHelper.qml` - **New.** QML test of the helper.
+- `bridges/assets/qml/LanguageBundleHelper.qml` - **New.** The shared language ↔ bundle rule: `is_bundle_checked()`, `toggled_input_text()`, `urls_for_languages()`, the description, size and removal texts.
+- `bridges/assets/qml/LanguageBundleCheckBox.qml` - **New.** The bundle checkbox with description and size, bound to a selector's selection.
+- `bridges/assets/qml/tst_LanguageBundleHelper.qml` - **New.** QML test of the helper and of the checkbox wired to a `LanguageListSelector`.
 - `bridges/assets/qml/DownloadAppdataWindow.qml` - Thai Tipiṭaka checkbox, URL list, size warning.
 - `bridges/assets/qml/SuttaLanguagesWindow.qml` - Download and Remove checkboxes.
 - `bridges/assets/qml/LanguageListSelector.qml` - Unchanged API; used by the helper.
@@ -97,7 +98,7 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 ### Docs
 
 - `docs/thai-tipitaka-bundle.md` - **New** feature doc.
-- `CLAUDE.md`, `docs/README.md`, `PROJECT_MAP.md`, `docs/sutta-navigation-tree.md`, `docs/fulltext-index-storage-and-file-locking.md`, `docs/user-data-and-sqlite-analyze.md`, `docs/language-download-implementation.md`, `docs/backend-cli-and-npm-package.md`, `docs/simsapa-cli-and-localhost-api.md`, `docs/releases-info-and-fallback.md`, `docs/bootstrap-preflight.md` - Updates (`docs/bootstrap-preflight.md`: the `thai_tipitaka` step flag and `--only-bundles`, done).
+- `CLAUDE.md`, `docs/README.md`, `PROJECT_MAP.md`, `docs/sutta-navigation-tree.md`, `docs/fulltext-index-storage-and-file-locking.md`, `docs/user-data-and-sqlite-analyze.md`, `docs/language-download-implementation.md`, `docs/backend-cli-and-npm-package.md`, `docs/simsapa-cli-and-localhost-api.md`, `docs/releases-info-and-fallback.md`, `docs/bootstrap-preflight.md` - Updates (`docs/bootstrap-preflight.md`: the `thai_tipitaka` step flag and `--only-bundles`, done; `docs/language-download-implementation.md` "Language bundles", the CLI docs and `PROJECT_MAP.md`: the bundle download, done in 8.0).
 
 ### Notes
 
@@ -358,18 +359,18 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 **Depends on:** 6.0 (`languages.json` shape), 7.0 (import, installed query).
 
 - [ ] 8.0 Download and language UI (PRD §4.5 items 23–24, 26, 28, 30)
-  - [ ] 8.1 Add `get_language_bundles()` and `get_installed_bundles()` to `bridges/src/asset_manager.rs` and the `AssetManager.qml` stub; make the JSON parsing accept entries with and without `bundle`.
-  - [ ] 8.2 Create the shared helper (`LanguageBundleHelper.js` as a `.pragma library`, or a QML singleton) and add it to `qml_files` in `bridges/build.rs`.
-  - [ ] 8.3 `tst_LanguageBundleHelper.qml`: typing `th` → checked; ticking → `th` added to the text; unticking → removed; URL lists equal from either direction; pre-filled `th` (marker) gives both URLs.
-  - [ ] 8.4 `DownloadAppdataWindow.qml`: replace the commented-out "Include additional texts" slot with the Thai Tipiṭaka `CheckBox` + description (with the collections from the `bundle` object's `collections`, as names) + size line; shown only when a bundle is described; build URLs in `run_download()` (line ~464) with the helper; include the bundle size in the Idx 2 mobile large-download warning.
-  - [ ] 8.5 Check the `download_languages.txt` pre-selection path (`onCompleted` → `sync_selection_from_input()`) ticks the checkbox with no extra code.
-  - [ ] 8.6 `SuttaLanguagesWindow.qml` download section: the same checkbox above the "Download Languages" selector; "Download Selected Languages" fetches both archives for `th`.
-  - [ ] 8.7 `SuttaLanguagesWindow.qml` remove section: "Remove Thai Tipiṭaka" checkbox with the remove selector's polarity, shown when `get_installed_bundles()` has it; the confirmation text names everything removed (§6).
-  - [ ] 8.8 Keep-screen-on: the download window already brackets downloads with its `"download-appdata-window"` holder; check whether `SuttaLanguagesWindow.qml` has its own; add `"sutta-languages-download"` only where no holder covers the download and import (PRD item 30), released in the completion handler.
-  - [ ] 8.9 Window rules check: `onActivated` for any ComboBox, `Dialog` width clamp and `DialogHeader` for any new dialog, `Logger` not `console`.
-  - [ ] 8.10 `backend_cli/src/setup.rs`: `available_languages()` reads the bundle; `setup_urls()` adds `suttas_bundle_thai_tipitaka.tar.bz2` for `th`; the interactive flow mentions the Thai Tipiṭaka when `th` is chosen; tests for `setup_urls()` with and without `th`.
-  - [ ] 8.11 `backend_cli/src/db_upgrade.rs`: the upgrade from the marker file with `th` fetches both archives; test.
-  - [ ] 8.12 `make qml-test` (no new lint warnings in touched files), `make build -B`, `cd backend_cli && cargo test` pass.
+  - [x] 8.1 Add `get_language_bundles()` and `get_installed_bundles()` to `bridges/src/asset_manager.rs` and the `AssetManager.qml` stub; make the JSON parsing accept entries with and without `bundle`. (Done: `get_language_bundles()` returns a JSON string from `sutta_bundles::language_bundles_from_json()`, which also writes `collections_label` ("Dīgha and Majjhima Nikāya", `collections_label()`); a bundle the registry does not know, or under the wrong language, is skipped. Tests in `sutta_bundles.rs`.)
+  - [x] 8.2 Create the shared helper (`LanguageBundleHelper.js` as a `.pragma library`, or a QML singleton) and add it to `qml_files` in `bridges/build.rs`. (Done: `LanguageBundleHelper.qml`, a `QtObject` like `TitleUtils.qml`, and `LanguageBundleCheckBox.qml`, the checkbox with its description and size, used by both windows. A click breaks the `checked` binding, so `onToggled` reports the choice and binds again.)
+  - [x] 8.3 `tst_LanguageBundleHelper.qml`: typing `th` → checked; ticking → `th` added to the text; unticking → removed; URL lists equal from either direction; pre-filled `th` (marker) gives both URLs.
+  - [x] 8.4 `DownloadAppdataWindow.qml`: replace the commented-out "Include additional texts" slot with the Thai Tipiṭaka `CheckBox` + description (with the collections from the `bundle` object's `collections`, as names) + size line; shown only when a bundle is described; build URLs in `run_download()` (line ~464) with the helper; include the bundle size in the Idx 2 mobile large-download warning. (The description leaves out "and the Mahamakut commentaries" until 14.0 adds them; see 14.7.)
+  - [x] 8.5 Check the `download_languages.txt` pre-selection path (`onCompleted` → `sync_selection_from_input()`) ticks the checkbox with no extra code. (It does: the input text drives the selection, and the checkbox binds to it; `test_prefilled_th_gives_both_urls`.)
+  - [x] 8.6 `SuttaLanguagesWindow.qml` download section: the same checkbox above the "Download Languages" selector; "Download Selected Languages" fetches both archives for `th`.
+  - [x] 8.7 `SuttaLanguagesWindow.qml` remove section: "Remove Thai Tipiṭaka" checkbox with the remove selector's polarity, shown when `get_installed_bundles()` has it; the confirmation text names everything removed (§6). (Shown by what is installed, even when the build's `languages.json` has no `bundle` object; the confirmation reads "ไทย (th): SuttaCentral texts and the Thai Tipiṭaka, including the Siam Rath Pāli".)
+  - [x] 8.8 Keep-screen-on: the download window already brackets downloads with its `"download-appdata-window"` holder; check whether `SuttaLanguagesWindow.qml` has its own; add `"sutta-languages-download"` only where no holder covers the download and import (PRD item 30), released in the completion handler. (No new holder: `SuttaLanguagesWindow.qml` holds `"sutta-languages-window"` for the window's lifetime on mobile, which covers its downloads and imports.)
+  - [x] 8.9 Window rules check: `onActivated` for any ComboBox, `Dialog` width clamp and `DialogHeader` for any new dialog, `Logger` not `console`.
+  - [x] 8.10 `backend_cli/src/setup.rs`: `available_languages()` reads the bundle; `setup_urls()` adds `suttas_bundle_thai_tipitaka.tar.bz2` for `th`; the interactive flow mentions the Thai Tipiṭaka when `th` is chosen; tests for `setup_urls()` with and without `th`. (Done: `LanguageInfo.bundle`; `setup_urls()` takes the available languages; `bundle_notes()` prints "Language th includes the Thai Tipiṭaka (Dīgha and Majjhima Nikāya)." after the archive list; `--list-languages` shows the bundle under `th`. There is no interactive language question, so the note is in the archive list.)
+  - [x] 8.11 `backend_cli/src/db_upgrade.rs`: the upgrade from the marker file with `th` fetches both archives; test.
+  - [x] 8.12 `make qml-test` (no new lint warnings in touched files), `make build -B`, `cd backend_cli && cargo test` pass. (2026-11-25: QML 209 passed, no lint warning in a touched file; backend_cli all passed; `make build -B` builds.)
   - [ ] 8.13 Ask the maintainer to try both windows by hand (first-run download with the checkbox, typing `th`, removal), listing the steps.
 
 ### 9.0 Reading
@@ -490,3 +491,4 @@ Deferred by the maintainer (2026-11-25) so that the bundle can be used first. Ne
   - [ ] 14.4 Bootstrap: merge commentary sections into `<text_code>/th/mbu` records through `cst_commentaries`; introductions at the start of the unit of the vagga's first sutta; a section covering several units in its first sutta's unit, reported.
   - [ ] 14.5 Bootstrap unit tests: unit merging, introductions placement.
   - [ ] 14.6 Re-run the tool and the step; inspect `mn1.att/th/mbu` and `dn1.att/th/mbu` by hand.
+  - [ ] 14.7 Add "and the Mahamakut commentaries" to the Thai Tipiṭaka description in `LanguageBundleHelper.description_text()` (PRD item 24).

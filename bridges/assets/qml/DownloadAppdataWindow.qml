@@ -84,6 +84,7 @@ ApplicationWindow {
         // Initialize language selection from download_languages.txt if it exists
         init_add_languages = manager.get_init_languages();
         available_languages = manager.get_available_languages();
+        language_bundles = bundle_helper.parse_bundles(manager.get_language_bundles());
 
         // Parse init languages and set selected_languages
         if (init_add_languages !== "") {
@@ -213,6 +214,9 @@ ApplicationWindow {
     property string init_add_languages: ""
     property var available_languages: []
     property var selected_languages: []
+    // The bundles the compiled languages.json describes; LanguageBundleHelper.
+    property var language_bundles: []
+    readonly property var thai_tipitaka_bundle: bundle_helper.bundle_for_language(root.language_bundles, "th")
     property bool releases_info_checked: false
 
     // True while a download/extract is actively in flight. Drives the Android
@@ -223,6 +227,21 @@ ApplicationWindow {
     property bool force_close: false
 
     AssetManager { id: manager }
+    LanguageBundleHelper { id: bundle_helper }
+
+    // The large-download warning, with the selected bundles' sizes.
+    function large_download_text(): string {
+        let text = "The database assets are approx. 700 MB.";
+        const bundles = bundle_helper.selected_bundles(root.selected_languages, root.language_bundles);
+        for (let i = 0; i < bundles.length; i++) {
+            if (bundles[i].archive_bytes > 0) {
+                text += " The " + bundles[i].title + " adds approx. "
+                    + bundle_helper.megabytes_text(bundles[i].archive_bytes) + " to the download ("
+                    + bundle_helper.megabytes_text(bundles[i].installed_bytes) + " once installed).";
+            }
+        }
+        return text + " It is recommended to download using a Wi-Fi connection to not exceed your mobile data quota.";
+    }
 
     function start_redownload(urls) {
         logger.info(`DownloadAppdataWindow.start_redownload() with ${urls.length} URL(s)`);
@@ -449,21 +468,13 @@ ApplicationWindow {
             urls.push(index_tar_url);
         }
 
-        // Add language databases
-        const lang_input = language_list_selector.language_input.text.toLowerCase().trim();
-        let selected_langs = [];
-
-        if (lang_input !== "") {
-            const langs = lang_input.replace(/,/g, ' ').replace(/  +/g, ' ').split(' ');
-            selected_langs = langs.filter(lang => !['en', 'pli', 'san'].includes(lang));
+        // Add language databases, each with the bundle it brings (th: the
+        // Thai Tipiṭaka). The URLs come from the language codes only.
+        if (version[0] !== "v") {
+            version = "v" + version;
         }
-
-        // Add URLs for selected languages
-        for (let i = 0; i < selected_langs.length; i++) {
-            const lang = selected_langs[i];
-            const lang_url = `https://github.com/${github_repo}/releases/download/${version}/suttas_lang_${lang}.tar.bz2`;
-            urls.push(lang_url);
-        }
+        const selected_langs = bundle_helper.parse_codes(language_list_selector.language_input.text);
+        urls = urls.concat(bundle_helper.urls_for_languages(github_repo, version, selected_langs, root.language_bundles));
 
         /* logger.info("Show progress bar"); */
         download_progress_frame.visible = true;
@@ -643,11 +654,18 @@ ApplicationWindow {
                                 font.pointSize: root.pointSize
                             }
 
-                            // RadioButton {
-                            //     text: "Include additional texts"
-                            //     checked: false
-                            //     enabled: false
-                            // }
+                            // Synced with `th` in the language selector below.
+                            LanguageBundleCheckBox {
+                                Layout.topMargin: 10
+                                Layout.fillWidth: true
+                                bundle: root.thai_tipitaka_bundle
+                                selected_languages: root.selected_languages
+                                font_point_size: root.pointSize
+                                onBundle_toggled: function(checked) {
+                                    language_list_selector.language_input.text = bundle_helper.toggled_input_text(
+                                        language_list_selector.language_input.text, "th", checked);
+                                }
+                            }
                         }
 
                         // Language selection section
@@ -786,7 +804,7 @@ ApplicationWindow {
                         }
 
                         Text {
-                            text: "The database assets are approx. 700 MB. It is recommended to download using a Wi-Fi connection to not exceed your mobile data quota."
+                            text: root.large_download_text()
                             font.pointSize: root.pointSize
                             color: palette.text
                             wrapMode: Text.WordWrap

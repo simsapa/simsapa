@@ -86,7 +86,9 @@ property var available_languages: []    // List of "code|Name" strings
 4. User enters language codes or "*" for all
 5. User clicks Download button
 6. Validation checks entered codes against available languages
-7. URLs are generated: `https://github.com/simsapa/simsapa-assets/releases/download/{version}/suttas_lang_{lang}.tar.bz2`
+7. URLs are generated: `https://github.com/simsapa/simsapa-assets/releases/download/{version}/suttas_lang_{lang}.tar.bz2`,
+   followed by `suttas_bundle_{bundle}.tar.bz2` for a language that brings a
+   bundle (see "Language bundles" below)
 8. AssetManager downloads each tar.bz2 file
 9. AssetManager extracts to temp folder
 10. AssetManager detects `suttas_lang_*` / `suttas_bundle_*` archives and imports their databases to appdata
@@ -101,6 +103,37 @@ The import process for language databases:
 2. **Import**: Call `import_suttas_lang_to_appdata()` before moving files
 3. **Replace and insert**: `import_suttas_from_db()`, one transaction over the attached database (above)
 4. **Cleanup**: Remove the database file after successful import
+
+## Language bundles
+
+A bundle linked to a language (the Thai Tipiṭaka, linked to `th`) is one
+selection with that language. Its facts are in `backend/src/sutta_bundles.rs`;
+what the windows show comes from the `bundle` object of the language's entry
+in the compiled `assets/languages.json`, read by
+`language_bundles_from_json()` and served to QML as JSON by
+`AssetManager.get_language_bundles()`. Without that object (an app built with
+an older `languages.json`) no bundle is offered or downloaded.
+
+`LanguageBundleHelper.qml` holds the rule for both windows, and
+`LanguageBundleCheckBox.qml` is the control above the language selector:
+
+- The checkbox is a **binding** on the selector's selection (`th` selected →
+  ticked). A tick only edits the selector's input text
+  (`toggled_input_text()`); after the click the checkbox binds again, since a
+  click assignment breaks the binding.
+- The URLs are built from the language codes alone
+  (`urls_for_languages()`): `th` gives `suttas_lang_th` and
+  `suttas_bundle_thai_tipitaka`. The checkbox is never a second source of
+  URLs. `simsapa setup` builds the same list in `setup_urls()`.
+- `download_languages.txt` pre-fills the input, so an upgrade download ticks
+  the checkbox and fetches the bundle with no extra code.
+- The Sutta Languages window's remove section has a "Remove Thai Tipiṭaka"
+  checkbox with the remove selector's polarity (ticked = to be removed),
+  shown when `AssetManager.get_installed_bundles()` lists the bundle, whether
+  or not `languages.json` describes it. Removal goes through `th`.
+
+`tst_LanguageBundleHelper.qml` tests the rule with the two controls wired as
+the windows wire them.
 
 ## Removal
 

@@ -30,6 +30,8 @@ fn main() {
         "assets/qml/DocumentImportDialog.qml",
         "assets/qml/DocumentMetadataEditDialog.qml",
         "assets/qml/LanguageListSelector.qml",
+        "assets/qml/LanguageBundleHelper.qml",
+        "assets/qml/LanguageBundleCheckBox.qml",
         "assets/qml/DownloadProgressFrame.qml",
         "assets/qml/SearchBarInput.qml",
         "assets/qml/MobileKeyboardHelper.qml",

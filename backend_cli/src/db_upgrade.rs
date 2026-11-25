@@ -45,7 +45,7 @@ use crate::commands::check_updates::ReleaseChannelArg;
 use crate::exit::{CliError, CliResult, DATABASES_MISSING};
 use crate::output::{outln, print_json};
 use crate::setup::{
-    archive_file_name, available_languages, confirm, finish_install, install_release, installed_languages_for_download,
+    archive_file_name, available_languages, bundle_notes, confirm, finish_install, install_release, installed_languages_for_download,
     invalid_codes, open_installed_databases, parse_language_input, replace_databases, setup_urls,
 };
 
@@ -336,7 +336,7 @@ fn upgrade(args: &DbUpgradeArgs, json: bool, installed_version: String, release:
         }
     }
 
-    let urls = setup_urls(&release.github_repo, &release.version_tag, true, &langs);
+    let urls = setup_urls(&release.github_repo, &release.version_tag, true, &langs, &available);
     let file_names: Vec<String> = urls.iter().filter_map(|u| archive_file_name(u)).collect();
 
     errln!();
@@ -349,6 +349,9 @@ fn upgrade(args: &DbUpgradeArgs, json: bool, installed_version: String, release:
     errln!("Release {} from github.com/{}. Archives:", release.version_tag, release.github_repo);
     for name in &file_names {
         errln!("  {}", name);
+    }
+    for note in bundle_notes(&langs, &available) {
+        errln!("{}", note);
     }
     errln!("Destination: {}", paths.app_assets_dir.display());
     errln!("The download takes about 4.8 GB on disk once extracted.");
@@ -459,6 +462,31 @@ mod tests {
         assert_eq!(
             decide_db_upgrade(Some("1.1.0"), "1.1.0", Some(&release("nonsense")), true),
             DbUpgradeDecision::ReleasesUnreachable
+        );
+    }
+
+    // The upgrade downloads the installed languages again (here `th`, read
+    // from the old databases or from download_languages.txt), and `th` brings
+    // the bundle archive with it.
+    #[test]
+    fn test_upgrade_urls_with_th_fetch_the_bundle() {
+        let available = crate::setup::languages_from_json(
+            r#"[{"code": "th", "name": "ไทย", "sutta_count": 7,
+                "bundle": {"code": "thai_tipitaka", "title": "Thai Tipiṭaka", "collections": ["dn", "mn"]}}]"#,
+        );
+        let langs = parse_language_input("pli, th");
+        let urls = setup_urls("r/a", "v2.0.0", true, &langs, &available);
+        let names: Vec<String> = urls.iter().filter_map(|u| archive_file_name(u)).collect();
+        assert_eq!(
+            names,
+            [
+                "appdata.tar.bz2",
+                "dictionaries.tar.bz2",
+                "dpd.tar.bz2",
+                "index.tar.bz2",
+                "suttas_lang_th.tar.bz2",
+                "suttas_bundle_thai_tipitaka.tar.bz2",
+            ]
         );
     }
 }

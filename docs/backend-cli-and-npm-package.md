@@ -350,9 +350,13 @@ The procedure, in the CLI's order:
    never the snapshot, which holds one channel's releases.
 8. Build the URLs as `run_download()` does: `https://github.com/<repo>/releases/download/<v-tag>/`
    + `appdata`, `dictionaries`, `dpd`, `index` `.tar.bz2` (initial only), then
-   `suttas_lang_<code>.tar.bz2` per language. The CLI adds the `v` prefix in
-   both modes.
-9. List the archives and the destination, note the 4.8 GB, ask
+   `suttas_lang_<code>.tar.bz2` per language, each followed by
+   `suttas_bundle_<bundle>.tar.bz2` when the embedded `languages.json` gives
+   the language a `bundle` object (`th`: the Thai Tipiṭaka), as the GUI's
+   `LanguageBundleHelper.urls_for_languages()` does. The CLI adds the `v`
+   prefix in both modes.
+9. List the archives (with a line naming each selected language's bundle)
+   and the destination, note the 4.8 GB, ask
    `Continue? [y/N]` (for an upgrade, "Install the new databases and migrate
    your user data now?").
 10. Upgrade only: `export_user_data_to_assets()`. On an export error, list

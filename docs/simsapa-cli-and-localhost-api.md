@@ -44,7 +44,11 @@ so on a machine where the app is already set up it reports so and downloads
 nothing; `--simsapa-dir <path>` (or `SIMSAPA_DIR`) chooses another folder for
 any command. `simsapa setup --languages de,hu` adds sutta languages,
 `--list-languages` lists them, and `--channel main|development` chooses the
-release channel to install from, as for `db-upgrade` (A.8). `simsapa paths` shows the folder and which
+release channel to install from, as for `db-upgrade` (A.8). Thai (`th`) also
+downloads the Thai Tipiṭaka (the Siam Rath Pāli in Thai script with the
+Royal, MCU and Mahamakut Thai translations) when the release offers it:
+`--list-languages` shows it under `th`, and setup names it before asking to
+continue. `simsapa paths` shows the folder and which
 databases exist; any other command run before `setup` says so and exits 2.
 
 `simsapa app-assets` shows where the databases, fulltext indexes and other app

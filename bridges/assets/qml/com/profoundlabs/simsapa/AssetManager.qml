@@ -13,6 +13,16 @@ Item {
         return [];
     }
 
+    function get_language_bundles(): string {
+        console.log("get_language_bundles()");
+        return "[]";
+    }
+
+    function get_installed_bundles(): list<string> {
+        console.log("get_installed_bundles()");
+        return [];
+    }
+
     function get_init_languages(): string {
         console.log("get_init_languages()");
         return "";
