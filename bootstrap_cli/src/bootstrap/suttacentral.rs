@@ -3,7 +3,7 @@ use arangors::{Connection, Database};
 use arangors::client::reqwest::ReqwestClient;
 use serde_json::Value;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::fs;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -1136,6 +1136,8 @@ pub struct SuttaCentralImporter {
     sc_data_dir: PathBuf,
     lang: String,
     limit: Option<i32>,
+    /// See [`SuttaCentralImporter::with_bundled_royal_nikayas`].
+    bundled_royal_nikayas: BTreeSet<String>,
 }
 
 impl SuttaCentralImporter {
@@ -1145,7 +1147,17 @@ impl SuttaCentralImporter {
             sc_data_dir,
             lang: lang.to_string(),
             limit,
+            bundled_royal_nikayas: BTreeSet::new(),
         }
+    }
+
+    /// The nikayas (`dn`, `mn`) whose Royal Thai translation the Thai
+    /// Tipiṭaka bundle built in the same run carries. Their SuttaCentral
+    /// copies (`…/th/siam_rath`) are left out of `suttas_lang_th`, so that the
+    /// app does not have the same translation twice. Only `th` is affected.
+    pub fn with_bundled_royal_nikayas(mut self, nikayas: BTreeSet<String>) -> Self {
+        self.bundled_royal_nikayas = nikayas;
+        self
     }
 
     /// Import suttas for a specific language
@@ -1170,8 +1182,16 @@ impl SuttaCentralImporter {
 
         // Step 3: Get suttas
         logger::info(&format!("Step 3: Getting suttas for {}", lang));
-        let suttas = get_suttas(db, &titles, &templates, &self.sc_data_dir, lang, limit)?;
+        let mut suttas = get_suttas(db, &titles, &templates, &self.sc_data_dir, lang, limit)?;
         logger::info(&format!("Retrieved {} suttas", suttas.len()));
+
+        let dropped = drop_bundled_siam_rath(&mut suttas, lang, &self.bundled_royal_nikayas);
+        if dropped > 0 {
+            logger::info(&format!(
+                "Left out {} SuttaCentral siam_rath texts of {:?}: the Thai Tipiṭaka bundle carries them as …/th/royal",
+                dropped, self.bundled_royal_nikayas
+            ));
+        }
 
         // Step 4: Insert suttas into database
         logger::info(&format!("Step 4: Inserting {} suttas into database", suttas.len()));
@@ -1249,6 +1269,26 @@ impl SuttaImporter for SuttaCentralImporter {
     }
 }
 
+/// The SuttaCentral source label of the Royal Thai translation.
+pub const SC_ROYAL_THAI_SOURCE: &str = "siam_rath";
+
+/// Removes from a `th` import the SuttaCentral Royal Thai texts
+/// ([`SC_ROYAL_THAI_SOURCE`]) of the nikayas the Thai Tipiṭaka bundle carries
+/// in Royal. Other languages and sources are untouched. Returns the number
+/// removed.
+pub fn drop_bundled_siam_rath(
+    suttas: &mut HashMap<String, SuttaCentralData>,
+    lang: &str,
+    bundled_royal_nikayas: &BTreeSet<String>,
+) -> usize {
+    if lang != "th" || bundled_royal_nikayas.is_empty() {
+        return 0;
+    }
+    let before = suttas.len();
+    suttas.retain(|_, s| !(s.source_uid == SC_ROYAL_THAI_SOURCE && bundled_royal_nikayas.contains(&s.nikaya)));
+    before - suttas.len()
+}
+
 /// Compare uids the way a reader counts: runs of digits as numbers, the rest
 /// as text, so `an1.2` comes before `an1.10` and `dhp1-20` before `dhp21-32`.
 pub fn natural_uid_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -1288,6 +1328,66 @@ pub fn natural_uid_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sc_text(uid: &str, source_uid: &str) -> SuttaCentralData {
+        let uid_base = uid.split('/').next().unwrap();
+        SuttaCentralData {
+            uid: uid.to_string(),
+            sutta_ref: uid_to_ref(uid_base),
+            nikaya: uid_to_nikaya(uid_base),
+            language: uid.split('/').nth(1).unwrap().to_string(),
+            title: String::new(),
+            title_ascii: String::new(),
+            content_plain: String::new(),
+            content_html: None,
+            content_json: None,
+            content_json_tmpl: None,
+            source_uid: source_uid.to_string(),
+            sutta_range_group: None,
+            sutta_range_start: None,
+            sutta_range_end: None,
+        }
+    }
+
+    fn sc_texts(uids: &[(&str, &str)]) -> HashMap<String, SuttaCentralData> {
+        uids.iter().map(|(uid, source)| (uid.to_string(), sc_text(uid, source))).collect()
+    }
+
+    fn sorted_uids(suttas: &HashMap<String, SuttaCentralData>) -> Vec<String> {
+        let mut uids: Vec<String> = suttas.keys().cloned().collect();
+        uids.sort();
+        uids
+    }
+
+    #[test]
+    fn test_drop_bundled_siam_rath() {
+        let th = [
+            ("dn1/th/siam_rath", "siam_rath"),
+            ("mn1/th/siam_rath", "siam_rath"),
+            ("mn1/th/dhiranando", "dhiranando"),
+            ("sn1.1/th/siam_rath", "siam_rath"),
+            ("an1.1/th/siam_rath", "siam_rath"),
+            ("snp1.1/th/siam_rath", "siam_rath"),
+        ];
+
+        // Without the bundle every siam_rath text stays.
+        let mut all = sc_texts(&th);
+        assert_eq!(drop_bundled_siam_rath(&mut all, "th", &BTreeSet::new()), 0);
+        assert_eq!(all.len(), th.len());
+
+        // DN and MN in the bundle: their siam_rath texts go, the rest stay.
+        let nikayas: BTreeSet<String> = ["dn", "mn"].iter().map(|s| s.to_string()).collect();
+        let mut suttas = sc_texts(&th);
+        assert_eq!(drop_bundled_siam_rath(&mut suttas, "th", &nikayas), 2);
+        assert_eq!(
+            sorted_uids(&suttas),
+            ["an1.1/th/siam_rath", "mn1/th/dhiranando", "sn1.1/th/siam_rath", "snp1.1/th/siam_rath"]
+        );
+
+        // Another language is never touched.
+        let mut de = sc_texts(&[("mn1/de/siam_rath", "siam_rath")]);
+        assert_eq!(drop_bundled_siam_rath(&mut de, "de", &nikayas), 0);
+    }
 
     #[test]
     #[ignore] // Only run when ArangoDB is available

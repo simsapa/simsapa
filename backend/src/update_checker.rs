@@ -946,6 +946,18 @@ mod tests {
         assert!(!is_app_version_compatible_with_db_version(&app, &db));
     }
 
+    /// A release entry written by a bootstrap with sutta bundles carries
+    /// `suttas_bundles`; the parser ignores the key.
+    #[test]
+    fn test_release_entry_with_suttas_bundles() {
+        let json = r#"{"version_tag": "v1.4.0", "github_repo": "simsapa/simsapa-assets",
+            "suttas_lang": ["de", "th"], "suttas_bundles": ["thai_tipitaka"],
+            "date": "2026-11-25T10:00:00", "title": "Updates", "description": ""}"#;
+        let entry: ReleaseEntry = serde_json::from_str(json).unwrap();
+        assert_eq!(entry.suttas_lang, ["de", "th"]);
+        assert_eq!(entry.version_tag, "v1.4.0");
+    }
+
     // Tests for HTTP client functions
 
     fn create_mock_releases_info() -> ReleasesInfo {

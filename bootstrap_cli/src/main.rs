@@ -821,9 +821,16 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         skip_languages: bool,
 
-        /// Only import specific languages (comma-separated list, e.g., "hu,pt,de")
+        /// Only import specific languages (comma-separated list, e.g., "hu,pt,de").
+        /// A language with a sutta bundle brings its bundle too ("th" builds
+        /// suttas_lang_th and suttas_bundle_thai_tipitaka)
         #[arg(long, value_name = "LANG_CODES")]
         only_languages: Option<String>,
+
+        /// Build these sutta bundles (comma-separated list, e.g., "thai_tipitaka").
+        /// Without --only-languages, no language is imported
+        #[arg(long, value_name = "BUNDLE_CODES", conflicts_with = "skip_languages")]
+        only_bundles: Option<String>,
 
         /// Limit the number of suttas to import (for testing purposes)
         #[arg(long, value_name = "LIMIT")]
@@ -1274,13 +1281,14 @@ fn main() {
             gloss_corpus_explore::gloss_corpus_explore(&params)
         }
 
-        Commands::Bootstrap { write_new_dotenv, skip_appdata, skip_dpd, skip_languages, only_languages, limit, skip_archives } => {
+        Commands::Bootstrap { write_new_dotenv, skip_appdata, skip_dpd, skip_languages, only_languages, only_bundles, limit, skip_archives } => {
             bootstrap::bootstrap(bootstrap::BootstrapOptions {
                 write_new_dotenv,
                 skip_appdata,
                 skip_dpd,
                 skip_languages,
                 only_languages,
+                only_bundles,
                 limit,
                 skip_archives,
             })

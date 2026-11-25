@@ -10,8 +10,10 @@
 //! headings, paragraph anchors (`id="siam-<n>"`), and footnotes as per-record
 //! endnotes. See docs/thai-tipitaka-bundle.md.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 use std::sync::LazyLock;
 
 use anyhow::{bail, Context, Result};
@@ -24,10 +26,12 @@ use simsapa_backend::db::appdata_models::NewSutta;
 use simsapa_backend::db::appdata_schema::suttas;
 use simsapa_backend::footnotes::{footnote_id_prefix, marker_html};
 use simsapa_backend::helpers::sutta_html_to_plain_text;
+use simsapa_backend::db::fts_scripts::{analyze_db, vacuum_db};
 use simsapa_backend::logger;
 use simsapa_backend::thai_pali::thai_digits;
 
 use crate::bootstrap::helpers::{uid_to_nikaya, uid_to_ref, SuttaData};
+use crate::bootstrap::suttacentral::SC_ROYAL_THAI_SOURCE;
 use crate::bootstrap::suttas_core::sqlite_readonly_uri;
 
 /// The aligned database's `meta.schema_version` this module reads. A new
@@ -659,6 +663,213 @@ pub fn insert_records(conn: &mut SqliteConnection, records: &[BundleRecord]) -> 
     })
 }
 
+// === The bundle database, archive and release sidecar ===
+
+/// The bundle's code in `simsapa_backend::sutta_bundles::SUTTA_BUNDLES`.
+pub const BUNDLE_CODE: &str = "thai_tipitaka";
+
+/// `suttas_bundle_<code>.sqlite3`, the database in the bundle's archive.
+pub fn bundle_db_file_name(code: &str) -> String {
+    format!("suttas_bundle_{}.sqlite3", code)
+}
+
+/// The bundle code of a `suttas_bundle_<code>.sqlite3` file name.
+pub fn bundle_code_from_db_file_name(file_name: &str) -> Option<&str> {
+    file_name.strip_prefix("suttas_bundle_")?.strip_suffix(".sqlite3").filter(|c| !c.is_empty())
+}
+
+/// The app's FTS5 trigram index grows by about this fraction of the
+/// `content_plain` bytes when the bundle's rows are imported (measured on the
+/// language databases). Part of the `installed_bytes` estimate.
+pub const TRIGRAM_GROWTH_RATIO: f64 = 0.12;
+
+/// What `write_release_info()` needs to know of a bundle that the bundle
+/// database alone does not tell, written beside it by the bundle step. The
+/// index folders are deleted after archiving, before `write_release_info()`
+/// runs, so their sizes are measured here.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BundleSidecar {
+    /// The bundle database, after `VACUUM` (unless `--skip-archives`).
+    pub db_bytes: u64,
+    /// The fulltext index folders in the archive, by folder name. Empty until
+    /// the bundle ships its indexes.
+    pub index_bytes: BTreeMap<String, u64>,
+    pub content_plain_bytes: u64,
+    /// The collections the bundle holds in any edition, in canon order.
+    pub collections: Vec<String>,
+}
+
+impl BundleSidecar {
+    /// The space the bundle takes once imported: the database, the index
+    /// folders and the trigram index growth.
+    pub fn installed_bytes(&self) -> u64 {
+        self.db_bytes
+            + self.index_bytes.values().sum::<u64>()
+            + (self.content_plain_bytes as f64 * TRIGRAM_GROWTH_RATIO).round() as u64
+    }
+}
+
+/// `suttas_bundle_<code>.sizes.json`, beside the bundle database.
+pub fn sidecar_path(bundle_db_path: &Path) -> PathBuf {
+    let name = bundle_db_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    bundle_db_path.with_file_name(name.replace(".sqlite3", ".sizes.json"))
+}
+
+pub fn write_sidecar(bundle_db_path: &Path, sidecar: &BundleSidecar) -> Result<()> {
+    let path = sidecar_path(bundle_db_path);
+    fs::write(&path, serde_json::to_string_pretty(sidecar)?)
+        .with_context(|| format!("Cannot write {}", path.display()))
+}
+
+pub fn read_sidecar(bundle_db_path: &Path) -> Result<BundleSidecar> {
+    let path = sidecar_path(bundle_db_path);
+    let text = fs::read_to_string(&path).with_context(|| format!("Cannot read {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("Cannot parse {}", path.display()))
+}
+
+/// The nikayas (`dn`, `mn`) of the accepted Royal placements: their
+/// SuttaCentral copies are left out of `suttas_lang_th`.
+pub fn royal_nikayas(aligned: &AlignedData) -> BTreeSet<String> {
+    aligned
+        .placements
+        .iter()
+        .filter(|p| p.edition == "royal")
+        .map(|p| uid_to_nikaya(&p.sc_uid))
+        .collect()
+}
+
+/// Writes the bundle database: the appdata schema and the bundle's rows,
+/// with no FTS5 table (the app's insert trigger indexes the rows on import).
+/// An existing file is replaced.
+pub fn write_bundle_db(db_path: &Path, records: &[BundleRecord]) -> Result<usize> {
+    if matches!(db_path.try_exists(), Ok(true)) {
+        fs::remove_file(db_path).with_context(|| format!("Cannot remove {}", db_path.display()))?;
+    }
+    let mut conn = super::create_database_connection(db_path)?;
+    super::run_migrations(&mut conn)?;
+    insert_records(&mut conn, records)
+}
+
+/// The rows per `source_uid` of a bundle database.
+pub fn source_counts(db_path: &Path) -> Result<BTreeMap<String, i64>> {
+    let mut conn = SqliteConnection::establish(&sqlite_readonly_uri(db_path)?)
+        .with_context(|| format!("Cannot open {}", db_path.display()))?;
+    let rows: Vec<(Option<String>, i64)> = suttas::table
+        .group_by(suttas::source_uid)
+        .select((suttas::source_uid, diesel::dsl::count_star()))
+        .load(&mut conn)?;
+    Ok(rows.into_iter().map(|(s, n)| (s.unwrap_or_default(), n)).collect())
+}
+
+/// Stops when a `suttas_lang_th` database holds SuttaCentral Royal texts
+/// (`…/th/siam_rath`) of a nikaya the bundle carries in Royal: the release
+/// would have that part of the Royal translation twice. Texts of the other
+/// nikayas are expected (SuttaCentral has Royal SN and AN, the bundle not yet).
+pub fn check_lang_th_without_bundled_royal(lang_th_db: &Path, nikayas: &BTreeSet<String>) -> Result<()> {
+    if nikayas.is_empty() {
+        return Ok(());
+    }
+    let mut conn = SqliteConnection::establish(&sqlite_readonly_uri(lang_th_db)?)
+        .with_context(|| format!("Cannot open {}", lang_th_db.display()))?;
+    let nikayas: Vec<&str> = nikayas.iter().map(|n| n.as_str()).collect();
+    let duplicated: Vec<String> = suttas::table
+        .filter(suttas::source_uid.eq(SC_ROYAL_THAI_SOURCE))
+        .filter(suttas::nikaya.eq_any(&nikayas))
+        .select(suttas::uid)
+        .limit(5)
+        .load(&mut conn)?;
+    if !duplicated.is_empty() {
+        bail!(
+            "{} holds SuttaCentral Royal texts of {:?} (e.g. {}), which the Thai Tipiṭaka bundle also carries:              rebuild `th` together with the bundle (`--only-languages th`)",
+            lang_th_db.display(),
+            nikayas,
+            duplicated.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Copies the alignment report (`.md`, `.tsv`) from beside the aligned
+/// database into `dest_dir`.
+pub fn copy_report(aligned_db_path: &Path, dest_dir: &Path) -> Result<()> {
+    let aligned_dir = aligned_db_path.parent().context("The aligned database path has no folder")?;
+    for name in crate::bootstrap::source_paths::THAI_TIPITAKA_REPORT_SUBFILES {
+        let src = aligned_dir.join(name);
+        let dst = dest_dir.join(name);
+        fs::copy(&src, &dst).with_context(|| format!("Cannot copy {} to {}", src.display(), dst.display()))?;
+    }
+    Ok(())
+}
+
+fn file_bytes(path: &Path) -> Result<u64> {
+    Ok(fs::metadata(path).with_context(|| format!("Cannot stat {}", path.display()))?.len())
+}
+
+/// Where the bundle step writes and what it skips.
+pub struct BundleStepPaths<'a> {
+    pub aligned_db: &'a Path,
+    /// `dist/simsapa/app-assets/`: the bundle database and its sidecar.
+    pub assets_dir: &'a Path,
+    /// The release's `databases/`: the archive and the alignment report.
+    pub release_databases_dir: &'a Path,
+}
+
+/// The bundle step: reads the aligned database, writes the bundle database,
+/// its sidecar and its archive (database only until the bundle ships its
+/// fulltext indexes), and copies the alignment report next to the archive.
+pub fn bootstrap_bundle(
+    aligned: &AlignedData,
+    pali_titles: &HashMap<String, String>,
+    paths: &BundleStepPaths,
+    skip_archives: bool,
+) -> Result<PathBuf> {
+    let started = Instant::now();
+    log_left_out(aligned);
+
+    let records = build_records(aligned, pali_titles);
+    let missing_titles = records.iter().filter(|r| r.title_pali.is_none()).count();
+    if missing_titles > 0 {
+        logger::warn(&format!("Thai Tipiṭaka: {} records have no Pāli title", missing_titles));
+    }
+
+    let db_path = paths.assets_dir.join(bundle_db_file_name(BUNDLE_CODE));
+    let inserted = write_bundle_db(&db_path, &records)?;
+    logger::info(&format!(
+        "Thai Tipiṭaka: wrote {} records to {} in {:?}",
+        inserted,
+        db_path.display(),
+        started.elapsed()
+    ));
+
+    super::ensure_archivable_db(&db_path)?;
+    if !skip_archives {
+        vacuum_db(&db_path)?;
+    }
+    analyze_db(&db_path)?;
+
+    let sidecar = BundleSidecar {
+        db_bytes: file_bytes(&db_path)?,
+        index_bytes: BTreeMap::new(),
+        content_plain_bytes: records.iter().map(|r| r.content_plain.len() as u64).sum(),
+        collections: aligned.collections(),
+    };
+    write_sidecar(&db_path, &sidecar)?;
+    logger::info(&format!(
+        "Thai Tipiṭaka: database {} bytes, content_plain {} bytes, installed estimate {} bytes",
+        sidecar.db_bytes,
+        sidecar.content_plain_bytes,
+        sidecar.installed_bytes()
+    ));
+
+    if !skip_archives {
+        super::create_database_archive(&db_path, paths.release_databases_dir)?;
+    }
+    copy_report(paths.aligned_db, paths.release_databases_dir)?;
+
+    logger::info(&format!("Thai Tipiṭaka bundle step done in {:?}", started.elapsed()));
+    Ok(db_path)
+}
+
 /// Logs the editions and collections that are left out: a `failed` one as a
 /// warning, the `not_attempted` ones (phase 2) in one line.
 pub fn log_left_out(aligned: &AlignedData) {
@@ -883,6 +1094,84 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert_eq!(uids, ["mn1/pli/siam", "mn1/th/mcu", "mn2/th/mcu"]);
     }
 
+    #[test]
+    fn bundle_db_file_names() {
+        assert_eq!(bundle_db_file_name(BUNDLE_CODE), "suttas_bundle_thai_tipitaka.sqlite3");
+        assert_eq!(bundle_code_from_db_file_name("suttas_bundle_thai_tipitaka.sqlite3"), Some("thai_tipitaka"));
+        assert_eq!(bundle_code_from_db_file_name("suttas_lang_th.sqlite3"), None);
+        assert_eq!(bundle_code_from_db_file_name("suttas_bundle_.sqlite3"), None);
+        assert_eq!(
+            sidecar_path(Path::new("/x/suttas_bundle_thai_tipitaka.sqlite3")),
+            Path::new("/x/suttas_bundle_thai_tipitaka.sizes.json")
+        );
+        assert!(simsapa_backend::sutta_bundles::bundle_by_code(BUNDLE_CODE).is_some());
+    }
+
+    #[test]
+    fn royal_nikayas_are_those_of_accepted_royal_placements() {
+        let mut aligned = fixture_aligned();
+        // The fixture's Royal DN is failed and its SN not attempted.
+        assert!(royal_nikayas(&aligned).is_empty());
+        let mut royal = aligned.placements[0].clone();
+        royal.edition = "royal".to_string();
+        royal.sc_uid = "dn2".to_string();
+        aligned.placements.push(royal);
+        assert_eq!(royal_nikayas(&aligned).into_iter().collect::<Vec<_>>(), ["dn"]);
+    }
+
+    #[test]
+    fn bundle_db_counts_and_sidecar() {
+        let aligned = fixture_aligned();
+        let records = build_records(&aligned, &pali_titles());
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(bundle_db_file_name(BUNDLE_CODE));
+        assert_eq!(write_bundle_db(&db, &records).unwrap(), 3);
+        // A second run replaces the file, it does not add to it.
+        assert_eq!(write_bundle_db(&db, &records).unwrap(), 3);
+        let counts = source_counts(&db).unwrap();
+        assert_eq!(counts, BTreeMap::from([("mcu".to_string(), 2), ("siam".to_string(), 1)]));
+
+        // No FTS5 table: the app's insert trigger indexes the rows on import.
+        let mut conn = SqliteConnection::establish(db.to_str().unwrap()).unwrap();
+        let fts: Vec<MetaRow> = sql_query("SELECT name AS value FROM sqlite_master WHERE name LIKE '%fts%'")
+            .load(&mut conn)
+            .unwrap();
+        assert!(fts.is_empty(), "{:?}", fts.iter().map(|r| &r.value).collect::<Vec<_>>());
+
+        let sidecar = BundleSidecar {
+            db_bytes: 1000,
+            index_bytes: BTreeMap::from([("th.thai_tipitaka".to_string(), 200)]),
+            content_plain_bytes: 500,
+            collections: aligned.collections(),
+        };
+        assert_eq!(sidecar.installed_bytes(), 1000 + 200 + 60);
+        write_sidecar(&db, &sidecar).unwrap();
+        assert_eq!(read_sidecar(&db).unwrap(), sidecar);
+    }
+
+    #[test]
+    fn lang_th_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("suttas_lang_th.sqlite3");
+        let mut conn = super::super::create_database_connection(&db).unwrap();
+        super::super::run_migrations(&mut conn).unwrap();
+        conn.batch_execute(
+            "INSERT INTO suttas (uid, sutta_ref, nikaya, language, source_uid) VALUES
+                ('mn1/th/siam_rath', 'MN 1', 'mn', 'th', 'siam_rath'),
+                ('sn1.1/th/siam_rath', 'SN 1.1', 'sn', 'th', 'siam_rath'),
+                ('dn1/th/dhiranando', 'DN 1', 'dn', 'th', 'dhiranando');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let set = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+        // SN is not in the bundle, and DN has only another translator.
+        check_lang_th_without_bundled_royal(&db, &set(&["dn"])).unwrap();
+        check_lang_th_without_bundled_royal(&db, &set(&[])).unwrap();
+        let err = check_lang_th_without_bundled_royal(&db, &set(&["dn", "mn"])).unwrap_err().to_string();
+        assert!(err.contains("mn1/th/siam_rath") && err.contains("--only-languages th"), "{}", err);
+    }
+
     /// The real aligned database and the dist appdata's `/pli/ms` titles:
     /// every accepted placement renders. With `THAI_TIPITAKA_INSPECT_DIR` set,
     /// writes the bundle records into `<dir>/thai-tipitaka-records.sqlite3`
@@ -930,6 +1219,51 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
                 );
                 std::fs::write(dir.join(format!("{}.html", uid.replace('/', "_"))), page).unwrap();
             }
+        }
+    }
+
+    /// The bundle step end to end on the real aligned database, into a
+    /// scratch folder (`THAI_TIPITAKA_BUNDLE_DIR`, or a temporary one): the
+    /// database, the sidecar, the archive and the report. The Pāli titles come
+    /// from the dist appdata, so ArangoDB is not needed.
+    #[test]
+    #[ignore]
+    fn test_real_data_bundle_step() {
+        let assets = source_paths::bootstrap_assets_dir_from_crate();
+        let aligned_db = assets.join(source_paths::thai_tipitaka_aligned_db());
+        let aligned = read_aligned(&mut open_aligned_db(&aligned_db).unwrap()).unwrap();
+        let appdata = assets.join("dist/simsapa/app-assets/appdata.sqlite3");
+        let titles =
+            load_pali_titles(&mut SqliteConnection::establish(&sqlite_readonly_uri(&appdata).unwrap()).unwrap()).unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let out = std::env::var("THAI_TIPITAKA_BUNDLE_DIR").map(PathBuf::from).unwrap_or_else(|_| tmp.path().to_path_buf());
+        let (assets_dir, release_dir) = (out.join("app-assets"), out.join("databases"));
+        for d in [&assets_dir, &release_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let paths = BundleStepPaths { aligned_db: &aligned_db, assets_dir: &assets_dir, release_databases_dir: &release_dir };
+        let db = bootstrap_bundle(&aligned, &titles, &paths, false).unwrap();
+
+        let counts = source_counts(&db).unwrap();
+        assert_eq!(
+            counts,
+            BTreeMap::from([
+                ("mbu".to_string(), 186),
+                ("mcu".to_string(), 179),
+                ("royal".to_string(), 186),
+                ("siam".to_string(), 186)
+            ])
+        );
+        let sidecar = read_sidecar(&db).unwrap();
+        assert_eq!(sidecar.collections, ["dn", "mn"]);
+        assert!(sidecar.installed_bytes() > sidecar.db_bytes);
+
+        let archive = release_dir.join("suttas_bundle_thai_tipitaka.tar.bz2");
+        let listing = std::process::Command::new("tar").arg("tjf").arg(&archive).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&listing.stdout).trim(), "suttas_bundle_thai_tipitaka.sqlite3");
+        for name in source_paths::THAI_TIPITAKA_REPORT_SUBFILES {
+            assert!(release_dir.join(name).is_file(), "{} not copied", name);
         }
     }
 }
