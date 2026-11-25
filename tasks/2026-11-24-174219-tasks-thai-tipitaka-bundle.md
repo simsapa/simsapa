@@ -6,7 +6,7 @@ Source PRD: [2026-11-24-174219-prd---thai-tipitaka-bundle.md](./2026-11-24-17421
 
 The feature ships in two phases (PRD §1, §4.3a):
 
-- **Phase 1 (this task list): DN and MN.** All five texts, Mahamakut commentary included, and every app-side part of the feature.
+- **Phase 1 (this task list): DN and MN.** The four canon editions, and every app-side part of the feature. The Mahamakut commentary follows in task 14.0 (deferred, 2026-11-25).
 - **Phase 2: SN, AN, KN, Vinaya, Abhidhamma.** Done in the alignment tool, with its own task list (task 13.0). It needs no app code change, only the tool, its overrides and a re-bootstrap.
 
 Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap-assets-resources/thai-tipitaka/`, its own git repo) from the start. The bootstrap reads only the tool's aligned database.
@@ -19,9 +19,16 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - `src/layout.rs` - Layout normalization: indents, line joining (Pāli with a space, Thai without, except after numbers and punctuation), space collapsing.
 - `src/parse.rs` - Pages → notes and body lines → blocks (`heading`, `paragraph`, `text`, `verse`, `end_line`) and footnotes, per edition; the observed layout is documented at its top; issues for the report.
 - `src/aligned_db.rs` - The aligned DB schema (`SCHEMA_SQL`, `SCHEMA_VERSION`).
-- `src/edition.rs`, `src/paths.rs`, `src/main.rs` - Editions, default paths, CLI (`load`, `parse`, `stats`).
+- `src/edition.rs`, `src/paths.rs`, `src/main.rs` - Editions, default paths, CLI (`load`, `parse`, `stats`, `align`).
 - `src/lib.rs` - Includes the one romanizer with `#[path = "../../../../simsapa/backend/src/thai_pali.rs"]`.
-- `src/align.rs`, `src/commentary.rs`, `src/report.rs` - To come (tasks 3–4): alignment, Mahamakut commentary sections, the report.
+- `src/sc.rs` - SuttaCentral inputs: tree order, first `sya` reference (a Siam Rath page), `/pli/ms` titles (read-only), the sc-data commit.
+- `src/align.rs` - Siam Rath alignment (`sya` page, title, close title, order), the Thai editions by shared paragraph numbers, the Mahamakut canon cut, footnote assignment, acceptance and thresholds.
+- `src/overrides.rs` - Parses `../alignment-overrides.toml`.
+- `src/pipeline.rs` - The `align` run and outputs; the real-data tests (sya pages, pinned placements, romanizer vs `/pli/ms` and `vidyut-lipi`).
+- `src/report.rs` - `thai-tipitaka-alignment-report.md` / `.tsv`.
+- `docs/alignment.md` - The alignment, its findings and how to read the report.
+- `Cargo.toml` - `serde_json` (`preserve_order`); `vidyut-lipi =0.2.0` as a dev-dependency only.
+- `src/commentary.rs` - To come (task 14.0): Mahamakut commentary sections.
 - `CLAUDE.md`, `README.md`, `tasks/`, `docs/aligned-db.md`, `docs/source-layout.md` - Scope and rules, the aligned DB contract with the bootstrap, the source layout and the parser's decisions.
 
 ### Bootstrap (`bootstrap_cli/`)
@@ -189,41 +196,37 @@ Update the file after completing each sub-task, not just after completing an ent
 
 **Depends on:** 2.0.
 
-- [ ] 3.0 Alignment and the report (PRD §4.3, §4.3a)
-  - [ ] 3.1 Load the SuttaCentral `sya` references: map each mūla uid to its first `sya<vol>.<n>`, and list the suttas of each volume in SuttaCentral order.
-  - [ ] 3.2 Siam Rath aligner for DN and MN, per volume: place each sutta at the heading before its `sya` paragraph, and check that the romanized heading matches the `/pli/ms` title (normalized comparison: lowercase, diacritics-insensitive, strip `suttaṃ` / `suttanta` endings and numbers).
-  - [ ] 3.3 Fallback (step 14.4): when `sya` disagrees or is missing, place by title and order between already placed neighbours; log a `Disagreement`.
-  - [ ] 3.4 Parse `alignment-overrides.toml` and apply overrides before the automatic steps; an override naming an unknown uid or paragraph is an error. Add the DN/MN overrides the report asks for.
-  - [ ] 3.5 Align Royal (`[n]`), MCU (`{n}`) and the Mahamakut canon (`[n]` within `volumn_orig`) to the Siam Rath placements by the shared paragraph numbers; check that the Royal sutta heading (`๑. มูลปริยายสูตร`) stands at the same boundary, and report where not.
-  - [ ] 3.6 Acceptance checks and the per-collection threshold config (a `const` table, maintainer-editable); write `acceptance` rows, `not_attempted` for every collection outside phase 1.
-  - [ ] 3.7 Write the report beside the aligned DB: `thai-tipitaka-alignment-report.md` and `.tsv`, with per edition × collection counts (by `sya`, title/order, override, range, left out), every `Disagreement`, unclassified Mahamakut paragraphs, multi-unit commentary sections and the per-volume Mahamakut heading counts (filled by task 4). Also the parser's issues per edition and volume (`parse::IssueKind`: merged pages, notes without markers, markers without notes, misnumbered markers — in Siam Rath volume 13 the marker ๔ is nearly always printed ๓ — stray line-end marks, paragraphs missing from `items`, unplaced note lines) and missing paragraph numbers (Mahamakut DN 230).
-  - [ ] 3.8 Ignored regression test against the real dumps (PRD item 15): for each `*_reference.json`, first `sya<vol>.<n>`, check paragraph `n` exists in the edition's volume; assert the measured counts (Royal 4,274 / MCU 4,192 / Mahamakut 4,157 / Siam Rath 4,273 of 4,640). Run capped.
-  - [ ] 3.9 Ignored test that pins the accepted DN and MN placements (counts per method and edition), so phase-2 rule changes cannot move them unnoticed.
-  - [ ] 3.10 Ignored test: `thai_pali_to_roman()` of every DN/MN Siam Rath heading that aligned by `sya` matches its `/pli/ms` title (report the mismatch list; fix the romanizer, not the data). Also convert each heading with `vidyut-lipi` (MIT; `Scheme::Thai` → `Scheme::Iast`), a **dev-dependency of the tool only**, never shipped (it pulls in `clap` and `wasm-bindgen`). Report every heading where the two romanizers disagree beside the `/pli/ms` mismatches. Its Thai tests are Sanskrit-only, so a disagreement is a lead to check, not a verdict.
-  - [ ] 3.11 Unit tests on fixtures for 3.2–3.5 (a two-sutta volume, a disagreement, an override, a Royal heading off by one paragraph).
+- [x] 3.0 Alignment and the report (PRD §4.3, §4.3a)
+  - [x] 3.1 Load the SuttaCentral `sya` references: map each mūla uid to its first `sya<vol>.<n>`, and list the suttas of each volume in SuttaCentral order. **`<n>` is the Siam Rath page, not the paragraph number** (`mn2`: `sya12.12`–`sya12.20`, the pages of its paragraphs 10–19); the aligner places a sutta at a heading on that page.
+  - [x] 3.2 Siam Rath aligner for DN and MN, per volume: place each sutta at the heading before its `sya` paragraph, and check that the romanized heading matches the `/pli/ms` title (normalized comparison: lowercase, diacritics-insensitive, strip `suttaṃ` / `suttanta` endings and numbers).
+  - [x] 3.3 Fallback (step 14.4): when `sya` disagrees or is missing, place by title and order between already placed neighbours; log a `Disagreement`.
+  - [x] 3.4 Parse `alignment-overrides.toml` and apply overrides before the automatic steps; an override naming an unknown uid or paragraph is an error. Add the DN/MN overrides the report asks for (none needed: the file holds only its format comment).
+  - [x] 3.5 Align Royal (`[n]`), MCU (`{n}`) and the Mahamakut canon (`[n]` within `volumn_orig`) to the Siam Rath placements by the shared paragraph numbers; check that the Royal sutta heading (`๑. มูลปริยายสูตร`) stands at the same boundary, and report where not. A Mahamakut placement ends at the canon's closing line (`มูลปริยายสูตรที่ ๑ จบ.`); the commentary after it is left out until task 14.0.
+  - [x] 3.6 Acceptance checks and the per-collection threshold config (a `const` table, maintainer-editable); write `acceptance` rows, `not_attempted` for every collection outside phase 1. MCU MN passes at 145/152 (0.954) because the dump's MCU volume 13 stops at MN 93; the maintainer keeps it in (2026-11-25), to revisit later.
+  - [x] 3.7 Write the report beside the aligned DB: `thai-tipitaka-alignment-report.md` and `.tsv`, with per edition × collection counts (by `sya`, title/order, override, range, left out), every `Disagreement`, and the Mahamakut commentary blocks left out after each canon closing line (the commentary itself is task 14.0). Also the parser's issues per edition and volume (`parse::IssueKind`: merged pages, notes without markers, markers without notes, misnumbered markers — in Siam Rath volume 13 the marker ๔ is nearly always printed ๓ — stray line-end marks, paragraphs missing from `items`, unplaced note lines) and missing paragraph numbers (Mahamakut DN 230).
+  - [x] 3.8 Ignored regression test against the real dumps (PRD item 15): for each `*_reference.json`, first `sya<vol>.<n>`. Done as `test_real_sya_references_are_siam_pages`: all 4,640 name a page of `pali_siam`. The counts planned here (Royal 4,274 / MCU 4,192 / Mahamakut 4,157 / Siam Rath 4,273) read `<n>` as a paragraph number and are not asserted.
+  - [x] 3.9 Ignored test that pins the accepted DN and MN placements (counts per method and edition), so phase-2 rule changes cannot move them unnoticed.
+  - [x] 3.10 Ignored test: `thai_pali_to_roman()` of every DN/MN Siam Rath heading that aligned by `sya` matches its `/pli/ms` title (report the mismatch list; fix the romanizer, not the data). Also convert each heading with `vidyut-lipi` (MIT; `Scheme::Thai` → `Scheme::Iast`), a **dev-dependency of the tool only**, never shipped (it pulls in `clap` and `wasm-bindgen`). Report every heading where the two romanizers disagree beside the `/pli/ms` mismatches. Its Thai tests are Sanskrit-only, so a disagreement is a lead to check, not a verdict.
+  - [x] 3.11 Unit tests on fixtures for 3.2–3.5 (a two-sutta volume, a disagreement, an override, a Royal heading off by one paragraph).
 
-### 4.0 Mahamakut commentary sections (tool) and record rendering (bootstrap)
+### 4.0 Record rendering (bootstrap)
+
+The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-11-25): the bundle ships first with the four canon editions. The Mahamakut canon placements already end at the canon's closing line (task 3.2), so the commentary after it is left out of `<sc_uid>/th/mbu` until 14.0.
 
 **Specs.**
 
-- **Tool:** classify Mahamakut DN/MN blocks into canon and commentary, and write `commentary_sections` (text blocks plus the `sc_uid`s each section covers, an introduction flag). In MN the pattern is regular: sutta heading, `[n]` paragraphs, `อรรถกถา<title>`, commentary, a closing in one of the forms of PRD item 11 (`จบอรรถกถา…`, `จบ อรรถกถา…`, `จบ อรรถกถาแห่ง…`), `จบสูตรที่ ๑`.
 - **Bootstrap:** record shape per PRD §4.2 item 6: `uid`, `language`, `source_uid`, `sutta_ref`, `nikaya` (SuttaCentral form), `title` (Thai heading), `title_ascii` = `title`, `title_pali` from `/pli/ms`, `content_html`, `content_plain` (Thai script, also for Siam Rath), `sutta_range_*` from `sutta_range_from_ref()`, `content_json` NULL, `source_info` / `copyright` attribution.
 - Anchors: `id="siam-<n>"` on Siam Rath `[n]` and MCU `{n}`; visible numbers keep Thai digits. Footnotes as per-record endnotes, using the existing footnote markup (`docs/sutta-display-settings-and-multi-column-view.md` §8, §10).
-- Commentary records: `<cst_att_text_code>/th/mbu`, the unit from the `att` row of `cst_commentaries` for each covered `sc_uid` (every DN and MN text has one), merged in order by the bootstrap.
 
 **Depends on:** 3.0.
 
-- [ ] 4.0 Mahamakut commentary sections and record rendering (PRD §4.2 items 6–7, 11–12)
-  - [ ] 4.1 Tool: classify Mahamakut DN/MN blocks into canon / commentary (openings `อรรถกถา<title>สูตร` and the other forms of item 11; closings in all three forms; book and vagga introductions). Unclassified paragraphs are reported and left out. The parser keeps the commentary's citations of canon paragraphs (`(๒๖)` / `[๒๖]` at a block start, number not above the last canon paragraph) as `text` and reports them as `commentary_paragraph_citation`; they can help assign sections to suttas.
-  - [ ] 4.2 Tool: assign commentary sections to suttas by order and by the number or title in the heading; write `commentary_sections`; count openings and closings per volume for the report.
-  - [ ] 4.3 Tool: fixture tests for the canon/commentary split, the closing forms and the introductions.
-  - [ ] 4.4 Tool: write the aligned DB for DN and MN; read the report with the maintainer.
-  - [ ] 4.5 Bootstrap: read the anchor and footnote sections (§8, §10) of `docs/sutta-display-settings-and-multi-column-view.md` and an existing record's `content_html` with endnotes, and copy its markup.
-  - [ ] 4.6 Bootstrap: in `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`, read the aligned DB (accepted collections only) and write `render_html()` / `render_plain()` from a placement's blocks: headings, paragraphs with anchors, footnote markers linked to endnotes. `content_plain` gets the same text processing as other records (`docs/text-processing-for-contains-match-and-fulltext-match-search.md`), checked to leave Thai intact.
-  - [ ] 4.7 Bootstrap: build `Sutta` rows for Siam Rath, Royal, MCU and the Mahamakut canon, with attribution strings per §4.1 item 5 (MCU edition per §8 Q2 once known).
-  - [ ] 4.8 Bootstrap: merge commentary sections into `<text_code>/th/mbu` records through `cst_commentaries`; introductions at the start of the unit of the vagga's first sutta; a section covering several units in its first sutta's unit, reported.
-  - [ ] 4.9 Bootstrap unit tests on a fixture aligned DB: anchors (`siam-<n>`, Arabic digits, Thai visible), MCU `[n]` shown without anchor, endnote links, unit merging, introductions placement, a `not_attempted` and a `failed` collection left out.
-  - [ ] 4.10 Run the step on DN and MN end to end into a scratch DB and inspect a few records by hand (`mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu`, `mn1/th/mbu`, `mn1.att/th/mbu`, `dn1.att/th/mbu`).
+- [ ] 4.0 Record rendering (PRD §4.2 items 6–9)
+  - [ ] 4.1 Tool: write the aligned DB for DN and MN; read the report with the maintainer.
+  - [ ] 4.2 Bootstrap: read the anchor and footnote sections (§8, §10) of `docs/sutta-display-settings-and-multi-column-view.md` and an existing record's `content_html` with endnotes, and copy its markup.
+  - [ ] 4.3 Bootstrap: in `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`, read the aligned DB (accepted collections only) and write `render_html()` / `render_plain()` from a placement's blocks: headings, paragraphs with anchors, footnote markers linked to endnotes. `content_plain` gets the same text processing as other records (`docs/text-processing-for-contains-match-and-fulltext-match-search.md`), checked to leave Thai intact.
+  - [ ] 4.4 Bootstrap: build `Sutta` rows for Siam Rath, Royal, MCU and the Mahamakut canon, with attribution strings per §4.1 item 5 (MCU edition per §8 Q2 once known).
+  - [ ] 4.5 Bootstrap unit tests on a fixture aligned DB: anchors (`siam-<n>`, Arabic digits, Thai visible), MCU `[n]` shown without anchor, endnote links, a `not_attempted` and a `failed` collection left out.
+  - [ ] 4.6 Run the step on DN and MN end to end into a scratch DB and inspect a few records by hand (`mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu`, `mn1/th/mbu`).
 
 ### 5.0 Thai fulltext search and multi-folder indexes
 
@@ -437,7 +440,8 @@ Update the file after completing each sub-task, not just after completing an ent
 - Phase 2 is planned and tracked in the alignment tool's own `tasks/`, not here. This task only starts it and records the hand-over.
 - Findings to carry into its PRD (measured 2026-11-25, PRD §4.2 item 11, §4.3 items 13–15):
   - **SN and AN:** Siam Rath has no sutta headings; suttas end with an ordinal line (`ปฐมํ ฯ`) and titles appear only in the uddāna. Royal has numbered, titled sutta headings (`๑ เทศนาสูตร`) and `จบสูตรที่ ๑`. Boundaries come from both.
-  - **Files without `sya`:** SN 574 of 1,816; AN 864 of 1,407, plus 127 misses (volume 22). These need the order-and-title fallback and the range records.
+  - **`sya<vol>.<n>` is a Siam Rath page, not a paragraph number** (found in task 3; the tool's `docs/alignment.md`). The per-collection "hit / miss" counts of PRD item 15 read it as a paragraph number and must be re-measured by page. In SN and AN a page holds several suttas, so the `sya` page narrows the search to a page, and the ordinal end lines and Royal headings find the boundary on it.
+  - **Files without `sya`:** SN 574 of 1,816; AN 864 of 1,407 (volume 22 has none). These need the order-and-title fallback and the range records.
   - **KN, Vinaya, Abhidhamma:** `sya` on 1,525 of 2,351, 371 of 419 and 773 of 1,102 SuttaCentral files. Vinaya and Abhidhamma uids are per rule or section over continuous paragraphs.
   - **Mahamakut commentary** exists in the Vinaya (Samantapāsādikā; headings not yet identified) and the Abhidhamma (Kathāvatthu closes with `อรรถกถา<title> จบ`). Opening and closing counts disagree in several volumes (32: 21/270, 34: 53/2), so the heading forms are per volume.
   - The Abhidhamma commentary uid scheme (PRD §8 Q1).
@@ -449,3 +453,22 @@ Update the file after completing each sub-task, not just after completing an ent
   - [ ] 13.1 With the maintainer, choose the order of the phase-2 collections.
   - [ ] 13.2 Write the phase-2 PRD and task list in the tool's `tasks/`, from the findings above.
   - [ ] 13.3 Note in `docs/thai-tipitaka-bundle.md` that collections are added by the tool and a re-bootstrap, with no app change, and how to check a new collection (report, acceptance, `--only-bundles thai_tipitaka`, the item-10 guard).
+
+### 14.0 Mahamakut commentary (deferred)
+
+Deferred by the maintainer (2026-11-25) so that the bundle can be used first. Needs no schema change: `commentary_sections` and `commentary_section_uids` are in the aligned DB from the start.
+
+**Specs.**
+
+- **Tool:** classify Mahamakut DN/MN blocks into canon and commentary, and write `commentary_sections` (text blocks plus the `sc_uid`s each section covers, an introduction flag). In MN the pattern is regular: sutta heading, `[n]` paragraphs, `อรรถกถา<title>`, commentary, a closing in one of the forms of PRD item 11 (`จบอรรถกถา…`, `จบ อรรถกถา…`, `จบ อรรถกถาแห่ง…`), `จบสูตรที่ ๑`.
+- Commentary records: `<cst_att_text_code>/th/mbu`, the unit from the `att` row of `cst_commentaries` for each covered `sc_uid` (every DN and MN text has one), merged in order by the bootstrap.
+
+**Depends on:** 3.0, 4.0.
+
+- [ ] 14.0 Mahamakut commentary sections (PRD §4.2 items 11–12)
+  - [ ] 14.1 Tool: classify Mahamakut DN/MN blocks into canon / commentary (openings `อรรถกถา<title>สูตร` and the other forms of item 11; closings in all three forms; book and vagga introductions). Unclassified paragraphs are reported and left out. The parser keeps the commentary's citations of canon paragraphs (`(๒๖)` / `[๒๖]` at a block start, number not above the last canon paragraph) as `text` and reports them as `commentary_paragraph_citation`; they can help assign sections to suttas.
+  - [ ] 14.2 Tool: assign commentary sections to suttas by order and by the number or title in the heading; write `commentary_sections`; count openings and closings per volume for the report, and list unclassified Mahamakut paragraphs and multi-unit sections in it.
+  - [ ] 14.3 Tool: fixture tests for the canon/commentary split, the closing forms and the introductions.
+  - [ ] 14.4 Bootstrap: merge commentary sections into `<text_code>/th/mbu` records through `cst_commentaries`; introductions at the start of the unit of the vagga's first sutta; a section covering several units in its first sutta's unit, reported.
+  - [ ] 14.5 Bootstrap unit tests: unit merging, introductions placement.
+  - [ ] 14.6 Re-run the tool and the step; inspect `mn1.att/th/mbu` and `dn1.att/th/mbu` by hand.

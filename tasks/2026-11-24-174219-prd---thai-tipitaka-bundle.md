@@ -243,6 +243,8 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
     - **The misses are SuttaCentral numbering offsets, not missing text.** For example, SuttaCentral has `mn47` = `sya12.576`, but Siam Rath and Royal have MN 47 (วีมังสกสูตร) at `[๕๓๕]`, in a volume that ends at 566. The same happens in AN 10, DN 23, Bv and Kd.
     - **AN volume 22** (Pañcaka- and Chakkanipāta) has no `sya` references at all and depends on step 14.4.
 
+    **Correction (task 3):** `sya<vol>.<n>` is the Siam Rath **page**, not the paragraph number (`mn2` has `sya12.12`–`sya12.20`, the pages of its paragraphs 10–19; all 4,640 first references name a page of `pali_siam`). The counts above read `<n>` as a paragraph number, so they do not measure placement, and MN 47's "offset" is a page offset (`sya12.576`, heading on page 574). The alignment places a sutta at a heading on its `sya` page; see the tool's `docs/alignment.md`.
+
     These numbers came from a throwaway script, which is not kept. The method is simple enough to rebuild as the regression test of §4.9: for each SuttaCentral `*_reference.json`, take the first `sya<vol>.<n>`, and check that paragraph `n` exists in the edition's volume `vol`. Royal uses `[n]`, MCU `{n}`, and Mahamakut `[n]` grouped by `volumn_orig`. Thai digits are converted.
 
     **Per collection** (a second throwaway check, 2026-11-25). For each SuttaCentral file, it took the first `sya` paragraph and asked whether the paragraph exists and whether a short non-paragraph line stands right before it:
