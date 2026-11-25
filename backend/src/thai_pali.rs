@@ -112,6 +112,17 @@ pub fn thai_digits_to_arabic(s: &str) -> String {
         .collect()
 }
 
+/// A number written in Thai digits: `535` → `๕๓๕`.
+pub fn thai_digits(n: u32) -> String {
+    n.to_string()
+        .chars()
+        .map(|c| match c.to_digit(10) {
+            Some(d) => char::from_u32('๐' as u32 + d).unwrap_or(c),
+            None => c,
+        })
+        .collect()
+}
+
 /// A number written in Thai or Arabic digits (`๕๓๕`, `535`), or a mix.
 pub fn parse_thai_number(s: &str) -> Option<u32> {
     let s = s.trim();
@@ -338,6 +349,9 @@ mod tests {
         assert_eq!(parse_thai_number("๑2"), Some(12));
         assert_eq!(parse_thai_number(""), None);
         assert_eq!(parse_thai_number("๕ก"), None);
+        assert_eq!(thai_digits(535), "๕๓๕");
+        assert_eq!(thai_digits(0), "๐");
+        assert_eq!(parse_thai_number(&thai_digits(1024)), Some(1024));
     }
 
     #[test]

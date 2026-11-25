@@ -26,6 +26,7 @@ pub mod parse_cips_index;
 pub mod navigation_tree;
 pub mod preflight;
 pub mod source_paths;
+pub mod thai_tipitaka;
 
 use anyhow::{Result, Context};
 use chrono::{DateTime, Local};

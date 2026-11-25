@@ -9,6 +9,8 @@ The feature ships in two phases (PRD §1, §4.3a):
 - **Phase 1 (this task list): DN and MN.** The four canon editions, and every app-side part of the feature. The Mahamakut commentary follows in task 14.0 (deferred, 2026-11-25).
 - **Phase 2: SN, AN, KN, Vinaya, Abhidhamma.** Done in the alignment tool, with its own task list (task 13.0). It needs no app code change, only the tool, its overrides and a re-bootstrap.
 
+**First, a usable bundle (maintainer, 2026-11-25).** The work goes first to what is needed to download, import, read and remove the bundle: 4.0, then 6.0, 7.0, 8.0 and the parts of 9.0 that reading needs. Refinements are kept here as sub-tasks marked **Deferred**, to do after that. The largest is the Thai fulltext index (5.0): the first bundle archive holds the database only, and Thai and Siam Rath texts are found by Contains search (the FTS5 trigram index, built on import) until 5.0 adds the index folders. Thai Fulltext search does not work today either (PRD §7.6), so nothing is lost.
+
 Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap-assets-resources/thai-tipitaka/`, its own git repo) from the start. The bootstrap reads only the tool's aligned database.
 
 ## Relevant Files
@@ -33,10 +35,10 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 
 ### Bootstrap (`bootstrap_cli/`)
 
-- `bootstrap_cli/src/bootstrap/thai_tipitaka.rs` - **New.** The bundle step: read the aligned DB (accepted collections only), render records, merge commentary sections into CST units, write the bundle DB, indexes and archive, copy the report to dist.
-- `bootstrap_cli/src/bootstrap/source_paths.rs` - Add `THAI_TIPITAKA_DIR` and `THAI_TIPITAKA_ALIGNED_DB`.
+- `bootstrap_cli/src/bootstrap/thai_tipitaka.rs` - **New.** The bundle step. Done: read the aligned DB (accepted collections only, `schema_version` checked), `render_html()` / `render_plain()` (header list, `<h1>`, `siam-<n>` anchors, endnotes via `footnotes::marker_html()` / `definitions_html()`), `build_records()`, `insert_records()`, `load_pali_titles()`; fixture tests and the ignored real-data test. To come: write the bundle DB and archive, copy the report to dist, merge commentary sections into CST units (14.0).
+- `bootstrap_cli/src/bootstrap/source_paths.rs` - `THAI_TIPITAKA_DIR`, `THAI_TIPITAKA_ALIGNED_DB_SUBFILE`, `THAI_TIPITAKA_REPORT_SUBFILES`, `thai_tipitaka_aligned_db()`.
 - `bootstrap_cli/src/bootstrap/preflight.rs` - Add the aligned DB to `bootstrap_sources()`, required when `th` is selected; add a `thai_tipitaka` field to `PreflightSteps`.
-- `bootstrap_cli/src/bootstrap/mod.rs` - Call the new step after the SuttaCentral languages step; generalize `create_language_archive()` to several index folders; `write_release_info()` writes the `bundle` object (with `collections`) and `suttas_bundles`.
+- `bootstrap_cli/src/bootstrap/mod.rs` - Registers `thai_tipitaka` (done). Call the new step after the SuttaCentral languages step; generalize `create_language_archive()` to several index folders; `write_release_info()` writes the `bundle` object (with `collections`) and `suttas_bundles`.
 - `bootstrap_cli/src/bootstrap/suttacentral.rs` - `import_for_language()` skips `siam_rath` for `th` only for the collections accepted in Royal in the aligned DB.
 - `bootstrap_cli/src/main.rs` - `--only-bundles thai_tipitaka`; `--only-languages th` also selects the bundle.
 - `bootstrap-assets-resources/thai-tipitaka/` - **New folder** (outside the repo): `D-tipitaka/` (clone of the upstream dumps, read from `1.2/`), `README.md` (URL, commit SHA, sha256s), `alignment-overrides.toml` (tool inputs); `thai-tipitaka-aligned.sqlite3` and the report (tool outputs, bootstrap input).
@@ -44,7 +46,7 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 ### Backend (`backend/`)
 
 - `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`.
-- `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()`. Std-only (the tool includes it); `ฎ` unmapped, `์` / `ั` silent (they occur in `pali_siam` only as stray line-end characters).
+- `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()` / `thai_digits()` (Arabic → Thai, for the printed paragraph numbers). Std-only (the tool includes it); `ฎ` unmapped, `์` / `ั` silent (they occur in `pali_siam` only as stray line-end characters).
 - `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>`; new `check_vacuum_appdata()` and `vacuum_appdata_marker` path.
 - `cpp/gui.cpp` - Call `check_vacuum_appdata()` after `check_remove_lang_index_dirs()`.
 - `backend/src/search/tokenizer.rs` - Thai segmenter tokenizer; `th_seg1_*` analyzers; per-language analyzer set mapping.
@@ -220,13 +222,16 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 **Depends on:** 3.0.
 
-- [ ] 4.0 Record rendering (PRD §4.2 items 6–9)
-  - [ ] 4.1 Tool: write the aligned DB for DN and MN; read the report with the maintainer.
-  - [ ] 4.2 Bootstrap: read the anchor and footnote sections (§8, §10) of `docs/sutta-display-settings-and-multi-column-view.md` and an existing record's `content_html` with endnotes, and copy its markup.
-  - [ ] 4.3 Bootstrap: in `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`, read the aligned DB (accepted collections only) and write `render_html()` / `render_plain()` from a placement's blocks: headings, paragraphs with anchors, footnote markers linked to endnotes. `content_plain` gets the same text processing as other records (`docs/text-processing-for-contains-match-and-fulltext-match-search.md`), checked to leave Thai intact.
-  - [ ] 4.4 Bootstrap: build `Sutta` rows for Siam Rath, Royal, MCU and the Mahamakut canon, with attribution strings per §4.1 item 5 (MCU edition per §8 Q2 once known).
-  - [ ] 4.5 Bootstrap unit tests on a fixture aligned DB: anchors (`siam-<n>`, Arabic digits, Thai visible), MCU `[n]` shown without anchor, endnote links, a `not_attempted` and a `failed` collection left out.
-  - [ ] 4.6 Run the step on DN and MN end to end into a scratch DB and inspect a few records by hand (`mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu`, `mn1/th/mbu`).
+- [x] 4.0 Record rendering (PRD §4.2 items 6–9)
+  - [x] 4.1 Tool: write the aligned DB for DN and MN; read the report with the maintainer. (The DB and report from task 3 are current: all eight edition × collection pairs accepted. The report goes to the maintainer with the 4.0 review.)
+  - [x] 4.2 Bootstrap: read the anchor and footnote sections (§8, §10) of `docs/sutta-display-settings-and-multi-column-view.md` and an existing record's `content_html` with endnotes, and copy its markup.
+  - [x] 4.3 Bootstrap: in `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`, read the aligned DB (accepted collections only) and write `render_html()` / `render_plain()` from a placement's blocks: headings, paragraphs with anchors, footnote markers linked to endnotes. `content_plain` gets the same text processing as other records (`docs/text-processing-for-contains-match-and-fulltext-match-search.md`), checked to leave Thai intact.
+  - [x] 4.4 Bootstrap: build `Sutta` rows for Siam Rath, Royal, MCU and the Mahamakut canon, with attribution strings per §4.1 item 5. The MCU attribution names no printing year until §8 Q2 is answered (4.8).
+  - [x] 4.5 Bootstrap unit tests on a fixture aligned DB: anchors (`siam-<n>`, Arabic digits, Thai visible), MCU `[n]` shown without anchor, endnote links, a `not_attempted` and a `failed` collection left out.
+  - [x] 4.6 Run the step on DN and MN end to end into a scratch DB and inspect a few records by hand (`mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu`, `mn1/th/mbu`). Done by the ignored `test_real_data_thai_tipitaka_records` (737 records; `THAI_TIPITAKA_INSPECT_DIR=<dir>` writes the records DB and the four MN 1 pages there).
+  - [ ] 4.7 **Deferred (refinement):** verse pādas are shown one per line; Siam Rath prints the two pādas of a line side by side. Render a line's pādas together if the reading shows it is worth it.
+  - [ ] 4.8 **Deferred:** the MCU printing year in its attribution (§8 Q2).
+  - [ ] 4.9 **Deferred (tool):** some verse lines come out of the parser as `heading` blocks (Mahamakut DN 21, `ไหว้ท้าวติมพร …`), and are rendered as `<h2>`. Fix in the tool's parser, not in the bootstrap.
 
 ### 5.0 Thai fulltext search and multi-folder indexes
 
@@ -250,6 +255,8 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
   `has_other_edition` only when `folder == "pli"`.
 
 **Depends on:** 1.0 (registry, folder-name parsing).
+
+**Deferred** (2026-11-25): after the bundle is usable without fulltext indexes (see Phases).
 
 - [ ] 5.0 Thai fulltext search and multi-folder indexes (PRD §4.6)
   - [ ] 5.1 Write the planned segmenter test (§4.6 item 34) as an ignored test or `backend/examples/thai_segmenter_bench.rs`: 200 Royal suttas (or the SuttaCentral `th` texts until the bundle DB exists), candidates `icu_segmenter` dictionary vs. LSTM, `nlpo3`, `charabia`; the query list (common terms, `ปฏิจจสมุปบาท`, names, mis-splittable words) goes in the feature doc. Measure hits vs. FTS5 trigram Contains, highlight boundaries, index size, build time, Android binary size. Also measure **query/index consistency**: segment a word alone, as a query is segmented, and inside sentences, as it is indexed, and count the mismatches. The LSTM is context-dependent and the dictionary less so, and a mismatch is a silently missed hit.
@@ -286,13 +293,13 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 **Depends on:** 4.0, 5.0.
 
 - [ ] 6.0 Bootstrap archive and release info (PRD §4.4, item 10)
-  - [ ] 6.0a Add `THAI_TIPITAKA_DIR` and `THAI_TIPITAKA_ALIGNED_DB` to `source_paths.rs`; add a `thai_tipitaka` flag to `PreflightSteps` (selected by `!skip_languages` with `th`, by `--only-languages th`, by `--only-bundles thai_tipitaka`); add the aligned DB to `bootstrap_sources()` as `required` under it. Update `docs/bootstrap-preflight.md` if it lists sources. Run `cd bootstrap_cli && cargo test test_full_bootstrap_sources -- --ignored`.
+  - [ ] 6.0a Add `THAI_TIPITAKA_DIR` and `THAI_TIPITAKA_ALIGNED_DB` to `source_paths.rs` (done in 4.0: `THAI_TIPITAKA_DIR`, `THAI_TIPITAKA_ALIGNED_DB_SUBFILE`, `THAI_TIPITAKA_REPORT_SUBFILES`, `thai_tipitaka_aligned_db()`); add a `thai_tipitaka` flag to `PreflightSteps` (selected by `!skip_languages` with `th`, by `--only-languages th`, by `--only-bundles thai_tipitaka`); add the aligned DB to `bootstrap_sources()` as `required` under it. Update `docs/bootstrap-preflight.md` if it lists sources. Run `cd bootstrap_cli && cargo test test_full_bootstrap_sources -- --ignored`.
   - [ ] 6.1 Add `--only-bundles <codes>` to `bootstrap_cli/src/main.rs`; make `--only-languages th` also select the bundle; wire both into `PreflightSteps` (6.0a).
   - [ ] 6.1a Guard `--only-bundles thai_tipitaka` without `th`: the `suttas_lang_th` in dist is then not rebuilt. If it still holds `source_uid = 'siam_rath'` rows of a collection the aligned DB now accepts in Royal, the release would ship that part of the Royal translation twice, under `…/th/siam_rath` and `…/th/royal`. Check that database and stop with a message to rebuild `th` as well. Rows of collections not yet accepted are expected and pass.
   - [ ] 6.2 In `SuttaCentralImporter::import_for_language()`, when the bundle step runs in the same invocation, skip a `siam_rath` text for `th` only when its collection is accepted in Royal in the aligned DB (pass the set of collections in); other languages unchanged. Tests: without the bundle all `siam_rath` texts stay; with DN and MN accepted, `dn*` / `mn*` are dropped and `sn*` / `an*` / `snp*` stay.
   - [ ] 6.3 Write the bundle DB: create, `run_migrations`, insert rows in one transaction (no FTS5 script, see the specs).
-  - [ ] 6.4 Build both bundle indexes with `SuttaIndexTarget`s reading the bundle DB.
-  - [ ] 6.5 Generalize `create_language_archive()` to take a list of index folders (keep the one-folder callers working); create the bundle archive; run `cleanup_language_index_dir()` on both bundle folders.
+  - [ ] 6.4 **Deferred with 5.0:** Build both bundle indexes with `SuttaIndexTarget`s reading the bundle DB.
+  - [ ] 6.5 Create the bundle archive with the DB only. **Deferred with 5.0:** generalize `create_language_archive()` to take a list of index folders (keep the one-folder callers working), add the two bundle folders, run `cleanup_language_index_dir()` on them.
   - [ ] 6.6 Call `ensure_archivable_db()`, `vacuum_db()`, `analyze_db()` on the bundle DB.
   - [ ] 6.7 `write_release_info()`: write the `bundle` object into the `th` entry (counts per source, archive bytes from the tarball, installed bytes); add `suttas_bundles` to `release_info.toml`. `write_release_info()` runs after `cleanup_language_index_dir()` has deleted the index folders, so measure their sizes in the bundle step and write them to a small sidecar (`suttas_bundle_thai_tipitaka.sizes.json` beside the DB) that `write_release_info()` reads. `installed_bytes` is the DB size plus the index folders plus the estimated trigram growth (about 0.12 × `content_plain` bytes, from the measured ratio).
   - [ ] 6.6a Copy the tool's report (`.md` and `.tsv`) from beside the aligned DB to dist, next to the archive.
@@ -314,17 +321,17 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 - [ ] 7.0 App-side import, upgrade and removal (PRD §4.5 items 25, 27, 29)
   - [ ] 7.1 Rewrite `import_suttas_from_db()` as specified; list the columns from the `suttas` table definition once (a `const` string), matching column order with `appdata_schema.rs`. For `ATTACH`, bind the plain path as a parameter (`ATTACH ? AS imp`). Diesel already opens with `SQLITE_OPEN_URI`, but a `file:` URI needs `?` / `#` / `%` escaping that a plain path avoids. `normalize_path_for_sqlite()` still strips the Windows `\\?\` prefix.
-  - [ ] 7.1a Measure the one-transaction cost on the dist DB copy: time, peak WAL/journal size, and peak disk use (archive + extracted DB and indexes + journal + appdata growth). Put the peak in the feature doc. If the peak free space it needs is well above `installed_bytes`, show the peak in the mobile warning (8.4), not only the installed size.
+  - [ ] 7.1a **Deferred:** Measure the one-transaction cost on the dist DB copy: time, peak WAL/journal size, and peak disk use (archive + extracted DB and indexes + journal + appdata growth). Put the peak in the feature doc. If the peak free space it needs is well above `installed_bytes`, show the peak in the mobile warning (8.4), not only the installed size.
   - [ ] 7.2 Test with a `dummy-` language DB built in the test (rows with and without range columns): rows replaced by uid, range columns filled, no duplicate, cleanup by the same uid list.
   - [ ] 7.3 Generalize `import_suttas_lang_to_appdata()` to also import `suttas_bundle_*.sqlite3`; keep the single `ANALYZE`; update the log text.
   - [ ] 7.4 `download_urls_and_extract()`: treat `suttas_bundle_*.tar.bz2` like `suttas_lang_*` (import, `refresh_language_caches()`, then `move_folder_contents()` moves `index/suttas/<lang>.<bundle>/`). No searcher reinit (the flow ends on the Quit screen). `move_folder_contents()` merges into an existing folder file by file, so a re-download would leave the old Tantivy segment files orphaned beside the new `meta.json`. For the bundle's (and the language's) `index/suttas/<folder>/`, remove the target folder before the move. This is a pre-existing gap for languages; fixing it for both is a small change.
   - [ ] 7.5 Add the row for the bundle import to the table in `docs/user-data-and-sqlite-analyze.md`.
   - [ ] 7.6 `remove_sutta_languages()`: for a language with a bundle, also delete the bundle's other-language rows (`pli`/`siam`) and append the bundle index folders to the marker; leave `pali_edition_twins` alone.
-  - [ ] 7.6a Reclaim disk space after removal (PRD item 29): `remove_sutta_languages()` writes `vacuum_appdata.txt` (new `AppGlobalPaths.vacuum_appdata_marker`) when it deleted rows.
-  - [ ] 7.6b Add `check_vacuum_appdata()` (`#[unsafe(no_mangle)] extern "C"` in `backend/src/lib.rs`, declared and called in `cpp/gui.cpp` right after `check_remove_lang_index_dirs()`, inside the storage-reachable branch). It checks free space on the DB's volume with `fs4::statvfs()` (≥ DB size plus a margin), runs `VACUUM` on its own short-lived connection, and deletes the marker on success. It keeps the marker and logs when space is short or `VACUUM` fails. Use `try_exists()`, never `.exists()`.
-  - [ ] 7.6c Bracket it with `STARTUP-TRACE` logs; ask the maintainer to time it on a device after removing Thai. If it is too slow, show a "Freeing disk space…" message, or move it to the end of the removal job (record the outcome in the feature doc).
-  - [ ] 7.6d Tests on a temp copy of a small database (never the dist one): the marker is consumed after `VACUUM` and the file shrinks; the marker is kept when the free-space check is forced to fail. Add the `VACUUM` row to `docs/user-data-and-sqlite-analyze.md`; also mention it in `docs/startup-sequence-and-caches.md`.
-  - [ ] 7.7 `check_remove_lang_index_dirs()`: accept names that pass `parse_index_folder_name()`; tests that `../x`, `th..x`, `a/b`, `.` are refused.
+  - [ ] 7.6a **Deferred:** Reclaim disk space after removal (PRD item 29): `remove_sutta_languages()` writes `vacuum_appdata.txt` (new `AppGlobalPaths.vacuum_appdata_marker`) when it deleted rows.
+  - [ ] 7.6b **Deferred:** Add `check_vacuum_appdata()` (`#[unsafe(no_mangle)] extern "C"` in `backend/src/lib.rs`, declared and called in `cpp/gui.cpp` right after `check_remove_lang_index_dirs()`, inside the storage-reachable branch). It checks free space on the DB's volume with `fs4::statvfs()` (≥ DB size plus a margin), runs `VACUUM` on its own short-lived connection, and deletes the marker on success. It keeps the marker and logs when space is short or `VACUUM` fails. Use `try_exists()`, never `.exists()`.
+  - [ ] 7.6c **Deferred:** Bracket it with `STARTUP-TRACE` logs; ask the maintainer to time it on a device after removing Thai. If it is too slow, show a "Freeing disk space…" message, or move it to the end of the removal job (record the outcome in the feature doc).
+  - [ ] 7.6d **Deferred:** Tests on a temp copy of a small database (never the dist one): the marker is consumed after `VACUUM` and the file shrinks; the marker is kept when the free-space check is forced to fail. Add the `VACUUM` row to `docs/user-data-and-sqlite-analyze.md`; also mention it in `docs/startup-sequence-and-caches.md`.
+  - [ ] 7.7 **Deferred with 5.0** (no bundle index folders before it): `check_remove_lang_index_dirs()`: accept names that pass `parse_index_folder_name()`; tests that `../x`, `th..x`, `a/b`, `.` are refused.
   - [ ] 7.8 Test: insert `dummy-` rows `…/th/royal`, `…/pli/siam`, `…/pli/ms`, `…/pli/cst` (use a `dummy` language code mapped in a test-only bundle, or a temp DB, so real `th` rows are not touched); removal deletes the bundle rows, lists the three folders, keeps `/pli/ms` and `/pli/cst`.
   - [ ] 7.9 Add a backend query `installed_bundles()` (any row with a bundle source) and expose it through `db/mod.rs`.
   - [ ] 7.10 `export_download_languages()` / `get_sutta_languages()`: `th` is written when only bundle rows exist and when only SuttaCentral `th` rows exist; tests for both.
@@ -372,12 +379,14 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 **Depends on:** 1.0; manual checks need the bundle records from 6.0/7.0.
 
 - [ ] 9.0 Reading (PRD §4.2 item 11, §4.8, §6)
-  - [ ] 9.1 Add the same-bundle-family tier (`same_bundle_family()`) to `source_rank` in `related_text_lookup()`; exclude `siam` from the "any `pli/`" tier. Keep the ranks of `pli/cst` and `pli/ms` relative to each other unchanged, because the existing `related_text_lookup` tests depend on them.
+  - [ ] 9.1 **Deferred with 14.0** (no Thai commentary records before it), except excluding `siam` from the "any `pli/`" tier, which is needed now: Add the same-bundle-family tier (`same_bundle_family()`) to `source_rank` in `related_text_lookup()`; exclude `siam` from the "any `pli/`" tier. Keep the ranks of `pli/cst` and `pli/ms` relative to each other unchanged, because the existing `related_text_lookup` tests depend on them.
   - [ ] 9.2 Tests with `dummy-`-free in-memory candidate lists: from `mn1/th/royal` → `mn1.att/th/mbu`; from `mn1/en/sujato` → `mn1.att/pli/cst`; from `mn1/pli/siam` → `mn1.att/pli/cst`; from `an1.5/th/mcu` → `an1.1-10.att/th/mbu`.
   - [ ] 9.3 `default_english_for_pali()`: a `siam` record takes `<base>/th/royal` as its default column when it exists.
-  - [ ] 9.4 Find the Repeat-Pāli column arrangement code and exclude `siam` through `is_thai_script_pali_uid()`; settle §8 Q6 with the maintainer (proposal: `siam` as the Pāli column for a Thai reader when installed).
+  - [ ] 9.4 **Deferred:** Find the Repeat-Pāli column arrangement code and exclude `siam` through `is_thai_script_pali_uid()`; settle §8 Q6 with the maintainer (proposal: `siam` as the Pāli column for a Thai reader when installed).
   - [ ] 9.5 `columns_can_align()`: bundle records form their own family; test.
   - [ ] 9.6 `/translations_for_sutta` and `src-ts/column_bar.ts` `text_kind_label()` / sorting: labels for the new sources; `sort_translations()` puts `siam` after `ms`, `cst`; `column_bar.test.ts` cases.
+  - [ ] 9.6a The Thai font for `/pli/siam` pages: the page body gets `lang-pli` (`app_data.rs`, `body_class`), so the `body.lang-th` Sarabun rule in `suttas.sass` does not apply to Thai-script Pāli. Give a `siam` record the Thai font (a `lang-th`/`script-thai` body class, or a rule on `.thai-tipitaka`, the bundle records' wrapper class).
+  - [ ] 9.6b **Deferred (refinement):** styling of the bundle records: `.paranum` is bold only inside `.cst`; the MCU own number `[n]` and the Siam Rath `{n}` could be told apart; `p.end-line` has no style.
   - [ ] 9.7 Check the bundled font stack renders Thai with `ฺ` and `ํ` on tall consonants (ask the maintainer to look at a `/pli/siam` page); note the result in the feature doc.
   - [ ] 9.8 `cd backend && cargo test helpers sutta_display`, `npx jest src-ts/column_bar.test.ts` pass.
 
@@ -389,6 +398,8 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 - Dictionary search: a query detected as Thai-script Pāli (Thai block characters including `ฺ` / `ํ`, or any Thai text — decide) is romanized for the DPD stream only; other dictionaries get the query as typed; no fallback.
 
 **Depends on:** 1.0.
+
+**Deferred** (2026-11-25): after the bundle is usable.
 
 - [ ] 10.0 Pāli lookups from Thai-script Pāli (PRD §4.7 items 38–40)
   - [ ] 10.1 Trace every reader selection path: word summary (selection / double-click), DPD lookup, gloss, Word in Sentence (start from `SuttaSearchWindow.qml:1025`, `WordSummary.qml` `lookup_from_outside()`, `src-ts/pali_word.ts`, `bridges/src/api.rs` routes); list them in the feature doc.
@@ -407,6 +418,8 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 - No change to the "Text in both editions" dropdown, `PaliEditionPreference`, `hidden_edition()`, API/CLI `pali_edition`.
 
 **Depends on:** 5.0 (Tantivy side).
+
+**Deferred** (2026-11-25): after the bundle is usable. Siam Rath records are included in search results meanwhile, as if the checkbox were ticked.
 
 - [ ] 11.0 Search options (PRD §4.8b)
   - [ ] 11.1 Add the setting with `#[serde(default = …true)]` so older settings JSON loads; add the bridge getter/setter and the `SuttaBridge.qml` stub.

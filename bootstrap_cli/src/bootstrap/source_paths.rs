@@ -236,3 +236,23 @@ pub fn jataka_commentary_anandajoti_dir() -> PathBuf {
 pub fn jataka_commentary_epub_file() -> PathBuf {
     Path::new(LIBRARY_IMPORTS_BOOKS_DIR).join(JATAKA_COMMENTARY_EPUB_NAME)
 }
+
+// === Thai Tipiṭaka ===
+
+/// The Thai Tipiṭaka folder: the D-tipitaka dumps, `alignment-overrides.toml`
+/// and the alignment tool (`thai-tipitaka-parser/`), and the tool's outputs.
+/// See docs/thai-tipitaka-bundle.md.
+pub const THAI_TIPITAKA_DIR: &str = "thai-tipitaka";
+/// Under [`THAI_TIPITAKA_DIR`]: the aligned database the tool writes, the
+/// bundle step's only input.
+pub const THAI_TIPITAKA_ALIGNED_DB_SUBFILE: &str = "thai-tipitaka-aligned.sqlite3";
+/// Under [`THAI_TIPITAKA_DIR`]: the alignment report beside the aligned
+/// database, copied to dist with the bundle.
+pub const THAI_TIPITAKA_REPORT_SUBFILES: [&str; 2] =
+    ["thai-tipitaka-alignment-report.md", "thai-tipitaka-alignment-report.tsv"];
+
+/// `thai-tipitaka/thai-tipitaka-aligned.sqlite3`, relative to the bootstrap
+/// assets folder.
+pub fn thai_tipitaka_aligned_db() -> PathBuf {
+    Path::new(THAI_TIPITAKA_DIR).join(THAI_TIPITAKA_ALIGNED_DB_SUBFILE)
+}
