@@ -677,6 +677,7 @@ impl qobject::AssetManager {
                 let is_sutta_archive = (download_file_name.starts_with("suttas_lang_")
                     || download_file_name.starts_with("suttas_bundle_"))
                     && download_file_name.ends_with(".tar.bz2");
+                let mut import_failed = false;
                 if extraction_success && is_sutta_archive {
                     let import_msg = QString::from(format!("Importing {}", &download_file_name));
                     crate::queue_or_log(&qt_thread, "asset_manager::download_urls_and_extract", move |mut qo| {
@@ -699,6 +700,7 @@ impl qobject::AssetManager {
                             });
                         }
                         Err(e) => {
+                            import_failed = true;
                             error(&format!("Failed to import {}: {}", &download_file_name, e));
                             let error_msg = QString::from(format!("Import failed for {}: {}", &download_file_name, e));
                             crate::queue_or_log(&qt_thread, "asset_manager::download_urls_and_extract", move |mut qo| {
@@ -708,8 +710,13 @@ impl qobject::AssetManager {
                     }
                 }
 
-                // Move extracted contents to assets only if extraction was successful
-                if extraction_success {
+                // Move extracted contents to assets only if extraction was
+                // successful. A sutta archive whose database did not import
+                // is not moved: its index folder would describe records that
+                // are not in appdata, and the database would be left in
+                // app-assets/. The next archive starts with a fresh extract
+                // folder.
+                if extraction_success && !import_failed {
                     // A sutta index folder is replaced whole, not merged.
                     clear_replaced_sutta_index_dirs(&extract_temp_folder, &app_assets_folder);
                     match move_folder_contents(&extract_temp_folder, &app_assets_folder) {

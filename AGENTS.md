@@ -195,6 +195,10 @@ add a line here and an entry there.
 - [Jātaka commentary: Ānandajoti's pages](./docs/jataka-commentary-anandajoti.md) —
   the `ja<N>.att/en/anandajoti` pages, `jataka-commentary-extract`, the shared
   `anandajoti_epub/` module, and the 32 repeated verse numbers the epub reports.
+- [Thai Tipiṭaka bundle](./docs/thai-tipitaka-bundle.md) — the optional download
+  that comes with `th` (Siam Rath Pāli, Royal, MCU, Mahamakut), aligned by the
+  separate `thai-tipitaka-parser` tool; the `SUTTA_BUNDLES` registry, each
+  record in exactly one index folder, a `siam` record is never a twin.
 - [New bootstrap import sources go into the preflight check](./docs/bootstrap-preflight.md).
 
 ### DPD, gloss and AI

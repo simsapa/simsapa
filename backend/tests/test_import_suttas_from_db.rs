@@ -122,3 +122,52 @@ fn test_is_sutta_import_db_name() {
     assert!(!is_sutta_import_db_name("suttas_bundle_thai_tipitaka.tar.bz2"));
     assert!(!is_sutta_import_db_name("appdata.sqlite3"));
 }
+
+#[test]
+fn test_a_row_with_a_range_group_is_not_refilled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let appdata_path = tmp.path().join("appdata.sqlite3");
+    open(&appdata_path).run_pending_migrations(APPDATA_MIGRATIONS).expect("migrations");
+    let import_path = tmp.path().join("suttas_lang_dummy.sqlite3");
+    {
+        let mut conn = open(&import_path);
+        conn.run_pending_migrations(APPDATA_MIGRATIONS).expect("import db migrations");
+        // A whole text: the bootstrap gave it a group and no start or end.
+        insert_sutta(&mut conn, "dummy-pm/th/dummy", "a whole text", None);
+        diesel::sql_query("UPDATE suttas SET sutta_range_group = 'dummy-pm'").execute(&mut conn).unwrap();
+    }
+    import_suttas_from_db(&import_path, appdata_path.to_str().unwrap()).expect("import");
+    let got = rows(&mut open(&appdata_path));
+    assert_eq!(
+        got,
+        vec![Row { uid: "dummy-pm/th/dummy".into(), content_plain: Some("a whole text".into()), sutta_range_group: Some("dummy-pm".into()), sutta_range_start: None }]
+    );
+}
+
+#[test]
+fn test_a_failed_database_is_an_error_and_the_others_still_import() {
+    use simsapa_backend::asset_helpers::import_suttas_lang_to_appdata;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let appdata_path = tmp.path().join("appdata.sqlite3");
+    open(&appdata_path).run_pending_migrations(APPDATA_MIGRATIONS).expect("migrations");
+
+    let extract = tmp.path().join("extract");
+    fs::create_dir_all(&extract).unwrap();
+    {
+        let mut conn = open(&extract.join("suttas_lang_dummy.sqlite3"));
+        conn.run_pending_migrations(APPDATA_MIGRATIONS).expect("import db migrations");
+        insert_sutta(&mut conn, "mn1/th/dummy", "a good text", Some("mn"));
+    }
+    // Not a database: its import fails.
+    fs::write(extract.join("suttas_bundle_dummy.sqlite3"), "not a database").unwrap();
+
+    let result = import_suttas_lang_to_appdata(&extract, appdata_path.to_str().unwrap());
+    let err = result.expect_err("a failed database is an error").to_string();
+    assert!(err.contains("suttas_bundle_dummy.sqlite3"), "{}", err);
+
+    // The good one imported and was removed; the failed one is left in place.
+    assert_eq!(rows(&mut open(&appdata_path)).len(), 1);
+    assert!(!extract.join("suttas_lang_dummy.sqlite3").exists());
+    assert!(extract.join("suttas_bundle_dummy.sqlite3").exists());
+}

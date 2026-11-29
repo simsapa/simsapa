@@ -793,12 +793,12 @@ fn install_archives(
     Ok(())
 }
 
-/// Import an extracted `suttas_lang_*` or `suttas_bundle_*` archive. `import_suttas_lang_to_appdata`
-/// logs a failed database import and still returns `Ok`, and returns `Ok` when
-/// it finds no database at all; it removes each database it did import. So the
-/// outcome is read from the folder: the archive must hold a language database,
-/// and none may be left afterwards. Otherwise the leftover database would be
-/// moved into `app-assets/` and setup would report success.
+/// Import an extracted `suttas_lang_*` or `suttas_bundle_*` archive.
+/// `import_suttas_lang_to_appdata` returns an error when a database failed to
+/// import, but `Ok` when it finds no database at all; it removes each database
+/// it did import. So the folder is checked as well: the archive must hold a
+/// language database, and none may be left afterwards. Otherwise the leftover
+/// database would be moved into `app-assets/` and setup would report success.
 fn import_language_archive(
     extract_dir: &Path,
     file_name: &str,

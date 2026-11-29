@@ -763,13 +763,35 @@ pub fn compatible_assets_release() -> Option<ReleaseEntry> {
     let fallback_info = get_fallback_releases_info()?;
     match get_latest_app_compatible_assets_release(&fallback_info, &app_version) {
         Some(release) => {
-            info(&format!(
-                "compatible_assets_release(): no compatible assets release in the live releases info, using embedded fallback: {}",
-                release.version_tag
-            ));
+            // One download asks for the repo and the version tag separately,
+            // so log the fallback once per tag, not on every call.
+            if fallback_first_use(&release.version_tag) {
+                info(&format!(
+                    "compatible_assets_release(): no compatible assets release in the live releases info, using embedded fallback: {}",
+                    release.version_tag
+                ));
+            }
             Some(release.clone())
         }
         None => None,
+    }
+}
+
+/// Whether this is the first time in the process that `version_tag` is taken
+/// from the embedded fallback.
+fn fallback_first_use(version_tag: &str) -> bool {
+    use std::sync::Mutex;
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    match LOGGED.lock() {
+        Ok(mut logged) => {
+            if logged.iter().any(|t| t == version_tag) {
+                false
+            } else {
+                logged.push(version_tag.to_string());
+                true
+            }
+        }
+        Err(_) => true,
     }
 }
 

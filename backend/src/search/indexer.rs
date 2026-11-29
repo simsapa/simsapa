@@ -115,12 +115,27 @@ fn build_sutta_index_cancellable(
     };
 
     let lang_clone = lang.to_string();
-    let sutta_list: Vec<Sutta> = appdata_db.do_read(|db_conn| {
+    let mut sutta_list: Vec<Sutta> = appdata_db.do_read(|db_conn| {
         suttas
             .filter(language.eq(&lang_clone))
             .select(Sutta::as_select())
             .load(db_conn)
     })?;
+
+    // Each record is indexed in exactly one folder: a bundle's records
+    // (`pli/siam`, `th/royal`, …) belong to `<lang>.<bundle>/`, never to the
+    // language folder. Indexed here, they would be left behind when the
+    // bundle is removed, which clears its own folders but not `pli/`.
+    let before = sutta_list.len();
+    sutta_list.retain(|s| {
+        crate::sutta_bundles::index_folder_for_record(&s.language, s.source_uid.as_deref().unwrap_or("")) == lang
+    });
+    if sutta_list.len() < before {
+        info(&format!(
+            "build_sutta_index(): {} bundle records of language {} left out of folder {}",
+            before - sutta_list.len(), lang, lang
+        ));
+    }
 
     info(&format!("Indexing {} suttas for language {}", sutta_list.len(), lang));
 

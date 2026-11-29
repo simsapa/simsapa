@@ -108,6 +108,50 @@ fn test_th_is_exported_with_bundle_rows_only_and_with_suttacentral_rows_only() {
     );
 }
 
+/// The uids in the sutta index at `dir`.
+fn indexed_uids(dir: &std::path::Path, lang: &str) -> Vec<String> {
+    use tantivy::schema::Value;
+    let index = simsapa_backend::search::indexer::open_or_create_index(
+        dir,
+        simsapa_backend::search::schema::build_sutta_schema(lang),
+        lang,
+    )
+    .expect("open index");
+    let uid_field = index.schema().get_field("uid").unwrap();
+    let searcher = index.reader().expect("reader").searcher();
+    let mut out = Vec::new();
+    for segment in searcher.segment_readers() {
+        let store = segment.get_store_reader(1).expect("store");
+        for doc_id in 0..segment.max_doc() {
+            let doc: tantivy::TantivyDocument = store.get(doc_id).expect("doc");
+            out.push(doc.get_first(uid_field).and_then(|v| v.as_str()).unwrap_or("").to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn test_bundle_records_are_not_indexed_in_the_language_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = temp_appdata(tmp.path());
+    for uid in ["mn1/th/royal", "mn1/th/dhiranando", "mn1/pli/siam", "mn1/pli/ms"] {
+        insert(&mut conn, uid);
+    }
+    diesel::sql_query("UPDATE suttas SET content_plain = 'text'").execute(&mut conn).unwrap();
+    drop(conn);
+
+    let db = simsapa_backend::db::DatabaseHandle::new(tmp.path().join("appdata.sqlite3").to_str().unwrap())
+        .expect("db handle");
+    let index_dir = tmp.path().join("index");
+    for lang in ["pli", "th"] {
+        simsapa_backend::search::indexer::build_sutta_index(&db, &index_dir, lang).expect("build");
+    }
+
+    assert_eq!(indexed_uids(&index_dir.join("pli"), "pli"), vec!["mn1/pli/ms"]);
+    assert_eq!(indexed_uids(&index_dir.join("th"), "th"), vec!["mn1/th/dhiranando"]);
+}
+
 trait TapMkdir {
     fn tap_mkdir(self) -> Self;
 }

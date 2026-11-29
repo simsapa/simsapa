@@ -14,6 +14,11 @@ use crate::helpers::sutta_range_from_ref;
 ///
 /// Finds all `suttas_lang_*.sqlite3` and `suttas_bundle_*.sqlite3` files in
 /// extract_temp_dir and imports them to appdata, then runs one `ANALYZE`.
+///
+/// Each database that imported is removed. A database that failed is logged
+/// and left in place, the others are still imported, and the call returns an
+/// error naming the failed ones, so that the caller does not report success
+/// or install the archive's index folders for records that are not there.
 pub fn import_suttas_lang_to_appdata(extract_temp_dir: &Path, target_database_url: &str) -> Result<(), Box<dyn Error>> {
     info(&format!("import_suttas_lang_to_appdata() to: {}", target_database_url));
 
@@ -27,6 +32,7 @@ pub fn import_suttas_lang_to_appdata(extract_temp_dir: &Path, target_database_ur
     };
 
     let mut imported_any = false;
+    let mut failed: Vec<String> = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(e) => e,
@@ -58,6 +64,7 @@ pub fn import_suttas_lang_to_appdata(extract_temp_dir: &Path, target_database_ur
                 }
                 Err(e) => {
                     error(&format!("Failed to import {}: {}", file_name, e));
+                    failed.push(format!("{}: {}", file_name, e));
                 }
             }
         }
@@ -79,6 +86,10 @@ pub fn import_suttas_lang_to_appdata(extract_temp_dir: &Path, target_database_ur
         }
     }
 
+    if !failed.is_empty() {
+        failed.sort();
+        return Err(format!("not imported: {}", failed.join("; ")).into());
+    }
     Ok(())
 }
 
@@ -113,8 +124,10 @@ struct UidRow {
 /// need `?`, `#` and `%` escaped). `ATTACH` and `DETACH` cannot run inside a
 /// transaction, so they bracket it.
 ///
-/// Rows with NULL `sutta_range_*` (an archive from before the bootstrap filled
-/// them) get them from `sutta_range_from_ref()` in a second pass.
+/// Rows with a NULL `sutta_range_group` (an archive from before the bootstrap
+/// filled the range columns) get them from `sutta_range_from_ref()` in a second
+/// pass. A row with a group but no start or end, such as a whole text
+/// (`pli-tv-bu-pm/th/jayasaro`), was filled by the bootstrap and is left as is.
 pub fn import_suttas_from_db(import_db_path: &PathBuf, target_database_url: &str) -> Result<(), Box<dyn Error>> {
     info(&format!("import_suttas_from_db(): {:?} -> {}", import_db_path, target_database_url));
 
@@ -145,14 +158,15 @@ pub fn import_suttas_from_db(import_db_path: &PathBuf, target_database_url: &str
 
         let missing_range: Vec<UidRow> = diesel::sql_query(
             "SELECT uid FROM suttas WHERE uid IN (SELECT uid FROM imp.suttas) \
-             AND (sutta_range_group IS NULL OR sutta_range_start IS NULL OR sutta_range_end IS NULL)",
+             AND sutta_range_group IS NULL",
         )
         .load(conn)?;
+        let mut filled = 0;
         for row in &missing_range {
-            let (group, start, end) = match sutta_range_from_ref(&row.uid) {
-                Some(range) => (Some(range.group), range.start.map(|s| s as i32), range.end.map(|e| e as i32)),
-                None => (None, None, None),
-            };
+            // No range for this uid: the row keeps its NULLs.
+            let Some(range) = sutta_range_from_ref(&row.uid) else { continue };
+            let (group, start, end) = (Some(range.group), range.start.map(|s| s as i32), range.end.map(|e| e as i32));
+            filled += 1;
             diesel::update(suttas::table.filter(suttas::uid.eq(&row.uid)))
                 .set((
                     suttas::sutta_range_group.eq(group),
@@ -161,7 +175,7 @@ pub fn import_suttas_from_db(import_db_path: &PathBuf, target_database_url: &str
                 ))
                 .execute(conn)?;
         }
-        Ok((inserted, missing_range.len()))
+        Ok((inserted, filled))
     });
 
     let detached = diesel::sql_query("DETACH DATABASE imp").execute(&mut conn);
