@@ -32,6 +32,7 @@
 #include "dpd_upgrade_window.h"
 #include "global_hotkey_manager.h"
 #include "system_palette.h"
+#include "screen.h"
 
 #include <QClipboard>
 #include <QKeySequence>
@@ -57,6 +58,8 @@ extern "C" bool peek_auto_start_dpd_upgrade_c();
 extern "C" void log_storage_scan_c(const char* enumeration_json);
 extern "C" void check_delete_files_for_upgrade();
 extern "C" void check_remove_lang_index_dirs();
+extern "C" void check_vacuum_appdata();
+extern "C" bool vacuum_appdata_pending_c();
 extern "C" void check_remove_app_assets();
 extern "C" void remove_download_temp_folder();
 extern "C" void init_app_globals();
@@ -824,6 +827,39 @@ int start(int argc, char* argv[]) {
     log_info_c(msg.str().c_str());
 
     throw NormalExit("Exiting after DownloadAppdataWindow", status);
+  }
+
+  // Compact appdata.sqlite3 after a language removal deleted rows (the
+  // vacuum_appdata.txt marker). Runs before init_app_data(): the database file
+  // is replaced by its compacted copy, so no connection may be open. The
+  // settings read above (render_loop_basic_c()) used a connection that is
+  // already closed. It can take tens of seconds on a phone, so the work runs
+  // on a thread while AppdataVacuumWindow shows a message, and startup goes on
+  // when it ends. Never against an unreachable storage path.
+  // See docs/thai-tipitaka-bundle.md §5.
+  if (!storage_unreachable && vacuum_appdata_pending_c()) {
+    log_info_c("Showing the appdata compaction window...");
+    keep_screen_on(QStringLiteral("appdata-vacuum"), true);
+    {
+      QQmlApplicationEngine vacuum_engine;
+      vacuum_engine.load(QUrl(QStringLiteral(
+        "qrc:/qt/qml/com/profoundlabs/simsapa/assets/qml/AppdataVacuumWindow.qml")));
+
+      if (vacuum_engine.rootObjects().isEmpty()) {
+        log_error_c("The appdata compaction window failed to load; compacting without it.");
+        check_vacuum_appdata();
+      } else {
+        QEventLoop vacuum_loop;
+        std::thread vacuum_thread([&vacuum_loop]() {
+          check_vacuum_appdata();
+          QMetaObject::invokeMethod(&vacuum_loop, "quit", Qt::QueuedConnection);
+        });
+        vacuum_loop.exec();
+        vacuum_thread.join();
+      }
+      // vacuum_engine goes out of scope here and takes the window with it.
+    }
+    keep_screen_on(QStringLiteral("appdata-vacuum"), false);
   }
 
   // Init AppData and start the API server after checking for APP_DB.

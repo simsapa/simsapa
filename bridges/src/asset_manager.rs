@@ -61,7 +61,7 @@ pub mod qobject {
         fn get_available_languages(self: Pin<&mut AssetManager>) -> QStringList;
 
         /// The bundles described in the compiled `languages.json`, as a JSON
-        /// array of `{language, code, title, archive_bytes, installed_bytes,
+        /// array of `{language, code, title, archive_bytes, installed_bytes, peak_bytes,
         /// collections, collections_label}`. Read by LanguageBundleHelper.
         #[qinvokable]
         fn get_language_bundles(self: Pin<&mut AssetManager>) -> QString;

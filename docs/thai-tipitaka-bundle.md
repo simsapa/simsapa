@@ -20,9 +20,8 @@ siam 186, royal 186, mcu 179, mbu 186; MCU MN stops at MN 93 in the source
 dump). The other collections are added by the alignment tool and a
 re-bootstrap, with no app change.
 
-**Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`),
-romanized DPD lookups from a Siam Rath selection, and the `VACUUM` after
-removal.
+**Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`)
+and romanized DPD lookups from a Siam Rath selection.
 
 ## 1. Data flow
 
@@ -129,6 +128,26 @@ of the language selection, never a second source of URLs. The rule is in
 - **Upgrade:** `download_languages_to_export()` writes `th` to
   `download_languages.txt` when any bundle record is installed, so a database
   upgrade fetches both archives again.
+- **Disk space: the install needs about twice what it keeps.** Each archive is
+  downloaded, extracted, deleted, then imported; the extracted database is
+  deleted after its import and the index folders are moved. So at the peak
+  the extracted database and indexes sit beside the grown appdata.
+  `BundleSidecar::peak_bytes()` is `installed_bytes` plus the database, written
+  as `peak_bytes` in the `bundle` object, and the mobile large-download
+  warning names it. Measured on a copy of the dist appdata (1.2 GB, desktop
+  NVMe) by the ignored `backend/tests/test_bundle_import_cost.rs`:
+
+  | Import                                  | Time  | appdata growth | Peak journal | Peak extra disk |
+  |-----------------------------------------|-------|----------------|--------------|-----------------|
+  | `suttas_lang_th` (35 MB)                | 2.8 s | 37 MB          | 3.9 MB       | 41 MB           |
+  | `suttas_bundle_thai_tipitaka` (81 MB)   | 5.5 s | 83 MB          | 4.6 MB       | 88 MB           |
+
+  The "peak extra disk" is measured in the appdata folder only; the extracted
+  database (81 MB) and indexes (25 MB) add to it in the extract folder, for a
+  bundle peak of about 195 MB against about 110 MB installed. The one
+  transaction's rollback journal stays small, because the rows are appended
+  to the file and appended pages are not journaled. (All figures in MiB; the
+  windows show decimal MB.)
 
 ## 4. Index folders
 
@@ -162,8 +181,33 @@ Removing `th` (or ticking "Remove Thai Tipiṭaka", the same action) runs
 `delete_sutta_language_rows()`: every `th` row, and the bundle's rows of other
 languages (`pli` / `siam`). `/pli/ms` and `/pli/cst` are never touched. The
 index folders `th`, `th.thai_tipitaka` and `pli.thai_tipitaka` go into
-`remove_lang_index_dirs.txt` and are removed at the next start. The deleted
-rows stay in `appdata.sqlite3` as free pages until a `VACUUM`.
+`remove_lang_index_dirs.txt` and are removed at the next start.
+
+**The space is returned at the next start.** The deleted rows stay in
+`appdata.sqlite3` as free pages, so a removal that deleted rows also writes
+`vacuum_appdata.txt`, and `check_vacuum_appdata()` compacts the database
+at the next start, just before `init_app_data()`, with no connection open
+(`backend/src/appdata_vacuum.rs`). `gui.cpp` runs it on a thread behind
+`AppdataVacuumWindow.qml`, "Freeing disk space…"; the CLI prints a line on
+stderr.
+
+- **`VACUUM INTO` a copy, then a rename, never a plain `VACUUM`.** The bundled
+  SQLite is built with `SQLITE_TEMP_STORE=3` on Android (libsqlite3-sys), so a
+  plain `VACUUM` would build its copy of the whole 1.2 GB database in memory.
+  `VACUUM INTO appdata.sqlite3.vacuum-tmp` writes the copy to a file beside
+  the database; it is synced and renamed over it only when complete.
+- **It needs the database size plus 64 MB free on that volume** (`statvfs`).
+  With less, or on any failure, the database is left as it was, the marker is
+  kept and the next start tries again. An unreadable free-space figure does
+  not stop it: a full disk fails the copy, not the database.
+- **Cost:** removing Thai with its bundle freed 109 MB (1164 → 1055 MB), and
+  the compaction took 6 s on a desktop NVMe, with the copy (1055 MB) as the
+  peak extra disk. It is bracketed by `STARTUP-TRACE` lines; **the time on a
+  phone is not measured yet.**
+- **Not at the end of the removal job.** The app's connection pool has the
+  database open there: on Linux and Android this session would go on writing
+  to the replaced file (a settings save on quit would be lost), and on Windows
+  the rename fails.
 
 ## 6. Reading
 

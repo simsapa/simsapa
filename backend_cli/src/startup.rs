@@ -22,7 +22,7 @@ use simsapa_backend::update_checker::{db_version_of, get_app_version, is_local_d
 use simsapa_backend::update_status::{InstalledDb, installed_db_version};
 use simsapa_backend::{
     appdata_db_exists, check_and_configure_for_first_start, check_delete_files_for_upgrade,
-    check_remove_app_assets, check_remove_lang_index_dirs, dotenv_c, ensure_no_empty_db_files, get_app_globals,
+    check_remove_app_assets, check_remove_lang_index_dirs, check_vacuum_appdata, vacuum_appdata_pending_c, dotenv_c, ensure_no_empty_db_files, get_app_globals,
     get_app_data, import_user_data_after_upgrade, init_app_data, init_app_globals,
     remove_download_temp_folder,
 };
@@ -138,9 +138,15 @@ pub fn run_headless_preamble(mode: PreambleMode) -> CliResult {
     let pending_upgrade = has_pending_upgrade_work();
 
     if full {
-        // gui.cpp: check_delete_files_for_upgrade(), check_remove_lang_index_dirs()
+        // gui.cpp: check_delete_files_for_upgrade(), check_remove_lang_index_dirs(),
+        // check_vacuum_appdata()
         check_delete_files_for_upgrade();
         check_remove_lang_index_dirs();
+        if vacuum_appdata_pending_c() {
+            // gui.cpp shows AppdataVacuumWindow here.
+            errln!("Freeing disk space left by a removed sutta language…");
+        }
+        check_vacuum_appdata();
     }
 
     // gui.cpp: `if (!appdata_db_exists())` opens the download window.
@@ -170,13 +176,14 @@ pub fn run_headless_preamble(mode: PreambleMode) -> CliResult {
 }
 
 /// The work the read-only preamble skips and the full one does before the
-/// databases are opened: an upgrade marker, a pending language-index removal,
+/// databases are opened: an upgrade marker, a pending language-index removal or appdata compaction,
 /// a pending app-assets removal, or user data waiting in `import-me/`.
 fn has_pending_upgrade_work() -> bool {
     let paths = &get_app_globals().paths;
     [
         paths.delete_files_for_upgrade_marker.clone(),
         paths.remove_lang_index_dirs_marker.clone(),
+        paths.vacuum_appdata_marker.clone(),
         paths.remove_app_assets_marker.clone(),
         paths.app_assets_dir.join("import-me"),
     ]

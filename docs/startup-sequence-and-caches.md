@@ -31,8 +31,12 @@ process start
 │   ├─ dotenv_c, find_port_set_env_c, init_app_globals
 │   ├─ remove_download_temp_folder, check_remove_app_assets,
 │   │  ensure_no_empty_db_files
-│   ├─ check_delete_files_for_upgrade, desktop file refresh
+│   ├─ check_delete_files_for_upgrade, check_remove_lang_index_dirs,
+│   │  desktop file refresh
 │   ├─ QApplication construction, system tray, icon load
+│   │
+│   ├─ AppdataVacuumWindow + check_vacuum_appdata on a thread
+│   │                                          [only after a language removal; see below]
 │   │
 │   ├─ init_app_data()                        backend/src/lib.rs
 │   │   ├─ AppData::new()                     [SYNC, fast]
@@ -73,13 +77,26 @@ reconcile; only the path from "reconcile finished" (or "no reconcile
 needed") to `apply_theme()` is the un-themed window. That path is what
 this design protects.
 
+**The compaction after a language removal runs behind its own window.** After
+a sutta language removal deleted rows, `check_vacuum_appdata()` compacts
+`appdata.sqlite3` (the `vacuum_appdata.txt` marker,
+`backend/src/appdata_vacuum.rs`). It replaces the database file, so it runs
+just before `init_app_data()`, with no connection open, after the storage
+recovery, DPD upgrade and download branches (each of which exits the app). It
+can take tens of seconds on a phone, so `gui.cpp` runs it on a `std::thread`
+while `AppdataVacuumWindow.qml` ("Freeing disk space…") is shown from a local
+engine and `QEventLoop`, as for `DictionaryIndexProgressWindow`, holding
+keep-screen-on as `"appdata-vacuum"`; startup goes on when it ends. The window
+refuses to close. `STARTUP-TRACE` lines bracket the work: removing Thai and
+its bundle and compacting the 1.2 GB database took 6 s on a desktop NVMe.
+
 ### 2a. The CLI's headless copy of this sequence
 
 The `simsapa` CLI runs the same steps, through the same backend functions and
 in the same order, in `backend_cli/src/startup.rs` `run_headless_preamble()`:
 `dotenv_c` / `init_app_globals`, `remove_download_temp_folder`,
 `check_remove_app_assets`, `ensure_no_empty_db_files`, `check_delete_files_for_upgrade`,
-`check_remove_lang_index_dirs`, the `appdata_db_exists()` gate (exit code 2
+`check_remove_lang_index_dirs`, `check_vacuum_appdata` (with a stderr line instead of `AppdataVacuumWindow`; earlier than in `gui.cpp`, but equally before any connection), the `appdata_db_exists()` gate (exit code 2
 instead of the download window), `init_app_data()`,
 `import_user_data_after_upgrade`, `check_and_configure_for_first_start`, and
 the dictionary-index reconciliation (a stderr spinner instead of

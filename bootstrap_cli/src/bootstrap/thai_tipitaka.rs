@@ -707,6 +707,15 @@ impl BundleSidecar {
             + self.index_bytes.values().sum::<u64>()
             + (self.content_plain_bytes as f64 * TRIGRAM_GROWTH_RATIO).round() as u64
     }
+
+    /// The free space the install needs at its peak: the extracted database
+    /// stays beside appdata until its rows are imported, so the installed size
+    /// plus the database. The archive is deleted before the import, and the
+    /// import's rollback journal stays under 5 MB (measured, see
+    /// `docs/thai-tipitaka-bundle.md` §3).
+    pub fn peak_bytes(&self) -> u64 {
+        self.installed_bytes() + self.db_bytes
+    }
 }
 
 /// `suttas_bundle_<code>.sizes.json`, beside the bundle database.
@@ -1199,6 +1208,7 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
             collections: aligned.collections(),
         };
         assert_eq!(sidecar.installed_bytes(), 1000 + 200 + 60);
+        assert_eq!(sidecar.peak_bytes(), 1000 + 200 + 60 + 1000);
         write_sidecar(&db, &sidecar).unwrap();
         assert_eq!(read_sidecar(&db).unwrap(), sidecar);
     }

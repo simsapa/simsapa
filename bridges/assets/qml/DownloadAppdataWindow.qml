@@ -237,7 +237,14 @@ ApplicationWindow {
             if (bundles[i].archive_bytes > 0) {
                 text += " The " + bundles[i].title + " adds approx. "
                     + bundle_helper.megabytes_text(bundles[i].archive_bytes) + " to the download ("
-                    + bundle_helper.megabytes_text(bundles[i].installed_bytes) + " once installed).";
+                    + bundle_helper.megabytes_text(bundles[i].installed_bytes) + " once installed";
+                // The extracted database stays beside appdata during the
+                // import, so the install needs more room than it keeps.
+                if (bundles[i].peak_bytes > bundles[i].installed_bytes) {
+                    text += ", and about " + bundle_helper.megabytes_text(bundles[i].peak_bytes)
+                        + " of free space while it is installed";
+                }
+                text += ").";
             }
         }
         return text + " It is recommended to download using a Wi-Fi connection to not exceed your mobile data quota.";

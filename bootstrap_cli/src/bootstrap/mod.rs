@@ -1365,6 +1365,9 @@ struct BundleInfo {
     pub title: String,
     pub archive_bytes: u64,
     pub installed_bytes: u64,
+    /// The free space the install needs at its peak (`BundleSidecar::peak_bytes()`).
+    #[serde(default)]
+    pub peak_bytes: u64,
     /// Records per source (`siam`, `royal`, `mcu`, `mbu`), every source of
     /// the bundle listed.
     pub counts: indexmap::IndexMap<String, i64>,
@@ -1406,6 +1409,7 @@ fn bundle_infos(assets_dir: &Path, release_databases_dir: &Path) -> Result<Vec<(
             title: bundle_title(code).to_string(),
             archive_bytes,
             installed_bytes: sidecar.installed_bytes(),
+            peak_bytes: sidecar.peak_bytes(),
             counts,
             collections: sidecar.collections,
         }));
@@ -1607,6 +1611,7 @@ mod tests {
             title: bundle_title("thai_tipitaka").to_string(),
             archive_bytes: 10,
             installed_bytes: 20,
+            peak_bytes: 30,
             counts: [("siam", 1), ("royal", 2), ("mcu", 3), ("mbu", 4)].iter().map(|(s, n)| (s.to_string(), *n)).collect(),
             collections: vec!["dn".to_string(), "mn".to_string()],
         })
@@ -1623,7 +1628,7 @@ mod tests {
         let json = serde_json::to_string(&infos).unwrap();
         assert_eq!(
             json,
-            r#"[{"code":"de","name":"de","sutta_count":5},{"code":"th","name":"th","sutta_count":7,"bundle":{"code":"thai_tipitaka","title":"Thai Tipiṭaka","archive_bytes":10,"installed_bytes":20,"counts":{"siam":1,"royal":2,"mcu":3,"mbu":4},"collections":["dn","mn"]}}]"#
+            r#"[{"code":"de","name":"de","sutta_count":5},{"code":"th","name":"th","sutta_count":7,"bundle":{"code":"thai_tipitaka","title":"Thai Tipiṭaka","archive_bytes":10,"installed_bytes":20,"peak_bytes":30,"counts":{"siam":1,"royal":2,"mcu":3,"mbu":4},"collections":["dn","mn"]}}]"#
         );
         // The old entry shape still parses.
         let parsed: Vec<LanguageInfo> = serde_json::from_str(r#"[{"code":"th","name":"ไทย","sutta_count":3}]"#).unwrap();

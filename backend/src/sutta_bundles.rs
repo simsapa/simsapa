@@ -157,6 +157,9 @@ pub struct LanguageBundleEntry {
     pub title: String,
     pub archive_bytes: u64,
     pub installed_bytes: u64,
+    /// The free space the install needs at its peak; 0 when the file does not
+    /// say (a `languages.json` written before the field).
+    pub peak_bytes: u64,
     /// Collection codes in canon order (`dn`, `mn`).
     pub collections: Vec<String>,
     /// The collections as names: "Dīgha and Majjhima Nikāya".
@@ -195,6 +198,7 @@ pub fn language_bundles_from_json(languages_json: &str) -> Vec<LanguageBundleEnt
             title: bundle.get("title").and_then(|v| v.as_str()).unwrap_or(code).to_string(),
             archive_bytes: bundle.get("archive_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
             installed_bytes: bundle.get("installed_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+            peak_bytes: bundle.get("peak_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
             collections_label: collections_label(&collections),
             collections,
         });
@@ -340,7 +344,7 @@ mod tests {
           {"code": "de", "name": "Deutsch", "sutta_count": 5},
           {"code": "th", "name": "ไทย", "sutta_count": 7,
            "bundle": {"code": "thai_tipitaka", "title": "Thai Tipiṭaka",
-                      "archive_bytes": 10, "installed_bytes": 20,
+                      "archive_bytes": 10, "installed_bytes": 20, "peak_bytes": 30,
                       "counts": {"siam": 1, "royal": 2, "mcu": 3, "mbu": 4},
                       "collections": ["dn", "mn"]}},
           {"code": "en", "name": "English", "sutta_count": 1,
@@ -355,6 +359,7 @@ mod tests {
             title: "Thai Tipiṭaka".to_string(),
             archive_bytes: 10,
             installed_bytes: 20,
+            peak_bytes: 30,
             collections: vec!["dn".to_string(), "mn".to_string()],
             collections_label: "Dīgha and Majjhima Nikāya".to_string(),
         }]);

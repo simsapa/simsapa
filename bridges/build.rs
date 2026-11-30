@@ -110,6 +110,7 @@ fn main() {
         "assets/qml/BookmarkEditDialog.qml",
         "assets/qml/BookmarkFolderDialog.qml",
         "assets/qml/DictionaryIndexProgressWindow.qml",
+        "assets/qml/AppdataVacuumWindow.qml",
         "assets/qml/DictionariesWindow.qml",
         "assets/qml/SearchIndexRebuildWindow.qml",
         "assets/qml/DictionaryListItem.qml",
