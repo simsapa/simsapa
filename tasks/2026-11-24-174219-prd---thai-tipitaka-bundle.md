@@ -482,7 +482,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
     - The Thai commentary is listed only when "Commentaries in Translations" is ticked (item 46b), which is off by default. The **a** button opens it either way: it goes through `related_text_lookup()`, which does not read that setting.
 42. `siam` records are Pāli records in another script. Wherever code assumes a Pāli record is in Roman script, exclude `siam` explicitly through one helper (`is_thai_script_pali_uid()`). Known places:
     - `default_english_for_pali` (a `siam` text takes `<base>/th/royal` as its default column);
-    - Repeat-Pāli column arrangement;
+    - ~~Repeat-Pāli column arrangement~~ (not excluded: `siam` is the Pāli column a Thai text opens beside, §8 Q6);
     - the "any Pāli record" step of `related_text_lookup()`'s source preference;
     - gloss and word selection (romanize, §4.7).
 43. `columns_can_align()` treats the bundle's records as their own family. They have no `content_json`, so the multi-column view uses the block fallback for them.
@@ -595,7 +595,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 3. **Coverage thresholds** per collection (item 17): 95% is a starting value.
 4. **Segmenter choice:** `icu_segmenter` or `nlpo3`, decided by the test in item 34, and the Android binary-size budget it may use.
 5. ~~`bundles.json` and the release lookup.~~ Settled in review: the bundle is described in the compiled `languages.json` (item 22). The releases info only has to tolerate the new `suttas_bundles` key.
-6. **Repeat-Pāli column default for a Thai reader.** On `mn1/th/royal`, should the default Pāli column be `mn1/pli/siam` (Thai script) or `mn1/pli/ms`? The proposal is `siam` when the bundle is installed.
+6. ~~Repeat-Pāli column default for a Thai reader.~~ Settled: a Thai text without segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside `<base>/pli/siam` when it is installed, else `/pli/ms`; the segmented Thai translations keep `/pli/ms`. The Repeat-Pāli arrangement repeats whichever Pāli column is first, `siam` included, so `siam` is not excluded there.
 7. **Reporting upstream.** Where do the SuttaCentral `sya` disagreements go: an issue on `suttacentral/sc-data`, or a message to the maintainers? The report format may follow that.
 8. ~~Edition dropdown and `siam` twins.~~ Settled in review: Siam Rath gets its own checkbox only. The dropdown, `PaliEditionPreference`, the API's `pali_edition` values and `pali_edition_twins` are unchanged, and a `siam` record is never a twin (items 45–46).
 9. ~~Reclaiming space after removal.~~ Settled in review: `VACUUM` at the next start, behind a marker and a free-space check (item 29).

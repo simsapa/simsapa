@@ -403,14 +403,20 @@ impl<'a> NoteWriter<'a> {
 
 /// The paragraph numbers in front of a `paragraph` block. The Siam Rath
 /// number gets the anchor `siam-<n>` and is shown in Thai digits, in `[ ]`;
-/// MCU prints it in `{ }` after its own number `[n]`, which has no anchor.
-/// When one paragraph carries several numbers, each gets its own anchor.
+/// MCU prints it in `{ }` after its own number `[n]`, which has no anchor,
+/// and gives it the class `siam-ref`, so the page can set it apart from the
+/// edition's own number. When one paragraph carries several numbers, each
+/// gets its own anchor.
 fn paragraph_numbers_html(edition: &str, block: &Block) -> String {
     let Some(first) = block.paragraph_number else {
         return String::new();
     };
     let last = block.paragraph_number_end.filter(|&e| e > first).unwrap_or(first);
-    let (open, close) = if edition == "mcu" { ('{', '}') } else { ('[', ']') };
+    let (open, close, class) = if edition == "mcu" {
+        ('{', '}', "paranum siam-ref")
+    } else {
+        ('[', ']', "paranum")
+    };
     let mut out = String::new();
     if edition == "mcu"
         && let Some(own) = block.own_number
@@ -419,7 +425,8 @@ fn paragraph_numbers_html(edition: &str, block: &Block) -> String {
     }
     for n in first..=last {
         out.push_str(&format!(
-            "<span class='paranum' id='siam-{}'>{}{}{}</span>",
+            "<span class='{}' id='siam-{}'>{}{}{}</span>",
+            class,
             n,
             open,
             thai_digits(n as u32),
@@ -513,7 +520,7 @@ pub fn render_html(placement: &Placement, uid: &str) -> String {
 /// nests none of them.
 static RE_NOT_PLAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?s)<section class='ssp-footnotes'>.*?</section>|<span class='footnote-reference'>.*?</span>|<span class='paranum'[^>]*>.*?</span>",
+        r"(?s)<section class='ssp-footnotes'>.*?</section>|<span class='footnote-reference'>.*?</span>|<span class='paranum[^']*'[^>]*>.*?</span>",
     )
     .unwrap()
 });
@@ -1104,10 +1111,10 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert!(siam.contains("&lt;a &amp; b&gt;"), "{}", siam);
 
         // MCU: its own number [๓] without an anchor, then the Siam Rath
-        // numbers {๑}{๒}, each with its anchor.
+        // numbers {๑}{๒}, each with its anchor and the `siam-ref` class.
         let mcu = &record(&records, "mn1/th/mcu").content_html;
         assert!(
-            mcu.contains("<p><span class='paranum'>[๓]</span> <span class='paranum' id='siam-1'>{๑}</span><span class='paranum' id='siam-2'>{๒}</span> ข้าพเจ้า"),
+            mcu.contains("<p><span class='paranum'>[๓]</span> <span class='paranum siam-ref' id='siam-1'>{๑}</span><span class='paranum siam-ref' id='siam-2'>{๒}</span> ข้าพเจ้า"),
             "{}",
             mcu
         );
@@ -1144,6 +1151,13 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert!(plain.contains("วิชฺชาจรณสมฺปนฺโน โส เสฏฺโฐ"), "{}", plain);
         for left_out in ["เทเสสฺสามิ", "๑", "๑๒", "[", "1"] {
             assert!(!plain.contains(left_out), "{:?} is in the plain text: {}", left_out, plain);
+        }
+
+        // MCU's own number and its Siam Rath numbers (`siam-ref`) too. (Its
+        // title, "๑. มูลปริยายสูตร", keeps its number.)
+        let mcu = &record(&records, "mn1/th/mcu").content_plain;
+        for left_out in ["๒", "๓", "[", "{", "}"] {
+            assert!(!mcu.contains(left_out), "{:?} is in the plain text: {}", left_out, mcu);
         }
     }
 

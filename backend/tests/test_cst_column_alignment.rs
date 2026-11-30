@@ -625,6 +625,28 @@ fn a_thai_translation_with_no_segments_opens_beside_the_siam_rath_pali() {
 
 #[test]
 #[serial]
+fn the_siam_rath_pali_is_the_repeated_pali_column() {
+    let _fixture = set_up();
+    let app_data = get_app_data();
+    let arranged = |columns: Option<&[&str]>, repeat_pali: RepeatPali| {
+        let overrides = SuttaDisplayOverrides {
+            layout: Some(SuttaLayout::SideBySide),
+            columns: columns.map(|cols| cols.iter().map(|c| c.to_string()).collect()),
+            repeat_pali: Some(repeat_pali),
+            show_references: Some(false),
+        };
+        app_data.resolve_sutta_display_options(&sutta(ROYAL_THAI), &overrides).columns
+    };
+
+    assert_eq!(arranged(None, RepeatPali::AtEnd), [PALI_SIAM, ROYAL_THAI, PALI_SIAM]);
+    assert_eq!(
+        arranged(Some(&[ROYAL_THAI, PALI_SIAM, SIAM_ENGLISH]), RepeatPali::Alternate),
+        [PALI_SIAM, ROYAL_THAI, PALI_SIAM, SIAM_ENGLISH]
+    );
+}
+
+#[test]
+#[serial]
 fn a_second_pali_edition_is_a_column_of_its_own() {
     let _fixture = set_up();
     let app_data = get_app_data();

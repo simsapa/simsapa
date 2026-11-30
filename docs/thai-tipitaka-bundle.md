@@ -81,7 +81,7 @@ trigram index on import).
 - **Markup:** each Siam Rath paragraph number (and MCU's `{n}`, which is the
   Siam Rath number) gets an anchor `id="siam-<n>"` in Arabic digits; the
   visible number keeps its Thai digits. MCU's own `[n]` is shown without an
-  anchor. Footnotes become per-record endnotes with the standard footnote
+  anchor, and MCU's `{n}` has the class `paranum siam-ref`. Footnotes become per-record endnotes with the standard footnote
   markup.
 - **SuttaCentral's Royal texts are left out of `suttas_lang_th`, collection by
   collection:** a `th/siam_rath` text is dropped only when the bundle built in
@@ -228,6 +228,16 @@ stderr.
 - **Sort order:** `siam` sorts after the `ms` and `cst` records of its kind.
 - **Font:** `.suttacentral.thai-tipitaka` takes Sarabun, so the Thai-script
   `/pli/siam` pages get the Thai font although their body class is `lang-pli`.
+  Sarabun shapes the Pāli marks on every consonant (HarfBuzz, `hb-shape`):
+  `ํ` over ป ฝ ฟ takes the left-shifted `uni0E4D.narrow` and ฬ its short form,
+  `ฺ` under ฎ ฏ takes `uni0E3A.small` with the short consonant, and ญ ฐ drop
+  their lower part, and a `/pli/siam` page renders them correctly in the app.
+- **Styling:** in `.suttacentral.thai-tipitaka` the paragraph numbers are
+  bold, MCU's Siam Rath number (`.paranum.siam-ref`) is normal weight and
+  lighter, and the closing line (`p.end-line`, "จบ … สูตร ที่ n") is centred.
+- **Repeat Pāli:** `arrange_repeat_pali()` takes a `siam` record as the Pāli
+  column like any Pāli record, so a Thai text without segments repeats the
+  Siam Rath Pāli it opened beside. It is not excluded there.
 
 ## 7. Search
 

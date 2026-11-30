@@ -3298,6 +3298,17 @@ body.lang-th h1, body.lang-th h2, body.lang-th h3, body.lang-th h4, body.lang-th
 .suttacentral.thai-tipitaka header h1, .suttacentral.thai-tipitaka header ul li, .suttacentral.thai-tipitaka h1, .suttacentral.thai-tipitaka h2, .suttacentral.thai-tipitaka h3, .suttacentral.thai-tipitaka h4, .suttacentral.thai-tipitaka h5, .suttacentral.thai-tipitaka h6 {
   font-family: "Sarabun", sans-serif;
 }
+.suttacentral.thai-tipitaka .paranum {
+  font-weight: bold;
+}
+.suttacentral.thai-tipitaka .paranum.siam-ref {
+  font-weight: normal;
+  opacity: 0.6;
+}
+.suttacentral.thai-tipitaka p.end-line {
+  text-align: center;
+  margin-top: 1.5em;
+}
 
 a.sutta-link {
   text-decoration: none;

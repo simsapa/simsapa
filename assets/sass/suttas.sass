@@ -153,6 +153,21 @@ body.lang-th
   header h1, header ul li, h1, h2, h3, h4, h5, h6
     font-family: "Sarabun", sans-serif
 
+  // The edition's own paragraph number, bold as in `.cst`. In MCU the Siam
+  // Rath number `{n}` that follows its own `[n]` is a cross-reference
+  // (`siam-ref`), shown lighter.
+  .paranum
+    font-weight: bold
+
+  .paranum.siam-ref
+    font-weight: normal
+    opacity: 0.6
+
+  // "จบ … สูตร ที่ n", the closing line of a sutta.
+  p.end-line
+    text-align: center
+    margin-top: 1.5em
+
 // Sutta link styling
 a.sutta-link
   text-decoration: none
