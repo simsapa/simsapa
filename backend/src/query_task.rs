@@ -51,6 +51,9 @@ fn sanitize_uid_like_prefix(input: Option<&str>) -> Option<String> {
 /// `is_commentary` field (`search/indexer.rs`).
 const COMMENTARY_UID_LIKE_PATTERNS: [&str; 2] = ["%.att%/%", "%.tik%/%"];
 
+/// The uids of the Siam Rath Pāli records (Thai Tipiṭaka bundle).
+const SIAM_UID_LIKE_PATTERN: &str = "%/pli/siam";
+
 /// The Contains Match `extra_where` condition that excludes every commentary,
 /// for the `suttas` table aliased as `table_alias`.
 fn commentary_exclusion_sql(table_alias: &str) -> String {
@@ -184,6 +187,7 @@ pub struct SearchQueryTask<'a> {
     pub uid_prefix: Option<String>,
     pub uid_suffix: Option<String>,
     pub include_ms_mula: bool,
+    pub include_siam_mula: bool,
     pub pali_edition: PaliEditionPreference,
     pub include_comm_bold_definitions: bool,
     pub dict_source_uids: Option<Vec<String>>,
@@ -265,6 +269,7 @@ impl<'a> SearchQueryTask<'a> {
             uid_prefix: params.uid_prefix,
             uid_suffix: params.uid_suffix,
             include_ms_mula: params.include_ms_mula,
+            include_siam_mula: params.include_siam_mula,
             pali_edition: params.pali_edition,
             include_comm_bold_definitions: params.include_comm_bold_definitions,
             dict_source_uids: params.dict_source_uids.clone(),
@@ -689,6 +694,12 @@ impl<'a> SearchQueryTask<'a> {
 
         if !self.include_ms_mula {
             query = query.filter(diesel::dsl::not(source_uid.eq("ms")));
+        }
+
+        // By the uid suffix, not `source_uid` (see `hide_twins_sql()`). Every
+        // `siam` record is `<base>/pli/siam`.
+        if !self.include_siam_mula {
+            query = query.filter(diesel::dsl::not(uid.like(SIAM_UID_LIKE_PATTERN)));
         }
 
         query
@@ -1132,7 +1143,7 @@ impl<'a> SearchQueryTask<'a> {
         page_num: usize,
         page_len: usize,
     ) -> Result<(Vec<SearchResult>, usize), Box<dyn Error>> {
-        info(&format!("suttas_contains_match_fts5(): query_text: {}, lang filter: {}, include_ms_mula: {}, include_cst_mula: {}, include_cst_commentary: {}", &self.query_text, &self.lang, self.include_ms_mula, self.include_cst_mula, self.include_cst_commentary));
+        info(&format!("suttas_contains_match_fts5(): query_text: {}, lang filter: {}, include_ms_mula: {}, include_siam_mula: {}, include_cst_mula: {}, include_cst_commentary: {}", &self.query_text, &self.lang, self.include_ms_mula, self.include_siam_mula, self.include_cst_mula, self.include_cst_commentary));
         let timer = Instant::now();
 
         let app_data = get_app_data();
@@ -1161,6 +1172,10 @@ impl<'a> SearchQueryTask<'a> {
 
         if !self.include_ms_mula {
             extra_where.push_str(" AND NOT (s.source_uid = 'ms')");
+        }
+
+        if !self.include_siam_mula {
+            extra_where.push_str(&format!(" AND NOT (s.uid LIKE '{}')", SIAM_UID_LIKE_PATTERN));
         }
 
         if let Some(hidden) = self.hidden_pali_edition(db_conn) {
@@ -2445,6 +2460,7 @@ impl<'a> SearchQueryTask<'a> {
             include_cst_mula: self.include_cst_mula,
             include_cst_commentary: self.include_cst_commentary,
             include_ms_mula: self.include_ms_mula,
+            include_siam_mula: self.include_siam_mula,
             pali_edition: self.pali_edition,
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -2498,6 +2514,7 @@ impl<'a> SearchQueryTask<'a> {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: self.include_comm_bold_definitions,
             dict_source_uids: self.dict_source_uids.clone(),
@@ -2544,6 +2561,7 @@ impl<'a> SearchQueryTask<'a> {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,

@@ -281,6 +281,7 @@ pub fn build_search_params(request: &ApiSearchRequest, mode: SearchMode, area: &
         uid_prefix: request.uid_prefix.clone().filter(|p| !p.trim().is_empty()),
         uid_suffix: None,
         include_ms_mula: true,
+        include_siam_mula: true,
         // Validated by the routes before this runs; an unparsed value is Ms.
         pali_edition: parse_pali_edition(request).unwrap_or_default(),
         include_comm_bold_definitions: true,

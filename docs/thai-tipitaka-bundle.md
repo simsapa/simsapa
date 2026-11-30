@@ -21,8 +21,8 @@ dump). The other collections are added by the alignment tool and a
 re-bootstrap, with no app change.
 
 **Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`),
-romanized DPD lookups from a Siam Rath selection, the "Siam Rath Mūla in
-Search" checkbox, and the `VACUUM` after removal.
+romanized DPD lookups from a Siam Rath selection, and the `VACUUM` after
+removal.
 
 ## 1. Data flow
 
@@ -192,8 +192,20 @@ rows stay in `appdata.sqlite3` as free pages until a `VACUUM`.
   twin of the hidden edition whether or not the query found its partner; that
   is safe for MS and CST (the same Roman text), but no query matches both
   scripts, so a Siam Rath twin would make Thai-script queries return nothing.
-- The commentary search options go by the uid's text kind (`.att` / `.tik`),
-  whatever the source, so they will cover the Thai commentary too.
+  Siam Rath has its own include option instead: "Siam Rath Mūla in Search"
+  (setting `include_siam_mula_in_search_results`, filter field
+  `include_siam_mula`, default on), shown only when `has_siam_records()`. It
+  applies in Fulltext, Contains and Title search: in SQL by the uid suffix
+  (`NOT (uid LIKE '%/pli/siam')`, not by `source_uid`, see `hide_twins_sql()`),
+  in Tantivy by `source_uid` `siam`. The "Text in both editions" dropdown and
+  `pali_edition` stay about MS and CST only. The localhost API and the CLI
+  include `siam` always and have no parameter for it.
+- The commentary search options, "Commentaries in Search" and "Commentaries in
+  Translations", go by the uid's text kind (`.att` / `.tik`), whatever the
+  source, so they cover the Thai commentary (`…att/th/mbu`) and the other
+  non-CST commentaries too. Their settings keys, bridge functions and the
+  `include_cst_commentary` filter field keep the CST name, so saved settings
+  carry over.
 - The language filter's `pli` covers the `pli/siam` records, `th` the Thai
   translations.
 

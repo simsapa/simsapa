@@ -101,6 +101,10 @@ pub struct SearchParams {
     pub uid_prefix: Option<String>,
     pub uid_suffix: Option<String>,
     pub include_ms_mula: bool,
+    /// Include the Siam Rath Pāli texts (`source_uid` `siam`). Never part of
+    /// `pali_edition`: a `siam` record is never a twin (docs/thai-tipitaka-bundle.md).
+    #[serde(default = "default_true")]
+    pub include_siam_mula: bool,
     /// Which edition to show of a text that is in both Pāli editions. Applies
     /// only when both MS and CST mūla are included. See
     /// docs/text-processing-for-contains-match-and-fulltext-match-search.md.
@@ -138,6 +142,8 @@ pub struct SearchParams {
     pub deconstruction_locked: bool,
 }
 
+fn default_true() -> bool { true }
+
 impl Default for SearchParams {
     fn default() -> Self {
         SearchParams {
@@ -155,6 +161,7 @@ impl Default for SearchParams {
             uid_prefix: None,
             uid_suffix: None,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_comm_bold_definitions: true,
             dict_source_uids: None,

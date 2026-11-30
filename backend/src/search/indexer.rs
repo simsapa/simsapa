@@ -141,7 +141,9 @@ fn build_sutta_index_cancellable(
     let has_other_edition_field = schema.get_field("has_other_edition").unwrap();
 
     // Only the records of the `pli` folder have another edition (`ms`, `cst`);
-    // a `siam` record in `pli.thai_tipitaka` never has one. A table that
+    // a `siam` record in `pli.thai_tipitaka` never has one: no query matches
+    // both scripts, so hiding a `siam` twin would hide it from every Thai-script
+    // query (`pali_edition::hide_twins_sql()`). A table that
     // cannot be read leaves every record without one: search then shows both
     // editions.
     let twins: HashSet<String> = if folder == "pli" {

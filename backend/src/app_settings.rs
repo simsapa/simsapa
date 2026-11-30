@@ -270,6 +270,10 @@ pub struct AppSettings {
     pub include_cst_mula_in_translations: bool,
     /// Include Mahāsaṅgīti (MS) Mūla Pāli texts in search results
     pub include_ms_mula_in_search_results: bool,
+    /// Include the Siam Rath Pāli texts (`/pli/siam`, Thai Tipiṭaka bundle) in
+    /// search results. See docs/thai-tipitaka-bundle.md.
+    #[serde(default = "default_true")]
+    pub include_siam_mula_in_search_results: bool,
     /// Include DPD bold-definition (commentary) entries in Dictionary search results.
     /// (Originally backed the "Commentary Definitions in Search" checkbox in the
     /// advanced options; relocated to the Dictionaries panel in the StarDict
@@ -1056,6 +1060,7 @@ table tr td \{ text-align: left; padding: 0.1em 0.5em; }
             include_cst_commentary_in_search_results: true,
             include_cst_mula_in_translations: false,
             include_ms_mula_in_search_results: true,
+            include_siam_mula_in_search_results: true,
             include_comm_bold_definitions_in_search_results: true,
             dict_search_dpd_enabled: true,
             dict_search_dict_enabled: IndexMap::new(),

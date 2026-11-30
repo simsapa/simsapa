@@ -1909,6 +1909,27 @@ impl AppdataDbHandle {
         }
     }
 
+    /// Whether any Siam Rath Pāli record (`pli`, source `siam`) is installed.
+    /// An error is logged and reads as none.
+    pub fn has_siam_records(&self) -> bool {
+        use crate::db::appdata_schema::suttas;
+        let res = self.do_read(|db_conn| {
+            diesel::select(diesel::dsl::exists(
+                suttas::table
+                    .filter(suttas::language.eq("pli"))
+                    .filter(suttas::source_uid.eq("siam")),
+            ))
+            .get_result::<bool>(db_conn)
+        });
+        match res {
+            Ok(found) => found,
+            Err(e) => {
+                error(&format!("has_siam_records(): {}", e));
+                false
+            }
+        }
+    }
+
     /// Get sutta languages with their counts in format "code|Name|Count"
     /// Returns a vector of strings sorted alphabetically by language code
     pub fn get_sutta_language_labels_with_counts(&self) -> Vec<String> {

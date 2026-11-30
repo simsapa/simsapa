@@ -828,6 +828,13 @@ impl FulltextSearcher {
             subqueries.push((Occur::MustNot, Box::new(ms_mula_query)));
         }
 
+        // Siam Rath exclusion: every `siam` record is mūla, so the source alone
+        // decides, as in the SQL paths.
+        if !filters.include_siam_mula {
+            let source_field = schema.get_field("source_uid")?;
+            subqueries.push((Occur::MustNot, Box::new(TermQuery::new(Term::from_field_text(source_field, "siam"), IndexRecordOption::Basic))));
+        }
+
         // Edition preference: hide the other edition's records that are in both
         // Pāli editions. An index built before `has_other_edition` existed has
         // no such field; search then shows both editions, and never fails.
@@ -1429,6 +1436,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1474,6 +1482,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1518,6 +1527,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1558,6 +1568,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1602,6 +1613,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1674,6 +1686,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1709,6 +1722,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1791,6 +1805,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1844,6 +1859,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1927,6 +1943,7 @@ mod tests {
             include_cst_mula,
             include_cst_commentary,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,

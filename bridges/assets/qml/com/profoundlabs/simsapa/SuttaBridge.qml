@@ -935,6 +935,18 @@ Item {
         console.log("set_include_ms_mula_in_search_results():", enabled);
     }
 
+    function get_include_siam_mula_in_search_results(): bool {
+        return true;
+    }
+
+    function set_include_siam_mula_in_search_results(enabled: bool) {
+        console.log("set_include_siam_mula_in_search_results():", enabled);
+    }
+
+    function has_siam_records(): bool {
+        return false;
+    }
+
     function get_include_comm_bold_definitions_in_search_results(): bool {
         return false;
     }

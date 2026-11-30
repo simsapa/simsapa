@@ -119,6 +119,7 @@ fn headword_uids(query: &str, dict_label: &str) -> Vec<String> {
         uid_prefix: None,
         uid_suffix: None,
         include_ms_mula: true,
+        include_siam_mula: true,
         pali_edition: Default::default(),
         include_comm_bold_definitions: false,
         dict_source_uids: Some(vec![dict_label.to_string()]),

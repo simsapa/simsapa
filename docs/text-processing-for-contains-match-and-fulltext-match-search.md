@@ -58,6 +58,12 @@ error text.
 
 The API and the CLI default to `ms` and never read the GUI setting.
 
+**Siam Rath is never a twin.** The Thai-script `/pli/siam` records of the
+Thai Tipiṭaka bundle are not in `pali_edition_twins` and have no
+`has_other_edition`: no query matches both scripts, so a twin rule would hide
+them from every Thai-script query. They have their own checkbox, "Siam Rath
+Mūla in Search" (`include_siam_mula`); see `docs/thai-tipitaka-bundle.md` §7.
+
 ## Header / footer removal at bootstrap
 
 The header/footer boilerplate is stripped **before** `compact_rich_text()` (i.e.

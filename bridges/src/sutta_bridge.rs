@@ -1692,6 +1692,16 @@ pub mod qobject {
         fn set_include_ms_mula_in_search_results(self: Pin<&mut SuttaBridge>, enabled: bool);
 
         #[qinvokable]
+        fn get_include_siam_mula_in_search_results(self: &SuttaBridge) -> bool;
+
+        #[qinvokable]
+        fn set_include_siam_mula_in_search_results(self: Pin<&mut SuttaBridge>, enabled: bool);
+
+        /// Whether the Siam Rath Pāli texts (Thai Tipiṭaka bundle) are installed.
+        #[qinvokable]
+        fn has_siam_records(self: &SuttaBridge) -> bool;
+
+        #[qinvokable]
         fn get_include_comm_bold_definitions_in_search_results(self: &SuttaBridge) -> bool;
 
         #[qinvokable]
@@ -2454,6 +2464,7 @@ impl qobject::SuttaBridge {
                     uid_prefix: None,
                     uid_suffix: None,
                     include_ms_mula: true,
+                    include_siam_mula: true,
                     // Database Validation exercises the whole index.
                     pali_edition: PaliEditionPreference::Both,
                     include_comm_bold_definitions: true,
@@ -3132,6 +3143,7 @@ impl qobject::SuttaBridge {
                 include_cst_mula: params.include_cst_mula,
                 include_cst_commentary: params.include_cst_commentary,
                 include_ms_mula: params.include_ms_mula,
+                include_siam_mula: params.include_siam_mula,
                 pali_edition: params.pali_edition,
                 include_bold_definitions: params.include_comm_bold_definitions,
                 dict_source_uids: params.dict_source_uids.clone(),
@@ -5817,6 +5829,20 @@ impl qobject::SuttaBridge {
     pub fn set_include_ms_mula_in_search_results(self: Pin<&mut Self>, enabled: bool) {
         let app_data = get_app_data();
         app_data.set_include_ms_mula_in_search_results(enabled);
+    }
+
+    pub fn get_include_siam_mula_in_search_results(&self) -> bool {
+        let app_data = get_app_data();
+        app_data.get_include_siam_mula_in_search_results()
+    }
+
+    pub fn set_include_siam_mula_in_search_results(self: Pin<&mut Self>, enabled: bool) {
+        let app_data = get_app_data();
+        app_data.set_include_siam_mula_in_search_results(enabled);
+    }
+
+    pub fn has_siam_records(&self) -> bool {
+        get_app_data().dbm.appdata.has_siam_records()
     }
 
     pub fn get_include_comm_bold_definitions_in_search_results(&self) -> bool {

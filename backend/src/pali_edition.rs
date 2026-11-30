@@ -95,6 +95,15 @@ pub fn load_twins(db_conn: &mut SqliteConnection) -> Result<HashSet<String>> {
 /// is `/pli/ms` or `/pli/cst`. Never from `suttas.source_uid`: it is stored
 /// after the content columns, so reading it walks each row's overflow pages
 /// and doubles the time of a broad Contains or Title Match.
+///
+/// A Siam Rath record (`/pli/siam`) is never a twin, and must not become one.
+/// The condition hides every twin of the hidden edition whether or not the
+/// query found its partner. That is safe for MS and CST, the same Roman text,
+/// which a query matches in both. No query matches both the Thai and the Roman
+/// script, so a `siam` twin would make a Thai-script query return nothing when
+/// `siam` is hidden, and a Roman query return nothing when `ms` / `cst` is.
+/// Siam Rath has its own include filter (`include_siam_mula`) instead. See
+/// docs/thai-tipitaka-bundle.md §7.
 pub fn hide_twins_sql(table: &str, hidden: &str) -> String {
     format!(
         "NOT ({table}.uid LIKE '%/pli/{hidden}' AND {table}.uid IN (SELECT uid FROM pali_edition_twins))"

@@ -67,8 +67,13 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - `backend/src/app_data.rs` - `export_download_languages()` through `download_languages_to_export()` (adds an installed bundle's language); `default_english_for_pali()` (a `siam` text takes `th/royal`, done), `refresh_language_caches()`.
 - `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam` (done); DPD query normalization entry point for romanized queries.
 - `backend/src/sutta_display.rs` - `columns_can_align()` with `text_family()`: the bundle family (done).
-- `backend/src/pali_edition.rs` - Comment at `hide_twins_sql()`: a `siam` record is never a twin.
-- `backend/src/types.rs`, `backend/src/query_task.rs`, `backend/src/app_settings.rs` - `include_siam_mula` filter and setting.
+- `backend/src/pali_edition.rs` - Comment at `hide_twins_sql()`: a `siam` record is never a twin (done).
+- `backend/src/types.rs`, `backend/src/search/types.rs`, `backend/src/query_task.rs`, `backend/src/search/searcher.rs`, `backend/src/app_settings.rs`, `backend/src/app_data.rs` - `include_siam_mula` filter (SQL by uid suffix `SIAM_UID_LIKE_PATTERN`, Tantivy by `source_uid`), setting `include_siam_mula_in_search_results` and its getter/setter.
+- `backend/src/db/appdata.rs` - `has_siam_records()`.
+- `backend/src/search/indexer.rs` - Comment at the twins load: why a `siam` record is never a twin.
+- `backend/tests/test_thai_search_options.rs` - **New.** Own binary on a temporary database and indexes: the Siam Rath option, a `siam` record under every `pali_edition`, "Commentaries in Search" hiding `…att/th/mbu`, in Fulltext, Contains and Title search.
+- `backend/examples/fts_bench.rs`, `backend/tests/*` (filter literals) - `include_siam_mula: true`.
+- `docs/text-processing-for-contains-match-and-fulltext-match-search.md` - Siam Rath is never a twin.
 - `backend/src/cli_support.rs` - CLI filters pass `include_siam_mula: true`.
 - `backend/tests/test_import_suttas_from_db.rs` - **New.** The `ATTACH` import on temp DBs: replace by uid, range fill, FTS5 integrity, a path with `#`, `?`, `%`.
 - `backend/tests/test_related_sutta_uids.rs`, `backend/tests/test_cst_column_alignment.rs`, `backend/tests/test_fulltext_search_results.rs` - Thai Tipiṭaka cases: commentary tier, Siam Rath default column, sort order.
@@ -436,16 +441,16 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 **Deferred** (2026-11-25): after the bundle is usable. Siam Rath records are included in search results meanwhile, as if the checkbox were ticked.
 
-- [ ] 11.0 Search options (PRD §4.8b)
-  - [ ] 11.1 Add the setting with `#[serde(default = …true)]` so older settings JSON loads; add the bridge getter/setter and the `SuttaBridge.qml` stub.
-  - [ ] 11.2 Add `include_siam_mula` to the filter struct in `types.rs` and `query_task.rs` (default `true`), and to every place that builds it (`api/src/helpers.rs`, `cli_support.rs`, `backend/examples/fts_bench.rs`) with `true`.
-  - [ ] 11.3 Apply the exclusion in the Contains (FTS5), Title and Fulltext (Tantivy) paths, next to the `include_ms_mula` clauses (`query_task.rs:690` and the searcher filter).
-  - [ ] 11.4 `SuttaSearchWindow.qml`: "Siam Rath Mūla in Search" checkbox beside the MS / CST ones, shown when `has_siam_records()` is true; the dropdown untouched.
-  - [ ] 11.4a Relabel the commentary options (PRD item 46b): in `SuttaSearchWindow.qml`, "CST Commentaries in Search" → "Commentaries in Search" and "CST Commentary in Translations" → "Commentaries in Translations", with the info dialog title and text updated. The behaviour is unchanged: `filter_out_commentary()`, Tantivy's `is_commentary` and `related_sutta_uids()` already go by the uid's text kind, so they cover `…att/th/mbu`. Settings keys, bridge functions, the `include_cst_commentary` filter field and the API keep their names.
-  - [ ] 11.4b Test: with `include_cst_commentary: false`, a Thai query matching an `…att/th/mbu` record does not return it in Fulltext, Contains or Title search; with `true` it does.
-  - [ ] 11.5 Write the never-a-twin rule as a comment at `hide_twins_sql()` (and at the `has_other_edition` computation in the indexer).
-  - [ ] 11.6 Tests: unchecked hides `siam` records in Fulltext, Contains and Title search; a Thai-script query finds `siam` records under `pali_edition` MS, CST and Both.
-  - [ ] 11.7 `cd backend && cargo test`, `cd api && cargo test`, `make qml-test`, `make build -B` pass.
+- [x] 11.0 Search options (PRD §4.8b)
+  - [x] 11.1 Add the setting with `#[serde(default = …true)]` so older settings JSON loads; add the bridge getter/setter and the `SuttaBridge.qml` stub. (Also `has_siam_records()` on the appdata handle and the bridge, with its stub.)
+  - [x] 11.2 Add `include_siam_mula` to the filter struct in `types.rs` and `query_task.rs` (default `true`), and to every place that builds it (`api/src/helpers.rs`, `cli_support.rs`, `backend/examples/fts_bench.rs`) with `true`. (The three structs `SearchParams`, `SearchFilters`, `SearchQueryTask`; `#[serde(default = "default_true")]` on the two deserialized ones; every literal, tests included.)
+  - [x] 11.3 Apply the exclusion in the Contains (FTS5), Title and Fulltext (Tantivy) paths, next to the `include_ms_mula` clauses (`query_task.rs:690` and the searcher filter). (SQL by the uid suffix, `NOT (uid LIKE '%/pli/siam')`, not `source_uid`, which walks each row's overflow pages (`hide_twins_sql()`); Tantivy by `source_uid` `siam`. `filter_suttas_query()` also serves the Uid Match paths, as the MS option does.)
+  - [x] 11.4 `SuttaSearchWindow.qml`: "Siam Rath Mūla in Search" checkbox beside the MS / CST ones, shown when `has_siam_records()` is true; the dropdown untouched. (`has_siam_records` is read once per window; the related-sutta-not-found commentary search passes `include_siam_mula: false` with the other mūla options.)
+  - [x] 11.4a Relabel the commentary options (PRD item 46b): in `SuttaSearchWindow.qml`, "CST Commentaries in Search" → "Commentaries in Search" and "CST Commentary in Translations" → "Commentaries in Translations", with the info dialog title and text updated. The behaviour is unchanged: `filter_out_commentary()`, Tantivy's `is_commentary` and `related_sutta_uids()` already go by the uid's text kind, so they cover `…att/th/mbu`. Settings keys, bridge functions, the `include_cst_commentary` filter field and the API keep their names.
+  - [x] 11.4b Test: with `include_cst_commentary: false`, a Thai query matching an `…att/th/mbu` record does not return it in Fulltext, Contains or Title search; with `true` it does. (`backend/tests/test_thai_search_options.rs`, `dummy-` records in a temporary database with indexes built by the app's indexer. A check against real data waits for 14.0, which makes the Thai commentary records.)
+  - [x] 11.5 Write the never-a-twin rule as a comment at `hide_twins_sql()` (and at the `has_other_edition` computation in the indexer).
+  - [x] 11.6 Tests: unchecked hides `siam` records in Fulltext, Contains and Title search; a Thai-script query finds `siam` records under `pali_edition` MS, CST and Both. (Same test; it also checks that the MS/CST twin filter still applies to Roman queries.)
+  - [x] 11.7 `cd backend && cargo test`, `cd api && cargo test`, `make qml-test`, `make build -B` pass. (2026-11-30: backend 1806 passed, 0 failed; api 22, backend_cli 231, bootstrap_cli 375 passed; QML 209 passed, no lint warning in a touched file; `make build -B` builds.)
 
 ### 12.0 Full bootstrap (phase 1), measurements and documentation
 
@@ -502,3 +507,4 @@ Deferred by the maintainer (2026-11-25) so that the bundle can be used first. Ne
   - [ ] 14.5 Bootstrap unit tests: unit merging, introductions placement.
   - [ ] 14.6 Re-run the tool and the step; inspect `mn1.att/th/mbu` and `dn1.att/th/mbu` by hand.
   - [ ] 14.7 Add "and the Mahamakut commentaries" to the Thai Tipiṭaka description in `LanguageBundleHelper.description_text()` (PRD item 24).
+  - [ ] 14.8 Against the real records (with the bundle's index folders): unticking "Commentaries in Search" hides `…att/th/mbu` records in Fulltext, Contains and Title search, and they are listed in the translations only with "Commentaries in Translations". (11.4b checks this on `dummy-` records only.)
