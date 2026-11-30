@@ -937,12 +937,15 @@ RELEASE_CHANNEL=development
         let db = suttacentral::connect_to_arangodb()
             .context("Failed to connect to ArangoDB for the Pāli titles")?;
         let pali_titles = suttacentral::get_titles(&db, "pli")?;
+        // The CST aṭṭhakathā units the Mahamakut commentary is merged into.
+        let att_units = tipitaka_xml::att_units(&cst_fragments_db_path)?;
         // The same folder as `AppGlobalPaths::suttas_index_dir`, which is
         // `<app-assets>/index/suttas`.
         let suttas_index_dir = assets_dir.join("index").join("suttas");
         thai_tipitaka::bootstrap_bundle(
             aligned,
             &pali_titles,
+            &att_units,
             &thai_tipitaka::BundleStepPaths {
                 aligned_db: &aligned_db_path,
                 assets_dir: &assets_dir,

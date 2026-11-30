@@ -8,7 +8,13 @@
 //! edition and collection. Its contract is the tool's `docs/aligned-db.md`.
 //! Only accepted collections are read. This module owns the app's markup:
 //! headings, paragraph anchors (`id="siam-<n>"`), and footnotes as per-record
-//! endnotes. See docs/thai-tipitaka-bundle.md.
+//! endnotes.
+//!
+//! The Mahamakut commentary comes as sections, each with the mūla suttas it
+//! comments on. They are merged here into one record per CST aṭṭhakathā unit
+//! (`mn1.att/th/mbu`, `an1.1-10.att/th/mbu`), the unit found through the
+//! `att` rows of `cst_commentaries` ([`build_commentary_records`]). See
+//! docs/thai-tipitaka-bundle.md.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -134,11 +140,29 @@ pub struct LeftOut {
     pub reason: String,
 }
 
+/// One Mahamakut commentary section: the commentary on its suttas, or a book or
+/// vagga introduction (placed before the commentary on the vagga's first sutta).
+#[derive(Debug, Clone)]
+pub struct CommentarySection {
+    pub collection: String,
+    pub sort_index: i32,
+    /// The opening heading, without its number and footnote references.
+    pub heading: String,
+    pub is_introduction: bool,
+    /// The mūla suttas it comments on, in order.
+    pub sc_uids: Vec<String>,
+    pub blocks: Vec<Block>,
+    pub notes: Vec<Note>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AlignedData {
     /// Accepted placements, by edition (in [`EDITIONS`] order), collection (in
     /// [`COLLECTION_ORDER`]) and the tool's `sort_index`.
     pub placements: Vec<Placement>,
+    /// The commentary sections of the collections whose Mahamakut canon is
+    /// accepted, by collection and the tool's `sort_index` (reading order).
+    pub commentary_sections: Vec<CommentarySection>,
     pub left_out: Vec<LeftOut>,
 }
 
@@ -188,8 +212,9 @@ struct PlacementRow {
 
 #[derive(QueryableByName)]
 struct BlockRow {
+    /// The `placement_id` or `section_id`, as the query names it.
     #[diesel(sql_type = Integer)]
-    placement_id: i32,
+    owner_id: i32,
     #[diesel(sql_type = Text)]
     kind: String,
     #[diesel(sql_type = Nullable<Integer>)]
@@ -203,9 +228,31 @@ struct BlockRow {
 }
 
 #[derive(QueryableByName)]
+struct SectionRow {
+    #[diesel(sql_type = Integer)]
+    id: i32,
+    #[diesel(sql_type = Text)]
+    collection: String,
+    #[diesel(sql_type = Integer)]
+    sort_index: i32,
+    #[diesel(sql_type = Text)]
+    heading: String,
+    #[diesel(sql_type = Integer)]
+    is_introduction: i32,
+}
+
+#[derive(QueryableByName)]
+struct SectionUidRow {
+    #[diesel(sql_type = Integer)]
+    section_id: i32,
+    #[diesel(sql_type = Text)]
+    sc_uid: String,
+}
+
+#[derive(QueryableByName)]
 struct NoteRow {
     #[diesel(sql_type = Integer)]
-    placement_id: i32,
+    owner_id: i32,
     #[diesel(sql_type = Text)]
     key: String,
     #[diesel(sql_type = Text)]
@@ -258,30 +305,7 @@ pub fn read_aligned(conn: &mut SqliteConnection) -> Result<AlignedData> {
     let rows: Vec<PlacementRow> =
         sql_query("SELECT id, edition, collection, sc_uid, method, sort_index, title FROM placements").load(conn)?;
 
-    let mut blocks: HashMap<i32, Vec<Block>> = HashMap::new();
-    let block_rows: Vec<BlockRow> = sql_query(
-        "SELECT placement_id, kind, paragraph_number, paragraph_number_end, own_number, text \
-         FROM blocks WHERE placement_id IS NOT NULL ORDER BY placement_id, seq",
-    )
-    .load(conn)?;
-    for b in block_rows {
-        blocks.entry(b.placement_id).or_default().push(Block {
-            kind: b.kind,
-            paragraph_number: b.paragraph_number,
-            paragraph_number_end: b.paragraph_number_end,
-            own_number: b.own_number,
-            text: b.text,
-        });
-    }
-
-    let mut notes: HashMap<i32, Vec<Note>> = HashMap::new();
-    let note_rows: Vec<NoteRow> = sql_query(
-        "SELECT placement_id, key, marker, text FROM footnotes WHERE placement_id IS NOT NULL ORDER BY placement_id, seq",
-    )
-    .load(conn)?;
-    for n in note_rows {
-        notes.entry(n.placement_id).or_default().push(Note { key: n.key, marker: n.marker, text: n.text });
-    }
+    let (mut blocks, mut notes) = read_owner_text(conn, "placement_id")?;
 
     let rank = |edition: &str, collection: &str| {
         (
@@ -311,7 +335,70 @@ pub fn read_aligned(conn: &mut SqliteConnection) -> Result<AlignedData> {
             bail!("The aligned database has an unknown edition: {}", p.edition);
         }
     }
-    Ok(AlignedData { placements, left_out })
+
+    // The commentary goes with the Mahamakut canon: read where it is accepted.
+    let section_rows: Vec<SectionRow> =
+        sql_query("SELECT id, collection, sort_index, heading, is_introduction FROM commentary_sections").load(conn)?;
+    let mut section_uids: HashMap<i32, Vec<String>> = HashMap::new();
+    let uid_rows: Vec<SectionUidRow> =
+        sql_query("SELECT section_id, sc_uid FROM commentary_section_uids ORDER BY section_id, seq").load(conn)?;
+    for r in uid_rows {
+        section_uids.entry(r.section_id).or_default().push(r.sc_uid);
+    }
+    let (mut section_blocks, mut section_notes) = read_owner_text(conn, "section_id")?;
+    let mut commentary_sections: Vec<CommentarySection> = section_rows
+        .into_iter()
+        .filter(|r| accepted.contains(&("mbu".to_string(), r.collection.clone())))
+        .map(|r| CommentarySection {
+            blocks: section_blocks.remove(&r.id).unwrap_or_default(),
+            notes: section_notes.remove(&r.id).unwrap_or_default(),
+            sc_uids: section_uids.remove(&r.id).unwrap_or_default(),
+            collection: r.collection,
+            sort_index: r.sort_index,
+            heading: r.heading,
+            is_introduction: r.is_introduction != 0,
+        })
+        .collect();
+    commentary_sections.sort_by_key(|s| (rank("mbu", &s.collection).1, s.sort_index));
+    if let Some(s) = commentary_sections.iter().find(|s| s.sc_uids.is_empty()) {
+        bail!("The aligned database has a commentary section with no sutta: {}", s.heading);
+    }
+
+    Ok(AlignedData { placements, commentary_sections, left_out })
+}
+
+/// The blocks and footnotes of every placement or every commentary section
+/// (`owner` is `placement_id` or `section_id`), by owner id, in order.
+#[allow(clippy::type_complexity)]
+fn read_owner_text(
+    conn: &mut SqliteConnection,
+    owner: &str,
+) -> Result<(HashMap<i32, Vec<Block>>, HashMap<i32, Vec<Note>>)> {
+    let mut blocks: HashMap<i32, Vec<Block>> = HashMap::new();
+    let block_rows: Vec<BlockRow> = sql_query(format!(
+        "SELECT {owner} AS owner_id, kind, paragraph_number, paragraph_number_end, own_number, text \
+         FROM blocks WHERE {owner} IS NOT NULL ORDER BY {owner}, seq"
+    ))
+    .load(conn)?;
+    for b in block_rows {
+        blocks.entry(b.owner_id).or_default().push(Block {
+            kind: b.kind,
+            paragraph_number: b.paragraph_number,
+            paragraph_number_end: b.paragraph_number_end,
+            own_number: b.own_number,
+            text: b.text,
+        });
+    }
+
+    let mut notes: HashMap<i32, Vec<Note>> = HashMap::new();
+    let note_rows: Vec<NoteRow> = sql_query(format!(
+        "SELECT {owner} AS owner_id, key, marker, text FROM footnotes WHERE {owner} IS NOT NULL ORDER BY {owner}, seq"
+    ))
+    .load(conn)?;
+    for n in note_rows {
+        notes.entry(n.owner_id).or_default().push(Note { key: n.key, marker: n.marker, text: n.text });
+    }
+    Ok((blocks, notes))
 }
 
 // === Rendering ===
@@ -657,6 +744,112 @@ pub fn build_records(aligned: &AlignedData, pali_titles: &HashMap<String, String
         .collect()
 }
 
+/// What [`build_commentary_records`] could not place as asked, for the log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentaryMergeReport {
+    /// Sections whose first sutta has no CST aṭṭhakathā unit: left out.
+    pub without_unit: Vec<(String, String)>,
+    /// Sections whose suttas fall in several units: placed in the first
+    /// sutta's unit. (heading, units)
+    pub several_units: Vec<(String, Vec<String>)>,
+}
+
+/// The mūla text code a commentary unit comments on: `mn1.att` → `mn1`.
+fn unit_base(unit: &str) -> &str {
+    unit.strip_suffix(".att").unwrap_or(unit)
+}
+
+/// The Mahamakut commentary records, one per CST aṭṭhakathā unit
+/// (`<text_code>/th/mbu`): the sections of each unit concatenated in reading
+/// order, each into the unit of its first sutta. A book or vagga introduction
+/// therefore opens the record of the vagga's first sutta, before the
+/// commentary on it, as CST places them. `units` maps a mūla text code to its
+/// unit (`mn1` → `mn1.att`, from the `att` rows of `cst_commentaries`).
+pub fn build_commentary_records(
+    aligned: &AlignedData,
+    units: &HashMap<String, String>,
+    pali_titles: &HashMap<String, String>,
+) -> (Vec<BundleRecord>, CommentaryMergeReport) {
+    let mut report = CommentaryMergeReport::default();
+    let mut groups: Vec<(String, Vec<&CommentarySection>)> = Vec::new();
+    for s in &aligned.commentary_sections {
+        let Some(unit) = units.get(&s.sc_uids[0]) else {
+            report.without_unit.push((s.sc_uids[0].clone(), s.heading.clone()));
+            continue;
+        };
+        let mut all: Vec<String> = s.sc_uids.iter().filter_map(|u| units.get(u).cloned()).collect();
+        all.dedup();
+        if all.len() > 1 {
+            report.several_units.push((s.heading.clone(), all));
+        }
+        match groups.iter_mut().find(|(u, _)| u == unit) {
+            Some((_, list)) => list.push(s),
+            None => groups.push((unit.clone(), vec![s])),
+        }
+    }
+
+    let ed = edition("mbu").expect("mbu is an edition");
+    let records = groups
+        .into_iter()
+        .map(|(unit, sections)| {
+            let uid = format!("{}/{}/{}", unit, ed.language, ed.code);
+            let first = sections.iter().find(|s| !s.is_introduction).copied().unwrap_or(sections[0]);
+            let blocks: Vec<Block> = sections.iter().flat_map(|s| s.blocks.iter().cloned()).collect();
+            // The first block is the record's `<h1>`: the opening heading, or
+            // the introduction's first line when one opens the record.
+            let placement = Placement {
+                id: 0,
+                edition: ed.code.to_string(),
+                collection: first.collection.clone(),
+                sc_uid: unit.clone(),
+                method: String::new(),
+                sort_index: first.sort_index,
+                title: blocks.first().map(|b| b.text.clone()).unwrap_or_default(),
+                notes: sections.iter().flat_map(|s| s.notes.iter().cloned()).collect(),
+                blocks,
+            };
+            let content_html = render_html(&placement, &uid);
+            let content_plain = render_plain(&content_html);
+            let base = unit_base(&unit);
+            let (sutta_range_group, sutta_range_start, sutta_range_end) = SuttaData::parse_range_from_uid(base);
+            BundleRecord {
+                sutta_ref: uid_to_ref(base),
+                nikaya: uid_to_nikaya(base),
+                language: ed.language,
+                source_uid: ed.code,
+                title: Some(first.heading.clone()),
+                // As the other commentary translations: the mūla's title.
+                title_pali: pali_titles.get(&first.sc_uids[0]).cloned(),
+                content_html,
+                content_plain,
+                sutta_range_group,
+                sutta_range_start,
+                sutta_range_end,
+                source_info: format!("{} {}", ed.source_info, ORIGIN),
+                copyright: ed.copyright,
+                uid,
+            }
+        })
+        .collect();
+    (records, report)
+}
+
+/// Logs the commentary sections that were left out or merged across units.
+pub fn log_commentary_report(report: &CommentaryMergeReport) {
+    for (sc_uid, heading) in &report.without_unit {
+        logger::warn(&format!(
+            "Thai Tipiṭaka: no CST aṭṭhakathā unit for {} in cst_commentaries; the commentary section `{}` is left out",
+            sc_uid, heading
+        ));
+    }
+    for (heading, units) in &report.several_units {
+        logger::warn(&format!(
+            "Thai Tipiṭaka: the commentary section `{}` covers the units {:?}; placed in the first",
+            heading, units
+        ));
+    }
+}
+
 /// Inserts the records in one transaction.
 pub fn insert_records(conn: &mut SqliteConnection, records: &[BundleRecord]) -> Result<usize> {
     conn.transaction(|conn| {
@@ -874,20 +1067,31 @@ pub struct BundleStepPaths<'a> {
     pub suttas_index_dir: &'a Path,
 }
 
-/// The bundle step: reads the aligned database, writes the bundle database,
+/// The bundle step: reads the aligned database, writes the bundle database
+/// (the canon records and the commentary records, merged into the CST units of
+/// `att_units`),
 /// builds its fulltext index folders, writes its sidecar and its archive (the
 /// database and `index/suttas/<lang>.thai_tipitaka/`), and copies the
 /// alignment report next to the archive.
 pub fn bootstrap_bundle(
     aligned: &AlignedData,
     pali_titles: &HashMap<String, String>,
+    att_units: &HashMap<String, String>,
     paths: &BundleStepPaths,
     skip_archives: bool,
 ) -> Result<PathBuf> {
     let started = Instant::now();
     log_left_out(aligned);
 
-    let records = build_records(aligned, pali_titles);
+    let mut records = build_records(aligned, pali_titles);
+    let (commentary, report) = build_commentary_records(aligned, att_units, pali_titles);
+    log_commentary_report(&report);
+    logger::info(&format!(
+        "Thai Tipiṭaka: {} commentary sections in {} records",
+        aligned.commentary_sections.len(),
+        commentary.len()
+    ));
+    records.extend(commentary);
     let missing_titles = records.iter().filter(|r| r.title_pali.is_none()).count();
     if missing_titles > 0 {
         logger::warn(&format!("Thai Tipiṭaka: {} records have no Pāli title", missing_titles));
@@ -978,6 +1182,8 @@ CREATE TABLE commentary_sections (
     id INTEGER PRIMARY KEY NOT NULL, collection TEXT NOT NULL, volume INTEGER NOT NULL,
     sort_index INTEGER NOT NULL, heading TEXT NOT NULL, is_introduction INTEGER NOT NULL,
     first_page TEXT NOT NULL, last_page TEXT NOT NULL);
+CREATE TABLE commentary_section_uids (
+    section_id INTEGER NOT NULL, seq INTEGER NOT NULL, sc_uid TEXT NOT NULL, PRIMARY KEY (section_id, seq));
 CREATE TABLE blocks (
     id INTEGER PRIMARY KEY NOT NULL, placement_id INTEGER, section_id INTEGER, seq INTEGER NOT NULL,
     kind TEXT NOT NULL, paragraph_number INTEGER, paragraph_number_end INTEGER, own_number INTEGER,
@@ -992,12 +1198,39 @@ CREATE TABLE acceptance (
 ";
 
     /// A small aligned database: MN 1 in Siam Rath and MCU (accepted), DN 1 in
-    /// Royal (failed), SN 1.1 in Royal (not attempted).
+    /// Royal (failed), SN 1.1 in Royal (not attempted). Mahamakut commentary
+    /// sections on MN (its canon accepted) and on DN (failed, not read).
     const FIXTURE_SQL: &str = "
 INSERT INTO meta VALUES ('schema_version', '1');
 INSERT INTO acceptance (edition, collection, status, reason) VALUES
     ('siam', 'mn', 'accepted', ''), ('mcu', 'mn', 'accepted', ''),
-    ('royal', 'dn', 'failed', 'coverage 0.50 below 0.95'), ('royal', 'sn', 'not_attempted', '');
+    ('royal', 'dn', 'failed', 'coverage 0.50 below 0.95'), ('royal', 'sn', 'not_attempted', ''),
+    ('mbu', 'mn', 'accepted', ''), ('mbu', 'dn', 'failed', 'coverage 0.50 below 0.95');
+INSERT INTO commentary_sections VALUES
+    (1, 'mn', 12, 1, 'อรรถกถามูลปริยายสูตร', 0, '17.16', '17.137'),
+    (2, 'mn', 12, 0, 'อรรถกถามัชฌิมนิกาย ชื่อ ปปัญจสูทนี', 1, '17.16', '17.16'),
+    (3, 'mn', 12, 2, 'อรรถกถาสัพพาสวสังวรสูตร', 0, '17.148', '17.201'),
+    (4, 'mn', 12, 3, 'อรรถกถาธรรมทายาทสูตร', 0, '17.211', '17.259'),
+    (5, 'mn', 12, 4, 'อรรถกถาภยเภรวสูตร', 0, '17.274', '17.338'),
+    (6, 'mn', 12, 5, 'อรรถกถาอนังคณสูตร', 0, '17.358', '17.397'),
+    (7, 'dn', 9, 0, 'อรรถกถาพรหมชาลสูตร', 0, '11.110', '11.287');
+INSERT INTO commentary_section_uids VALUES
+    (1, 0, 'mn1'), (2, 0, 'mn1'), (3, 0, 'mn2'), (4, 0, 'mn3'), (5, 0, 'mn3'), (5, 1, 'mn4'), (6, 0, 'mn5'),
+    (7, 0, 'dn1');
+INSERT INTO blocks (section_id, seq, kind, paragraph_number, paragraph_number_end, own_number, text, page) VALUES
+    (2, 0, 'text', NULL, NULL, NULL, 'อรรถกถามัชฌิมนิกาย ชื่อ ปปัญจสูทนี', '17.16'),
+    (2, 1, 'heading', NULL, NULL, NULL, 'บทนมัสการพระรัตนตรัย', '17.16'),
+    (1, 0, 'heading', NULL, NULL, NULL, 'อรรถกถามูลปริยายสูตร', '17.16'),
+    (1, 1, 'text', NULL, NULL, NULL, '(๒๖) บทว่า ปุถุชฺชโน{{fn:17.16.1}} ความว่า', '17.16'),
+    (1, 2, 'end_line', NULL, NULL, NULL, 'จบอรรถกถามูลปริยายสูตร', '17.137'),
+    (3, 0, 'heading', NULL, NULL, NULL, '๒. อรรถกถาสัพพาสวสังวรสูตร', '17.148'),
+    (3, 1, 'text', NULL, NULL, NULL, 'สัพพาสวสังวรสูตร', '17.148'),
+    (4, 0, 'heading', NULL, NULL, NULL, 'อรรถกถาธรรมทายาทสูตร', '17.211'),
+    (5, 0, 'heading', NULL, NULL, NULL, 'อรรถกถาภยเภรวสูตร', '17.274'),
+    (6, 0, 'heading', NULL, NULL, NULL, 'อรรถกถาอนังคณสูตร', '17.358'),
+    (7, 0, 'heading', NULL, NULL, NULL, 'อรรถกถาพรหมชาลสูตร', '11.110');
+INSERT INTO footnotes (section_id, seq, key, marker, text) VALUES
+    (1, 0, '17.16.1', '๑', 'ฉ. ปุถุชฺชโน');
 INSERT INTO placements VALUES
     (1, 'siam', 'mn', 'mn1', 'sya', 12, 0, 1, 2, '12.1', '12.2', 'มูลปริยายสุตฺตํ'),
     (2, 'mcu', 'mn', 'mn1', 'sya', 12, 0, 1, 2, '12.1', '12.2', '๑. มูลปริยายสูตร'),
@@ -1052,7 +1285,7 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert_eq!(aligned.collections(), ["mn"]);
         let left_out: Vec<(&str, &str)> =
             aligned.left_out.iter().map(|l| (l.edition.as_str(), l.status.as_str())).collect();
-        assert_eq!(left_out, [("royal", "failed"), ("royal", "not_attempted")]);
+        assert_eq!(left_out, [("mbu", "failed"), ("royal", "failed"), ("royal", "not_attempted")]);
     }
 
     #[test]
@@ -1171,6 +1404,101 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert_eq!(uids, ["mn1/pli/siam", "mn1/th/mcu", "mn2/th/mcu"]);
     }
 
+    /// The CST units of the fixture's suttas: MN 3 and MN 4 share one, MN 5
+    /// has none.
+    fn att_units() -> HashMap<String, String> {
+        [("mn1", "mn1.att"), ("mn2", "mn2.att"), ("mn3", "mn3-4.att"), ("mn4", "mn3-4.att")]
+            .into_iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn commentary_sections_are_read_where_the_mahamakut_canon_is_accepted() {
+        let aligned = fixture_aligned();
+        let got: Vec<(&str, bool, Vec<&str>)> = aligned
+            .commentary_sections
+            .iter()
+            .map(|s| (s.heading.as_str(), s.is_introduction, s.sc_uids.iter().map(String::as_str).collect()))
+            .collect();
+        // In reading order (`sort_index`), not in id order; DN is not read.
+        assert_eq!(
+            got,
+            [
+                ("อรรถกถามัชฌิมนิกาย ชื่อ ปปัญจสูทนี", true, vec!["mn1"]),
+                ("อรรถกถามูลปริยายสูตร", false, vec!["mn1"]),
+                ("อรรถกถาสัพพาสวสังวรสูตร", false, vec!["mn2"]),
+                ("อรรถกถาธรรมทายาทสูตร", false, vec!["mn3"]),
+                ("อรรถกถาภยเภรวสูตร", false, vec!["mn3", "mn4"]),
+                ("อรรถกถาอนังคณสูตร", false, vec!["mn5"]),
+            ]
+        );
+        assert_eq!(aligned.commentary_sections[1].notes.len(), 1);
+        // The canon records are unchanged by the sections.
+        assert_eq!(build_records(&aligned, &pali_titles()).len(), 3);
+    }
+
+    #[test]
+    fn commentary_sections_merge_into_cst_units() {
+        let aligned = fixture_aligned();
+        let (records, report) = build_commentary_records(&aligned, &att_units(), &pali_titles());
+        let uids: Vec<&str> = records.iter().map(|r| r.uid.as_str()).collect();
+        assert_eq!(uids, ["mn1.att/th/mbu", "mn2.att/th/mbu", "mn3-4.att/th/mbu"]);
+
+        let mn1 = record(&records, "mn1.att/th/mbu");
+        assert_eq!((mn1.language, mn1.source_uid), ("th", "mbu"));
+        assert_eq!((mn1.sutta_ref.as_str(), mn1.nikaya.as_str()), ("MN 1", "mn"));
+        assert_eq!((mn1.sutta_range_group.as_deref(), mn1.sutta_range_start, mn1.sutta_range_end), (Some("mn"), Some(1), Some(1)));
+        // The title is the commentary's heading, not the introduction's.
+        assert_eq!(mn1.title.as_deref(), Some("อรรถกถามูลปริยายสูตร"));
+        assert_eq!(mn1.title_pali.as_deref(), Some("Mūlapariyāyasutta"));
+        assert_eq!(mn1.to_new_sutta().source_language, Some("pli"));
+        assert!(mn1.copyright.unwrap().contains("Mahamakut"));
+
+        // Two sections in one unit, in order; a section whose suttas span
+        // two units goes in its first sutta's unit.
+        let mn3 = record(&records, "mn3-4.att/th/mbu");
+        assert_eq!((mn3.sutta_ref.as_str(), mn3.sutta_range_start, mn3.sutta_range_end), ("MN 3-4", Some(3), Some(4)));
+        let (a, b) = (mn3.content_html.find("ธรรมทายาท").unwrap(), mn3.content_html.find("ภยเภรว").unwrap());
+        assert!(a < b, "{}", mn3.content_html);
+
+        assert_eq!(report.without_unit, [("mn5".to_string(), "อรรถกถาอนังคณสูตร".to_string())]);
+        assert!(report.several_units.is_empty(), "MN 3 and MN 4 share a unit: {:?}", report.several_units);
+        let mut units = att_units();
+        units.insert("mn4".to_string(), "mn4.att".to_string());
+        let (_, report) = build_commentary_records(&aligned, &units, &pali_titles());
+        assert_eq!(
+            report.several_units,
+            [("อรรถกถาภยเภรวสูตร".to_string(), vec!["mn3-4.att".to_string(), "mn4.att".to_string()])]
+        );
+    }
+
+    #[test]
+    fn commentary_introduction_opens_the_record() {
+        let aligned = fixture_aligned();
+        let (records, _) = build_commentary_records(&aligned, &att_units(), &pali_titles());
+        let html = &record(&records, "mn1.att/th/mbu").content_html;
+        assert!(html.contains("<article id='mn1.att' lang='th'>"), "{}", html);
+        // The introduction's first line is the <h1>; the commentary's
+        // opening heading follows the introduction.
+        assert!(
+            html.contains("<header>\n<h1 class='sutta-title'>อรรถกถามัชฌิมนิกาย ชื่อ ปปัญจสูทนี</h1>\n</header>\n<h2>บทนมัสการพระรัตนตรัย</h2>\n<h2>อรรถกถามูลปริยายสูตร</h2>"),
+            "{}",
+            html
+        );
+        // A citation of a canon paragraph stays text: no anchor.
+        assert!(html.contains("<p>(๒๖) บทว่า ปุถุชฺชโน"), "{}", html);
+        assert!(!html.contains("id='siam-"), "{}", html);
+        assert!(html.contains("ฉ. ปุถุชฺชโน") && !html.contains("{{fn:"), "{}", html);
+        assert!(html.contains("<p class='end-line'>จบอรรถกถามูลปริยายสูตร</p>"));
+
+        // Without an introduction, the opening heading is the <h1>.
+        let mn2 = &record(&records, "mn2.att/th/mbu");
+        assert!(mn2.content_html.contains("<h1 class='sutta-title'>๒. อรรถกถาสัพพาสวสังวรสูตร</h1>"), "{}", mn2.content_html);
+        // (The plain text processing drops the number's full stop.)
+        assert!(mn2.content_plain.starts_with("๒ อรรถกถาสัพพาสวสังวรสูตร สัพพาสวสังวรสูตร"), "{}", mn2.content_plain);
+    }
+
     #[test]
     fn bundle_db_file_names() {
         assert_eq!(bundle_db_file_name(BUNDLE_CODE), "suttas_bundle_thai_tipitaka.sqlite3");
@@ -1250,10 +1578,12 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         assert!(err.contains("mn1/th/siam_rath") && err.contains("--only-languages th"), "{}", err);
     }
 
-    /// The real aligned database and the dist appdata's `/pli/ms` titles:
-    /// every accepted placement renders. With `THAI_TIPITAKA_INSPECT_DIR` set,
-    /// writes the bundle records into `<dir>/thai-tipitaka-records.sqlite3`
-    /// and the MN 1 pages as HTML files, to read by hand.
+    /// The real aligned database, the dist appdata's `/pli/ms` titles and the
+    /// CST fragments DB's aṭṭhakathā units: every accepted placement renders,
+    /// and every DN and MN commentary section lands in its sutta's unit. With
+    /// `THAI_TIPITAKA_INSPECT_DIR` set, writes the bundle records into
+    /// `<dir>/thai-tipitaka-records.sqlite3` and the MN 1 and DN 1 pages as HTML
+    /// files, to read by hand.
     #[test]
     #[ignore]
     fn test_real_data_thai_tipitaka_records() {
@@ -1266,9 +1596,20 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         let mut appdata_conn = SqliteConnection::establish(&sqlite_readonly_uri(&appdata).unwrap()).unwrap();
         let titles = load_pali_titles(&mut appdata_conn).unwrap();
 
-        let records = build_records(&aligned, &titles);
+        let mut records = build_records(&aligned, &titles);
         assert_eq!(aligned.collections(), ["dn", "mn"]);
         assert_eq!(records.len(), 186 * 3 + 179);
+
+        let units = crate::bootstrap::tipitaka_xml::att_units(&assets.join(source_paths::CST_FRAGMENTS_DB)).unwrap();
+        let (commentary, report) = build_commentary_records(&aligned, &units, &titles);
+        assert_eq!(report, CommentaryMergeReport::default());
+        // DN and MN: one CST unit per sutta, so one record per sutta.
+        assert_eq!(commentary.len(), 186);
+        for r in &commentary {
+            assert!(r.uid.ends_with(".att/th/mbu"), "{}", r.uid);
+            assert!(r.content_plain.chars().count() > 200, "{} is short", r.uid);
+        }
+        records.extend(commentary);
         let uids: HashSet<&str> = records.iter().map(|r| r.uid.as_str()).collect();
         assert_eq!(uids.len(), records.len(), "uids are unique");
         for r in &records {
@@ -1287,7 +1628,7 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
             let mut conn = SqliteConnection::establish(db.to_str().unwrap()).unwrap();
             crate::bootstrap::run_migrations(&mut conn).unwrap();
             insert_records(&mut conn, &records).unwrap();
-            for uid in ["mn1/pli/siam", "mn1/th/royal", "mn1/th/mcu", "mn1/th/mbu"] {
+            for uid in ["mn1/pli/siam", "mn1/th/royal", "mn1/th/mcu", "mn1/th/mbu", "mn1.att/th/mbu", "dn1.att/th/mbu", "mn11.att/th/mbu"] {
                 let r = record(&records, uid);
                 let page = format!(
                     "<!doctype html><meta charset='utf-8'><title>{}</title>\n{}\n<hr><pre>{}</pre>",
@@ -1313,6 +1654,7 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         let appdata = assets.join("dist/simsapa/app-assets/appdata.sqlite3");
         let titles =
             load_pali_titles(&mut SqliteConnection::establish(&sqlite_readonly_uri(&appdata).unwrap()).unwrap()).unwrap();
+        let units = crate::bootstrap::tipitaka_xml::att_units(&assets.join(source_paths::CST_FRAGMENTS_DB)).unwrap();
 
         let tmp = tempfile::tempdir().unwrap();
         let out = std::env::var("THAI_TIPITAKA_BUNDLE_DIR").map(PathBuf::from).unwrap_or_else(|_| tmp.path().to_path_buf());
@@ -1327,13 +1669,14 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
             release_databases_dir: &release_dir,
             suttas_index_dir: &suttas_index_dir,
         };
-        let db = bootstrap_bundle(&aligned, &titles, &paths, false).unwrap();
+        let db = bootstrap_bundle(&aligned, &titles, &units, &paths, false).unwrap();
 
         let counts = source_counts(&db).unwrap();
         assert_eq!(
             counts,
             BTreeMap::from([
-                ("mbu".to_string(), 186),
+                // The canon and the commentary records.
+                ("mbu".to_string(), 186 * 2),
                 ("mcu".to_string(), 179),
                 ("royal".to_string(), 186),
                 ("siam".to_string(), 186)

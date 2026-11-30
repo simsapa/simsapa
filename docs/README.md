@@ -586,8 +586,9 @@ substantially.
   Ānandajoti epub needs only its own structure and class tables.
 - [Thai Tipiṭaka bundle](./thai-tipitaka-bundle.md) — the optional download
   that comes with `th`: Siam Rath Pāli in Thai script (`<uid>/pli/siam`) and
-  the Royal, MCU and Mahamakut translations (`<uid>/th/royal|mcu|mbu`), DN and
-  MN so far. The data flow (D-tipitaka dumps → the separate
+  the Royal, MCU and Mahamakut translations (`<uid>/th/royal|mcu|mbu`), and
+  the Mahamakut commentary merged into the CST aṭṭhakathā units
+  (`<unit>/th/mbu`, `mn1.att/th/mbu`), DN and MN so far. The data flow (D-tipitaka dumps → the separate
   `thai-tipitaka-parser` alignment tool → the aligned database → the bootstrap
   step), the per-collection rule that moves SuttaCentral's Royal texts out of
   `suttas_lang_th`, the `--only-bundles` guard, the `bundle` object in

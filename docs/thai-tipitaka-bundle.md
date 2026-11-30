@@ -1,8 +1,9 @@
 # Thai Tipiṭaka bundle
 
 An optional download that comes with the Thai language (`th`). It holds the
-Siam Rath Pāli edition in Thai script and three Thai translations, placed under
-the uids the app already uses. The PRD is
+Siam Rath Pāli edition in Thai script, three Thai translations and the
+Mahamakut translation of the commentaries, placed under the uids the app
+already uses. The PRD is
 `tasks/2026-11-24-174219-prd---thai-tipitaka-bundle.md` (or `tasks/archive/`).
 
 | Edition | uid | `language` | `source_uid` |
@@ -11,16 +12,16 @@ the uids the app already uses. The PRD is
 | Royal translation (ฉบับหลวง) | `<sc_uid>/th/royal` | `th` | `royal` |
 | MCU translation (มจร.) | `<sc_uid>/th/mcu` | `th` | `mcu` |
 | Mahamakut translation (มมร.) | `<sc_uid>/th/mbu` | `th` | `mbu` |
+| Mahamakut commentary (อรรถกถา) | `<cst_att_unit>/th/mbu` (`mn1.att/th/mbu`) | `th` | `mbu` |
 
 `<sc_uid>` is the SuttaCentral uid (`mn1`, `dn22`). `siam` is the edition's
 label in uids; `sya` is only SuttaCentral's name for its page references.
 
-**What the bundle holds today:** DN and MN, in all four editions (737 records:
-siam 186, royal 186, mcu 179, mbu 186; MCU MN stops at MN 93 in the source
-dump). The other collections are added by the alignment tool and a
-re-bootstrap, with no app change.
-
-**Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`).
+**What the bundle holds today:** DN and MN, in all four editions, with the
+Mahamakut commentary (923 records: siam 186, royal 186, mcu 179, mbu 372 —
+186 canon and 186 commentary; MCU MN stops at MN 93 in the source dump). The
+other collections are added by the alignment tool and a re-bootstrap, with
+no app change.
 
 ## 1. Data flow
 
@@ -66,12 +67,13 @@ trigram index on import).
   own `build_sutta_index_target()`, so a download needs no Rebuild Search
   Index. Their sizes go into the sidecar's `index_bytes`, and the folders are
   removed from dist after archiving, as a language's are
-  (`cleanup_language_index_dir()`). DN and MN: archive 24 MB, indexes 19.6 MB
-  (`th`) and 6.2 MB (`pli`).
+  (`cleanup_language_index_dir()`). DN and MN with the commentary: archive
+  37 MB, database 113 MB, indexes 32.6 MB (`th`) and 6.2 MB (`pli`).
 
 - **Selected by** `th` in a normal run, by `--only-languages th` (which builds
   `suttas_lang_th` too) and by `--only-bundles thai_tipitaka`. The aligned
-  database is a `required` preflight source under it.
+  database and the CST fragments DB (for the aṭṭhakathā units) are
+  `required` preflight sources under it.
 - **Records:** `title` and `title_ascii` are the Thai heading, `title_pali`
   comes from the Pāli titles, `nikaya` takes the SuttaCentral form (`mn`), the
   range columns are filled, `content_json` is NULL. `content_plain` stays in
@@ -82,6 +84,21 @@ trigram index on import).
   visible number keeps its Thai digits. MCU's own `[n]` is shown without an
   anchor, and MCU's `{n}` has the class `paranum siam-ref`. Footnotes become per-record endnotes with the standard footnote
   markup.
+- **The Mahamakut commentary** comes from the tool as sections
+  (`commentary_sections`), each with the mūla suttas it comments on, read
+  where the Mahamakut canon of the collection is accepted.
+  `build_commentary_records()` merges them, in reading order, into one record
+  per CST aṭṭhakathā unit: the unit of a section's first sutta, from the
+  `att` rows of `cst_commentaries` (`tipitaka_xml::att_units()`, read from the
+  fragments DB so that `--only-bundles` needs no CST import). A book or vagga
+  introduction (`สุมังคลวิลาสินี`, `ราชวรรควรรณนา`) is a section of its own
+  for the vagga's first sutta, so it opens that unit's record, as CST places
+  it; the record's `<h1>` is then the introduction's first line, and its
+  `title` the commentary's heading. A section whose suttas span several units
+  goes in the first sutta's unit; a sutta with no unit leaves its section out.
+  Both are logged. In DN and MN every sutta has its own unit (`mn1.att`), so
+  there is one commentary record per sutta. `title_pali` is the mūla's
+  `/pli/ms` title, as for the other commentary translations.
 - **SuttaCentral's Royal texts are left out of `suttas_lang_th`, collection by
   collection:** a `th/siam_rath` text is dropped only when the bundle built in
   the same run carries Royal for its nikāya (`royal_nikayas()`,
@@ -212,8 +229,9 @@ stderr.
 
 - **Commentary ranking:** `related_text_lookup()` ranks a candidate of the same
   language and the same bundle (`same_bundle_family()`) right after the
-  record's own source, and `pli/siam` is out of the "any Pāli" step. From
-  `mn1/pli/siam` the Pāli commentary still opens.
+  record's own source, and `pli/siam` is out of the "any Pāli" step. So the
+  **a** button opens `mn1.att/th/mbu` from `mn1/th/royal`, `mcu` or `mbu`,
+  and from `mn1/pli/siam` the Pāli commentary still opens.
 - **Default column:** a `siam` text opens beside `<base>/th/royal` when it
   exists (`default_english_for_pali()`), and a Thai translation without
   segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside

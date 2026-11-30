@@ -31,7 +31,7 @@ use diesel::sql_query;
 use diesel::sqlite::SqliteConnection;
 use indexmap::IndexMap;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::bootstrap::cst_coverage::{
     self, coverage_of, is_verified, CoverageClass, SplitError, MOVED_REVIEW,
@@ -229,14 +229,9 @@ pub fn keep_commentary_row(row: &CommentaryTableRow, is_verified: impl Fn(&str) 
     }
 }
 
-/// Replace appdata's `cst_commentaries` with the rows of the fragments DB that
-/// [`keep_commentary_row`] keeps, each `text_code` stored as the full uid of the
-/// record it opens (`ud2.3.att` → `ud2.3.att/pli/cst`). A fragments DB without the
-/// table (an export from before it) leaves appdata's table empty.
-///
-/// Run at the end of the CST import, so a re-run recomputes it.
-pub fn store_commentary_table(frag_conn: &mut SqliteConnection, conn: &mut SqliteConnection) -> Result<()> {
-    use simsapa_backend::db::appdata_schema::cst_commentaries as app;
+/// The `cst_commentaries` rows of the fragments DB that [`keep_commentary_row`]
+/// keeps. A fragments DB without the table (an export from before it) gives none.
+fn kept_commentary_rows(frag_conn: &mut SqliteConnection) -> Result<Vec<CommentaryTableRow>> {
     use tipitaka_xml_parser::fragments_schema::cst_commentaries as frag;
 
     #[derive(QueryableByName)]
@@ -251,16 +246,45 @@ pub fn store_commentary_table(frag_conn: &mut SqliteConnection, conn: &mut Sqlit
     .context("Failed to look for cst_commentaries in the fragments DB")?
     .n
         > 0;
-    let rows: Vec<CommentaryTableRow> = if has_table {
-        frag::table
-            .select((frag::mula_code, frag::mula_file, frag::kind, frag::status, frag::text_code, frag::cst_file))
-            .load(frag_conn)
-            .context("Failed to read cst_commentaries from the fragments DB")?
-    } else {
+    if !has_table {
         logger::warn("The fragments DB has no cst_commentaries table: the m | a | t buttons use their own rules");
-        Vec::new()
-    };
-    let kept: Vec<&CommentaryTableRow> = rows.iter().filter(|row| keep_commentary_row(row, is_verified)).collect();
+        return Ok(Vec::new());
+    }
+    let rows: Vec<CommentaryTableRow> = frag::table
+        .select((frag::mula_code, frag::mula_file, frag::kind, frag::status, frag::text_code, frag::cst_file))
+        .load(frag_conn)
+        .context("Failed to read cst_commentaries from the fragments DB")?;
+    Ok(rows.into_iter().filter(|row| keep_commentary_row(row, is_verified)).collect())
+}
+
+/// The CST aṭṭhakathā unit of each mūla text (`mn1` → `mn1.att`,
+/// `an1.5` → `an1.1-10.att`): the `att` / `has` rows that appdata's
+/// `cst_commentaries` holds, read from the fragments DB, so that a bundle-only
+/// bootstrap (`--only-bundles`) gets them without the CST import.
+pub fn att_units(fragments_db: &Path) -> Result<HashMap<String, String>> {
+    let db_url = format!("file:{}?mode=ro", fragments_db.display());
+    let mut conn = SqliteConnection::establish(&db_url)
+        .with_context(|| format!("Failed to open fragments DB: {:?}", fragments_db))?;
+    Ok(kept_commentary_rows(&mut conn)?
+        .into_iter()
+        .filter(|(_, _, kind, status, _, _)| kind == "att" && status == "has")
+        .filter_map(|(mula_code, _, _, _, text_code, _)| Some((mula_code, text_code?)))
+        .collect())
+}
+
+/// Replace appdata's `cst_commentaries` with the rows of the fragments DB that
+/// [`keep_commentary_row`] keeps, each `text_code` stored as the full uid of the
+/// record it opens (`ud2.3.att` → `ud2.3.att/pli/cst`). A fragments DB without the
+/// table (an export from before it) leaves appdata's table empty.
+///
+/// Run at the end of the CST import, so a re-run recomputes it.
+pub fn store_commentary_table(frag_conn: &mut SqliteConnection, conn: &mut SqliteConnection) -> Result<()> {
+    use simsapa_backend::db::appdata_schema::cst_commentaries as app;
+    use tipitaka_xml_parser::fragments_schema::cst_commentaries as frag;
+
+    let total: i64 = frag::table.count().get_result(frag_conn).unwrap_or(0);
+    let kept_rows = kept_commentary_rows(frag_conn)?;
+    let kept: Vec<&CommentaryTableRow> = kept_rows.iter().collect();
 
     conn.transaction(|conn| {
         diesel::delete(app::table).execute(conn).context("Failed to clear cst_commentaries")?;
@@ -291,8 +315,8 @@ pub fn store_commentary_table(frag_conn: &mut SqliteConnection, conn: &mut Sqlit
         "cst_commentaries: {} has and {} none rows copied, {} of {} dropped (a file not verified)",
         count("has"),
         count("none"),
-        rows.len() - kept.len(),
-        rows.len()
+        total as usize - kept.len(),
+        total
     ));
     Ok(())
 }

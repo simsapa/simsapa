@@ -46,7 +46,8 @@ any command. `simsapa setup --languages de,hu` adds sutta languages,
 `--list-languages` lists them, and `--channel main|development` chooses the
 release channel to install from, as for `db-upgrade` (A.8). Thai (`th`) also
 downloads the Thai Tipiṭaka (the Siam Rath Pāli in Thai script with the
-Royal, MCU and Mahamakut Thai translations) when the release offers it:
+Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries)
+when the release offers it:
 `--list-languages` shows it under `th`, and setup names it before asking to
 continue. `simsapa paths` shows the folder and which
 databases exist; any other command run before `setup` says so and exits 2.

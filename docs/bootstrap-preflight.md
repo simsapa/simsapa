@@ -27,6 +27,10 @@ reached, often an hour in, after the previous build has already been wiped.
   they never read. A sutta bundle's flag is set by its language (`th` brings
   `thai_tipitaka`) and by `--only-bundles`; `--only-bundles` alone selects no
   language.
+- A source two steps read is listed once: under the second step only when the
+  first is not selected (the CST fragments DB is `appdata`'s, and
+  `thai_tipitaka`'s when `appdata` is skipped). `test_no_source_listed_twice`
+  checks it.
 - A new service the bootstrap connects to (like the SuttaCentral ArangoDB,
   checked in `run_preflight()`) gets a connection check there too.
 

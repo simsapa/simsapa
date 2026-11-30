@@ -141,6 +141,7 @@ Item {
             const b = test_case.bundles[0];
             compare(helper.size_text(b), "Download: 4.4 MB, about 89.6 MB once installed");
             verify(helper.description_text(b).indexOf("Dīgha and Majjhima Nikāya") > -1);
+            verify(helper.description_text(b).indexOf("and the Mahamakut commentaries") > -1);
             compare(helper.removal_label("ไทย", "th", b),
                     "ไทย (th): SuttaCentral texts and the Thai Tipiṭaka, including the Siam Rath Pāli");
             compare(helper.removal_label("Deutsch", "de", null), "Deutsch (de)");

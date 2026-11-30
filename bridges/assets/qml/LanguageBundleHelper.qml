@@ -131,7 +131,7 @@ QtObject {
         }
         let text = "";
         if (bundle.code === "thai_tipitaka") {
-            text = "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations";
+            text = "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries";
         } else {
             text = bundle.title;
         }

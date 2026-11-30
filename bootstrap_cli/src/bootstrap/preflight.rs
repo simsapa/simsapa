@@ -177,6 +177,11 @@ pub fn bootstrap_sources(steps: &PreflightSteps) -> Vec<Source> {
 
     if steps.thai_tipitaka {
         sources.push(required("Thai Tipiṭaka aligned DB (thai-tipitaka-parser)", paths::thai_tipitaka_aligned_db(), File));
+        // The CST aṭṭhakathā units (`cst_commentaries`) the Mahamakut
+        // commentary is merged into; the appdata step lists it already.
+        if !steps.appdata {
+            sources.push(required("CST fragments DB (aṭṭhakathā units of the Thai commentary)", paths::CST_FRAGMENTS_DB, File));
+        }
     }
 
     sources
@@ -344,7 +349,7 @@ mod tests {
         assert!(only_bundle.thai_tipitaka && !only_bundle.sc_languages && !only_bundle.hungarian);
         assert!(only_bundle.needs_arangodb());
         let rel_paths: Vec<_> = bootstrap_sources(&only_bundle).into_iter().map(|s| s.rel_path).collect();
-        assert_eq!(rel_paths, vec![paths::thai_tipitaka_aligned_db()]);
+        assert_eq!(rel_paths, vec![paths::thai_tipitaka_aligned_db(), PathBuf::from(paths::CST_FRAGMENTS_DB)]);
 
         // `--only-languages de --only-bundles thai_tipitaka`: both.
         let both = PreflightSteps::from_flags(true, true, false, language_filter(Some(&de), Some(&bundles)).as_deref(), Some(&bundles));
