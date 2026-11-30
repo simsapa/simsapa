@@ -231,13 +231,14 @@
     "bundle": {
       "code": "thai_tipitaka",
       "title": "Thai Tipiṭaka",
-      "archive_bytes": 4447618,
-      "installed_bytes": 89620279,
+      "archive_bytes": 37100503,
+      "installed_bytes": 157788081,
+      "peak_bytes": 270514097,
       "counts": {
         "siam": 186,
         "royal": 186,
         "mcu": 179,
-        "mbu": 186
+        "mbu": 372
       },
       "collections": [
         "dn",
