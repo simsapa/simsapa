@@ -52,6 +52,22 @@ QtObject {
         return text.replace(/,/g, " ").replace(/  +/g, " ").split(" ").filter(c => c !== "");
     }
 
+    // The codes of "code|name|..." list entries.
+    function codes_of(entries) {
+        let codes = [];
+        for (let i = 0; i < entries.length; i++) {
+            codes.push(entries[i].split("|")[0]);
+        }
+        return codes;
+    }
+
+    // The available "code|name|count" entries whose language is not among the
+    // installed entries: an installed language is offered only for removal.
+    function not_installed(available, installed) {
+        const installed_codes = helper.codes_of(installed);
+        return available.filter(entry => installed_codes.indexOf(entry.split("|")[0]) === -1);
+    }
+
     // The checkbox state: is the bundle's language selected?
     function is_bundle_checked(selected_languages, bundle_lang) {
         if (!selected_languages || bundle_lang === "") {
@@ -131,12 +147,12 @@ QtObject {
         }
         let text = "";
         if (bundle.code === "thai_tipitaka") {
-            text = "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries";
+            text = "Siam Rath Pāli in Thai script, with the Royal, Mahāchula (MCU) and Mahāmakut (MBU) Thai translations and the Mahāmakut commentaries. <b>Work in progress.</b>";
         } else {
             text = bundle.title;
         }
         if (bundle.collections_label) {
-            text += ". Collections: " + bundle.collections_label + ".";
+            text += " Currently includes collections: " + bundle.collections_label + ".";
         }
         return text;
     }

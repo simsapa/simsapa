@@ -137,6 +137,24 @@ Item {
             ].concat(test_case.both_urls));
         }
 
+        function test_not_installed() {
+            const available = ["de|Deutsch|10", "th|ไทย|20", "hu|Magyar|5"];
+            const installed = ["en|English|100", "th|ไทย|20"];
+            compare(helper.codes_of(installed), ["en", "th"]);
+            compare(helper.not_installed(available, installed), ["de|Deutsch|10", "hu|Magyar|5"]);
+            compare(helper.not_installed(available, []), available);
+        }
+
+        function test_installed_bundle_is_ticked_and_disabled() {
+            selector.language_input.text = "";
+            bundle_check.is_installed = true;
+            verify(bundle_check.check_box.checked);
+            verify(!bundle_check.check_box.enabled);
+            bundle_check.is_installed = false;
+            verify(!bundle_check.check_box.checked);
+            verify(bundle_check.check_box.enabled);
+        }
+
         function test_texts() {
             const b = test_case.bundles[0];
             compare(helper.size_text(b), "Download: 4.4 MB, about 89.6 MB once installed");

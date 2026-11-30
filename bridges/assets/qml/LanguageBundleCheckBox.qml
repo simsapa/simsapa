@@ -19,6 +19,8 @@ ColumnLayout {
     property var selected_languages: []
     property string label_text: root.bundle ? root.bundle.title : ""
     property bool show_details: true
+    // An installed bundle is shown ticked and cannot be changed.
+    property bool is_installed: false
     property int font_point_size: 12
 
     // Expose the checkbox for tests.
@@ -39,7 +41,8 @@ ColumnLayout {
         id: check_box
         text: root.label_text
         font.pointSize: root.font_point_size
-        checked: root.bundle_checked()
+        checked: root.is_installed || root.bundle_checked()
+        enabled: !root.is_installed
 
         onToggled: {
             // A click assigns `checked` and so breaks the binding. Report the
@@ -47,23 +50,15 @@ ColumnLayout {
             // the selection, the one source of truth.
             const wanted = check_box.checked;
             root.bundle_toggled(wanted);
-            check_box.checked = Qt.binding(function() { return root.bundle_checked(); });
+            check_box.checked = Qt.binding(function() { return root.is_installed || root.bundle_checked(); });
         }
     }
 
     Label {
         visible: root.show_details && text !== ""
         text: helper.description_text(root.bundle)
-        font.pointSize: root.font_point_size
-        wrapMode: Text.WordWrap
-        Layout.fillWidth: true
-        Layout.leftMargin: check_box.indicator ? check_box.indicator.width + check_box.spacing : 0
-    }
-
-    Label {
-        visible: root.show_details && text !== ""
-        text: helper.size_text(root.bundle)
-        font.pointSize: root.font_point_size
+        textFormat: Text.RichText
+        font.pointSize: root.font_point_size - 2
         wrapMode: Text.WordWrap
         Layout.fillWidth: true
         Layout.leftMargin: check_box.indicator ? check_box.indicator.width + check_box.spacing : 0

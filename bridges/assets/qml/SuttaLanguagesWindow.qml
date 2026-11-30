@@ -29,6 +29,9 @@ ApplicationWindow {
 
     property var available_languages: []
     property var installed_languages_with_counts: []
+    // Installed languages are offered only for removal.
+    readonly property var downloadable_languages: bundle_helper.not_installed(
+        root.available_languages, root.installed_languages_with_counts)
     // The bundles the compiled languages.json describes, and the codes of the
     // installed ones; LanguageBundleHelper.
     property var language_bundles: []
@@ -388,6 +391,9 @@ ApplicationWindow {
                             LanguageBundleCheckBox {
                                 Layout.fillWidth: true
                                 bundle: root.thai_tipitaka_bundle
+                                is_installed: root.installed_thai_tipitaka_bundle !== null
+                                label_text: root.thai_tipitaka_bundle
+                                    ? root.thai_tipitaka_bundle.title + (root.installed_thai_tipitaka_bundle !== null ? " (installed)" : "") : ""
                                 selected_languages: download_selector.selected_languages
                                 font_point_size: root.pointSize
                                 onBundle_toggled: function(checked) {
@@ -399,7 +405,7 @@ ApplicationWindow {
                             LanguageListSelector {
                                 id: download_selector
                                 Layout.fillWidth: true
-                                model: root.available_languages
+                                model: root.downloadable_languages
                                 section_title: "Select Languages to Download"
                                 instruction_text: "Type language codes below, or click to select/unselect."
                                 placeholder_text: "E.g.: it, fr, pt, th"
@@ -411,6 +417,9 @@ ApplicationWindow {
                             Button {
                                 text: "Download Selected Languages"
                                 enabled: download_selector.get_selected_languages().length > 0
+                                // Green once there is something to download: the next action.
+                                palette.button: enabled ? "#4CAF50" : root.palette.button
+                                palette.buttonText: enabled ? "white" : root.palette.buttonText
                                 Layout.alignment: Qt.AlignRight
                                 onClicked: {
                                     root.start_download();
@@ -448,7 +457,7 @@ ApplicationWindow {
                             Label {
                                 visible: root.installed_thai_tipitaka_bundle !== null
                                 text: "Removing Thai (th) also removes the Thai Tipiṭaka, including the Siam Rath Pāli."
-                                font.pointSize: root.pointSize
+                                font.pointSize: root.pointSize - 2
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
                             }
@@ -478,6 +487,9 @@ ApplicationWindow {
                             Button {
                                 text: "Remove Selected Languages"
                                 enabled: removal_selector.get_selected_languages().length > 0
+                                // Red once there is something to remove: the next action.
+                                palette.button: enabled ? "#F44336" : root.palette.button
+                                palette.buttonText: enabled ? "white" : root.palette.buttonText
                                 Layout.alignment: Qt.AlignRight
                                 onClicked: {
                                     root.show_removal_confirmation();
@@ -644,8 +656,15 @@ ApplicationWindow {
             return;
         }
 
-        // Validate that selected codes exist in available languages
-        const invalid_codes = validate_language_codes(selected_codes, root.available_languages);
+        // Validate that selected codes exist in available languages and are not installed
+        const installed_codes = bundle_helper.codes_of(root.installed_languages_with_counts);
+        const already_installed = selected_codes.filter(code => installed_codes.indexOf(code) > -1);
+        if (already_installed.length > 0) {
+            error_dialog.error_message = "Already installed:\n\n" + already_installed.join(", ");
+            error_dialog.open();
+            return;
+        }
+        const invalid_codes = validate_language_codes(selected_codes, root.downloadable_languages);
         if (invalid_codes.length > 0) {
             error_dialog.error_message = "Not available for download:\n\n" + invalid_codes.join(", ");
             error_dialog.open();
