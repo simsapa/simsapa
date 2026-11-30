@@ -67,6 +67,10 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 rig-core = { version = "0.30.0", default-features = false, features = ["reqwest-rustls"], optional = true }
 tokio = { version = "1.0", features = ["full"], optional = true }
 tantivy = "0.25"
+# The Thai word segmenter of the Thai sutta analyzers (`th_seg1_*`). Pinned
+# exactly: a different segmenter version can split words differently, which
+# needs new analyzer names. See docs/thai-tipitaka-bundle.md §8.
+nlpo3 = "=1.4.0"
 # Advisory file locking (flock(2)) and memory mapping, used by the storage
 # diagnostics probes and by the lenient Directory wrapper. Both are already in
 # Cargo.lock transitively via tantivy (0.13.1 / 0.9.10), so naming them here

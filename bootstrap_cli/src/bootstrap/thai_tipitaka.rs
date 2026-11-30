@@ -805,6 +805,47 @@ fn file_bytes(path: &Path) -> Result<u64> {
     Ok(fs::metadata(path).with_context(|| format!("Cannot stat {}", path.display()))?.len())
 }
 
+/// The bytes of the files under `dir`.
+fn dir_bytes(dir: &Path) -> Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(dir).with_context(|| format!("Cannot list {}", dir.display()))? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        total += if meta.is_dir() { dir_bytes(&entry.path())? } else { meta.len() };
+    }
+    Ok(total)
+}
+
+/// Build the bundle's fulltext index folders from the bundle database, one
+/// per language of its records (`th.thai_tipitaka`, `pli.thai_tipitaka`), as
+/// the app builds them (`build_sutta_index_target()`). Returns each folder's
+/// path and size.
+pub fn build_bundle_indexes(db_path: &Path, suttas_index_dir: &Path) -> Result<Vec<(String, PathBuf, u64)>> {
+    let bundle = simsapa_backend::sutta_bundles::bundle_by_code(BUNDLE_CODE)
+        .with_context(|| format!("{} is not in the bundle registry", BUNDLE_CODE))?;
+    let db_url = db_path.to_str().with_context(|| format!("Invalid path {}", db_path.display()))?;
+    let db = simsapa_backend::db::DatabaseHandle::new(db_url)?;
+
+    let mut out = Vec::new();
+    for lang in bundle.languages() {
+        let target = simsapa_backend::search::indexer::SuttaIndexTarget::bundle(bundle, lang);
+        let dir = suttas_index_dir.join(&target.folder);
+        // A folder left by an earlier run is not merged into.
+        super::cleanup_language_index_dir(&dir, &target.folder);
+        let started = Instant::now();
+        simsapa_backend::search::indexer::build_sutta_index_target(&db, suttas_index_dir, &target)?;
+        let bytes = dir_bytes(&dir)?;
+        logger::info(&format!(
+            "Thai Tipiṭaka: index {} built in {:?}, {} bytes",
+            target.folder,
+            started.elapsed(),
+            bytes
+        ));
+        out.push((target.folder, dir, bytes));
+    }
+    Ok(out)
+}
+
 /// Where the bundle step writes and what it skips.
 pub struct BundleStepPaths<'a> {
     pub aligned_db: &'a Path,
@@ -812,11 +853,15 @@ pub struct BundleStepPaths<'a> {
     pub assets_dir: &'a Path,
     /// The release's `databases/`: the archive and the alignment report.
     pub release_databases_dir: &'a Path,
+    /// `<assets_dir>/index/suttas/`: the bundle's index folders are built here,
+    /// archived, then removed.
+    pub suttas_index_dir: &'a Path,
 }
 
 /// The bundle step: reads the aligned database, writes the bundle database,
-/// its sidecar and its archive (database only until the bundle ships its
-/// fulltext indexes), and copies the alignment report next to the archive.
+/// builds its fulltext index folders, writes its sidecar and its archive (the
+/// database and `index/suttas/<lang>.thai_tipitaka/`), and copies the
+/// alignment report next to the archive.
 pub fn bootstrap_bundle(
     aligned: &AlignedData,
     pali_titles: &HashMap<String, String>,
@@ -847,9 +892,11 @@ pub fn bootstrap_bundle(
     }
     analyze_db(&db_path)?;
 
+    let indexes = build_bundle_indexes(&db_path, paths.suttas_index_dir)?;
+
     let sidecar = BundleSidecar {
         db_bytes: file_bytes(&db_path)?,
-        index_bytes: BTreeMap::new(),
+        index_bytes: indexes.iter().map(|(folder, _, bytes)| (folder.clone(), *bytes)).collect(),
         content_plain_bytes: records.iter().map(|r| r.content_plain.len() as u64).sum(),
         collections: aligned.collections(),
     };
@@ -861,8 +908,15 @@ pub fn bootstrap_bundle(
         sidecar.installed_bytes()
     ));
 
+    let index_dirs: Vec<PathBuf> = indexes.iter().map(|(_, dir, _)| dir.clone()).collect();
     if !skip_archives {
-        super::create_database_archive(&db_path, paths.release_databases_dir)?;
+        super::create_language_archive(&db_path, &index_dirs, paths.assets_dir, paths.release_databases_dir)?;
+    }
+    // The folders travel in the archive only: left in dist, the searcher would
+    // open them against an appdata that does not hold the bundle (see
+    // cleanup_language_index_dir()).
+    for (folder, dir, _) in &indexes {
+        super::cleanup_language_index_dir(dir, folder);
     }
     copy_report(paths.aligned_db, paths.release_databases_dir)?;
 
@@ -1242,7 +1296,13 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         for d in [&assets_dir, &release_dir] {
             fs::create_dir_all(d).unwrap();
         }
-        let paths = BundleStepPaths { aligned_db: &aligned_db, assets_dir: &assets_dir, release_databases_dir: &release_dir };
+        let suttas_index_dir = assets_dir.join("index").join("suttas");
+        let paths = BundleStepPaths {
+            aligned_db: &aligned_db,
+            assets_dir: &assets_dir,
+            release_databases_dir: &release_dir,
+            suttas_index_dir: &suttas_index_dir,
+        };
         let db = bootstrap_bundle(&aligned, &titles, &paths, false).unwrap();
 
         let counts = source_counts(&db).unwrap();
@@ -1258,10 +1318,26 @@ INSERT INTO footnotes (placement_id, seq, key, marker, text) VALUES
         let sidecar = read_sidecar(&db).unwrap();
         assert_eq!(sidecar.collections, ["dn", "mn"]);
         assert!(sidecar.installed_bytes() > sidecar.db_bytes);
+        assert_eq!(
+            sidecar.index_bytes.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["pli.thai_tipitaka", "th.thai_tipitaka"]
+        );
+        assert!(sidecar.index_bytes.values().all(|&b| b > 0));
+        // The folders are archived, then removed from dist.
+        assert!(!matches!(suttas_index_dir.join("th.thai_tipitaka").try_exists(), Ok(true)));
 
         let archive = release_dir.join("suttas_bundle_thai_tipitaka.tar.bz2");
         let listing = std::process::Command::new("tar").arg("tjf").arg(&archive).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&listing.stdout).trim(), "suttas_bundle_thai_tipitaka.sqlite3");
+        let listing = String::from_utf8_lossy(&listing.stdout);
+        let entries: Vec<&str> = listing.lines().collect();
+        assert!(entries.contains(&"suttas_bundle_thai_tipitaka.sqlite3"), "{listing}");
+        for folder in ["index/suttas/th.thai_tipitaka/", "index/suttas/pli.thai_tipitaka/"] {
+            assert!(entries.contains(&folder), "{folder} not in the archive: {listing}");
+            assert!(
+                entries.iter().any(|e| e.starts_with(folder) && e.ends_with("meta.json")),
+                "{folder}meta.json not in the archive"
+            );
+        }
         for name in source_paths::THAI_TIPITAKA_REPORT_SUBFILES {
             assert!(release_dir.join(name).is_file(), "{} not copied", name);
         }

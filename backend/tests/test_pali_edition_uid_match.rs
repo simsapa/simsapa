@@ -41,17 +41,26 @@ fn test_uid_match_finds_either_edition_under_every_preference() {
 /// A bare reference names a text, not a record, so the preference picks the
 /// edition of it that is shown. Needs `pali_edition_twins` filled, which the
 /// CST import does.
+///
+/// The Siam Rath `mn1/pli/siam` (Thai Tipiṭaka bundle) is never a twin, so it
+/// is listed under every preference when the database holds it.
 #[test]
 #[serial]
 fn test_bare_reference_follows_the_preference() {
     h::app_data_setup();
 
     let mn1 = |pref| -> Vec<String> {
-        uid_search("mn1", pref).into_iter().filter(|u| u.starts_with("mn1/pli/")).collect()
+        let mut uids: Vec<String> = uid_search("mn1", pref).into_iter().filter(|u| u.starts_with("mn1/pli/")).collect();
+        uids.sort();
+        uids
     };
-    assert_eq!(mn1(PaliEditionPreference::Ms), ["mn1/pli/ms"]);
-    assert_eq!(mn1(PaliEditionPreference::Cst), ["mn1/pli/cst"]);
-    let mut both = mn1(PaliEditionPreference::Both);
-    both.sort();
-    assert_eq!(both, ["mn1/pli/cst", "mn1/pli/ms"]);
+    let siam: Vec<String> = uid_search("uid:mn1/pli/siam", PaliEditionPreference::Both);
+    let expected = |uids: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = uids.iter().map(|u| u.to_string()).chain(siam.iter().cloned()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(mn1(PaliEditionPreference::Ms), expected(&["mn1/pli/ms"]));
+    assert_eq!(mn1(PaliEditionPreference::Cst), expected(&["mn1/pli/cst"]));
+    assert_eq!(mn1(PaliEditionPreference::Both), expected(&["mn1/pli/cst", "mn1/pli/ms"]));
 }

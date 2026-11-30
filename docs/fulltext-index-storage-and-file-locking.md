@@ -492,8 +492,15 @@ panic included), clears `REBUILD_CANCEL`, and runs
 ### The steps
 
 `plan_index_steps()` works out the whole plan before the first step, so the
-total is fixed from step 1: one step per sutta language, per dictionary-word
-language, per library language, then `DPD bold definitions (pli)`. The bold
+total is fixed from step 1: one step per sutta index folder, per
+dictionary-word language, per library language, then `DPD bold definitions
+(pli)`. A language's sutta records can need more than one folder: a bundle's
+records are in `<lang>.<bundle>/` (`th.thai_tipitaka`, `pli.thai_tipitaka`),
+never in `<lang>/`. `get_sutta_index_targets()` reads the folders from the
+records through `index_folder_for_record()`, so a bundle folder is planned
+only when its records exist (see `docs/thai-tipitaka-bundle.md` §4). The
+searcher opens every folder, and a language filter searches every folder of
+its language. The bold
 definitions come last because `build_dict_index` clears the `pli` dictionary
 index they are appended to. `build_steps_with_progress()` runs a plan and is
 shared by the full build and the CLI's filtered builds; `build_all_indexes()`

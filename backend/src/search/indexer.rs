@@ -17,7 +17,7 @@ use crate::AppGlobalPaths;
 
 use super::index_feed::{run_tracked_step, StepResult, TrackedDoc};
 use super::lenient_directory::LenientLockMmapDirectory;
-use super::schema::{build_dict_schema, build_library_schema, build_sutta_schema};
+use super::schema::{build_dict_schema, build_library_schema, build_sutta_schema_for_target};
 use super::tokenizer::register_tokenizers;
 
 /// Lowercase the input and reverse it character-by-character. Used to populate
@@ -57,25 +57,68 @@ const WRITER_MEMORY_BUDGET: usize = 50_000_000;
 /// A callback that ignores a step's document progress.
 fn no_doc_progress(_done: u64, _total: u64) {}
 
-/// Build fulltext index for suttas of a given language.
+/// One sutta index folder to build: `index/suttas/<folder>/`, holding the
+/// records of `language` whose folder (`index_folder_for_record()`) is
+/// `folder`. `<lang>` holds the language's own records, `<lang>.<bundle>` its
+/// bundle's (`th.thai_tipitaka`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuttaIndexTarget {
+    pub language: String,
+    pub folder: String,
+}
+
+impl SuttaIndexTarget {
+    /// The language's own folder, `index/suttas/<lang>/`.
+    pub fn base(lang: &str) -> Self {
+        Self { language: lang.to_string(), folder: lang.to_string() }
+    }
+
+    /// The folder of a bundle's records of `lang`, `index/suttas/<lang>.<bundle>/`.
+    pub fn bundle(bundle: &crate::sutta_bundles::SuttaBundle, lang: &str) -> Self {
+        Self { language: lang.to_string(), folder: crate::sutta_bundles::bundle_index_folder(bundle, lang) }
+    }
+}
+
+/// Build the fulltext index of a language's own sutta folder,
+/// `index/suttas/<lang>/`. A bundle's records of the language are left out:
+/// they are in the bundle's folder (`build_sutta_index_target()`).
 pub fn build_sutta_index(appdata_db: &DatabaseHandle, index_dir: &Path, lang: &str) -> Result<()> {
-    build_sutta_index_cancellable(appdata_db, index_dir, lang, &AtomicBool::new(false), &mut no_doc_progress).map(|_| ())
+    build_sutta_index_target(appdata_db, index_dir, &SuttaIndexTarget::base(lang))
+}
+
+/// Build the fulltext index of one sutta index folder.
+pub fn build_sutta_index_target(appdata_db: &DatabaseHandle, index_dir: &Path, target: &SuttaIndexTarget) -> Result<()> {
+    build_sutta_index_cancellable(appdata_db, index_dir, target, &AtomicBool::new(false), &mut no_doc_progress).map(|_| ())
 }
 
 fn build_sutta_index_cancellable(
     appdata_db: &DatabaseHandle,
     index_dir: &Path,
-    lang: &str,
+    target: &SuttaIndexTarget,
     cancel: &AtomicBool,
     on_docs: &mut dyn FnMut(u64, u64),
 ) -> Result<StepResult> {
     use crate::db::appdata_schema::suttas::dsl::*;
 
-    info(&format!("Building sutta index for language: {}", lang));
+    let lang = target.language.as_str();
+    let folder = target.folder.as_str();
+    info(&format!("Building sutta index for language {} in folder {}", lang, folder));
 
-    let lang_index_dir = index_dir.join(lang);
-    let schema = build_sutta_schema(lang);
-    let index = open_or_create_index(&lang_index_dir, schema, lang)?;
+    let lang_index_dir = index_dir.join(folder);
+    let schema = build_sutta_schema_for_target(lang, folder);
+    let index = match open_or_create_index(&lang_index_dir, schema.clone(), lang) {
+        Ok(index) => index,
+        // An index built with other analyzers (a `th` folder naming the
+        // legacy `th_stem`): this build replaces every document anyway, so
+        // replace the folder. Tantivy opens an existing index only with the
+        // schema it was created with.
+        Err(e) if matches!(e.downcast_ref::<tantivy::TantivyError>(), Some(tantivy::TantivyError::SchemaError(_))) => {
+            info(&format!("build_sutta_index(): {} was built with another schema, rebuilding it from empty", lang_index_dir.display()));
+            std::fs::remove_dir_all(&lang_index_dir)?;
+            open_or_create_index(&lang_index_dir, schema, lang)?
+        }
+        Err(e) => return Err(e),
+    };
 
     let mut writer: IndexWriter<TrackedDoc> = index.writer(WRITER_MEMORY_BUDGET)?;
 
@@ -97,9 +140,11 @@ fn build_sutta_index_cancellable(
     let is_commentary_field = schema.get_field("is_commentary").unwrap();
     let has_other_edition_field = schema.get_field("has_other_edition").unwrap();
 
-    // Only Pāli records have another edition. A table that cannot be read
-    // leaves every record without one: search then shows both editions.
-    let twins: HashSet<String> = if lang == "pli" {
+    // Only the records of the `pli` folder have another edition (`ms`, `cst`);
+    // a `siam` record in `pli.thai_tipitaka` never has one. A table that
+    // cannot be read leaves every record without one: search then shows both
+    // editions.
+    let twins: HashSet<String> = if folder == "pli" {
         match appdata_db.get_conn().and_then(|mut db_conn| crate::pali_edition::load_twins(&mut db_conn)) {
             Ok(twins) => {
                 info(&format!("build_sutta_index(): {} records in both Pāli editions", twins.len()));
@@ -124,26 +169,27 @@ fn build_sutta_index_cancellable(
 
     // Each record is indexed in exactly one folder: a bundle's records
     // (`pli/siam`, `th/royal`, …) belong to `<lang>.<bundle>/`, never to the
-    // language folder. Indexed here, they would be left behind when the
-    // bundle is removed, which clears its own folders but not `pli/`.
+    // language folder. Indexed there too, they would be left behind when the
+    // bundle is removed, which clears its own folders but not `pli/`, and
+    // every result would appear twice.
     let before = sutta_list.len();
     sutta_list.retain(|s| {
-        crate::sutta_bundles::index_folder_for_record(&s.language, s.source_uid.as_deref().unwrap_or("")) == lang
+        crate::sutta_bundles::index_folder_for_record(&s.language, s.source_uid.as_deref().unwrap_or("")) == folder
     });
     if sutta_list.len() < before {
         info(&format!(
-            "build_sutta_index(): {} bundle records of language {} left out of folder {}",
-            before - sutta_list.len(), lang, lang
+            "build_sutta_index(): {} records of language {} belong to another folder than {}",
+            before - sutta_list.len(), lang, folder
         ));
     }
 
-    info(&format!("Indexing {} suttas for language {}", sutta_list.len(), lang));
+    info(&format!("Indexing {} suttas for language {} in folder {}", sutta_list.len(), lang, folder));
 
     let result = run_tracked_step(writer, &index, sutta_list.len() as u64, cancel, on_docs, |feed| {
     let mut indexed_count: u64 = 0;
     for sutta in sutta_list.iter() {
         if feed.is_stopping() {
-            info(&format!("Sutta index for {} cancelled after {} documents", lang, indexed_count));
+            info(&format!("Sutta index for {} cancelled after {} documents", folder, indexed_count));
             return Ok(indexed_count);
         }
 
@@ -188,8 +234,8 @@ fn build_sutta_index_cancellable(
     })?;
 
     match result {
-        StepResult::Done(n) => info(&format!("Sutta index committed: {} documents for language {}", n, lang)),
-        StepResult::Cancelled => info(&format!("Sutta index for {} cancelled", lang)),
+        StepResult::Done(n) => info(&format!("Sutta index committed: {} documents for language {} in folder {}", n, lang, folder)),
+        StepResult::Cancelled => info(&format!("Sutta index for {} cancelled", folder)),
     }
     Ok(result)
 }
@@ -669,6 +715,36 @@ pub fn get_sutta_languages(appdata_db: &DatabaseHandle) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The sutta index folders the appdata database's records need, sorted by
+/// folder: each language's own folder, and a bundle's folder for each
+/// language it has records of (`pli.thai_tipitaka` only when `pli/siam`
+/// records exist). Read from `index_folder_for_record()`, the rule the build
+/// itself uses, so a folder is planned exactly when it gets records.
+pub fn get_sutta_index_targets(appdata_db: &DatabaseHandle) -> Result<Vec<SuttaIndexTarget>> {
+    use crate::db::appdata_schema::suttas::dsl::*;
+
+    let pairs: Vec<(String, Option<String>)> = appdata_db.do_read(|db_conn| {
+        suttas
+            .select((language, source_uid))
+            .distinct()
+            .load::<(String, Option<String>)>(db_conn)
+    })?;
+
+    let mut targets: Vec<SuttaIndexTarget> = Vec::new();
+    for (lang, source) in pairs {
+        let lang = lang.to_lowercase();
+        if lang.is_empty() {
+            continue;
+        }
+        let folder = crate::sutta_bundles::index_folder_for_record(&lang, source.as_deref().unwrap_or(""));
+        if !targets.iter().any(|t| t.folder == folder) {
+            targets.push(SuttaIndexTarget { language: lang, folder });
+        }
+    }
+    targets.sort_by(|a, b| a.folder.cmp(&b.folder));
+    Ok(targets)
+}
+
 /// Get distinct dict_word languages from the dictionaries database.
 pub fn get_dict_word_languages(dict_db: &DatabaseHandle) -> Result<Vec<String>> {
     use crate::db::dictionaries_schema::dict_words::dsl::*;
@@ -733,17 +809,25 @@ impl IndexStepArea {
     }
 }
 
-/// One step of an index build: one area, one language.
+/// One step of an index build: one area, one index folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexStep {
     pub area: IndexStepArea,
     pub lang: String,
+    /// The folder under the area's index directory: the language, or for a
+    /// bundle's suttas `<lang>.<bundle>` (`th.thai_tipitaka`).
+    pub folder: String,
 }
 
 impl IndexStep {
-    /// E.g. `Suttas (pli)`, `DPD bold definitions (pli)`.
+    /// A step that writes the language's own folder.
+    pub fn new(area: IndexStepArea, lang: &str) -> Self {
+        Self { area, lang: lang.to_string(), folder: lang.to_string() }
+    }
+
+    /// E.g. `Suttas (pli)`, `Suttas (th.thai_tipitaka)`, `DPD bold definitions (pli)`.
     pub fn label(&self) -> String {
-        format!("{} ({})", self.area.label(), self.lang)
+        format!("{} ({})", self.area.label(), self.folder)
     }
 }
 
@@ -752,21 +836,23 @@ impl IndexStep {
 pub const BOLD_DEFINITIONS_LANG: &str = "pli";
 
 /// The whole build plan, worked out before the first step runs so the total is
-/// known from the start: suttas per language, then dictionary words per
+/// known from the start: suttas per index folder, then dictionary words per
 /// language, then library per language, then the DPD bold definitions. The bold
 /// definitions come after the dictionary words because `build_dict_index`
 /// clears the `pli` index that they are appended to.
-pub fn plan_index_steps(sutta_langs: &[String], dict_langs: &[String], library_langs: &[String]) -> Vec<IndexStep> {
+pub fn plan_index_steps(sutta_targets: &[SuttaIndexTarget], dict_langs: &[String], library_langs: &[String]) -> Vec<IndexStep> {
     let mut steps = Vec::new();
+    for t in sutta_targets {
+        steps.push(IndexStep { area: IndexStepArea::Suttas, lang: t.language.clone(), folder: t.folder.clone() });
+    }
     let mut push = |area: IndexStepArea, langs: &[String]| {
         for lang in langs {
-            steps.push(IndexStep { area, lang: lang.clone() });
+            steps.push(IndexStep::new(area, lang));
         }
     };
-    push(IndexStepArea::Suttas, sutta_langs);
     push(IndexStepArea::DictWords, dict_langs);
     push(IndexStepArea::Library, library_langs);
-    steps.push(IndexStep { area: IndexStepArea::BoldDefinitions, lang: BOLD_DEFINITIONS_LANG.to_string() });
+    steps.push(IndexStep::new(IndexStepArea::BoldDefinitions, BOLD_DEFINITIONS_LANG));
     steps
 }
 
@@ -807,7 +893,10 @@ fn run_index_step(
 ) -> Result<StepResult> {
     let lang = step.lang.as_str();
     match step.area {
-        IndexStepArea::Suttas => build_sutta_index_cancellable(appdata_db, &paths.suttas_index_dir, lang, cancel, on_docs),
+        IndexStepArea::Suttas => {
+            let target = SuttaIndexTarget { language: step.lang.clone(), folder: step.folder.clone() };
+            build_sutta_index_cancellable(appdata_db, &paths.suttas_index_dir, &target, cancel, on_docs)
+        }
         IndexStepArea::DictWords => build_dict_index_cancellable(dict_db, &paths.dict_words_index_dir, lang, cancel, on_docs),
         IndexStepArea::Library => build_library_index_cancellable(appdata_db, &paths.library_index_dir, lang, cancel, on_docs),
         IndexStepArea::BoldDefinitions => append_bold_definitions_cancellable(dpd_db, &paths.dict_words_index_dir, lang, cancel, on_docs),
@@ -905,14 +994,17 @@ pub fn build_all_indexes_with_progress(
 ) -> Result<IndexBuildOutcome> {
     info("Building all fulltext indexes...");
 
-    let sutta_langs = get_sutta_languages(appdata_db)?;
-    info(&format!("Sutta languages: {:?}", sutta_langs));
+    let sutta_targets = get_sutta_index_targets(appdata_db)?;
+    info(&format!(
+        "Sutta index folders: {:?}",
+        sutta_targets.iter().map(|t| t.folder.as_str()).collect::<Vec<_>>()
+    ));
     let dict_langs = get_dict_word_languages(dict_db)?;
     info(&format!("Dict_word languages: {:?}", dict_langs));
     let library_langs = get_library_languages(appdata_db)?;
     info(&format!("Library languages: {:?}", library_langs));
 
-    let steps = plan_index_steps(&sutta_langs, &dict_langs, &library_langs);
+    let steps = plan_index_steps(&sutta_targets, &dict_langs, &library_langs);
 
     let outcome = build_steps_with_progress(&steps, true, appdata_db, dict_db, dpd_db, paths, on_step, on_docs, cancel)?;
     match &outcome {
@@ -1165,7 +1257,7 @@ pub fn delete_from_dict_index_by_source_uid(index_dir: &Path, label: &str) -> Re
             continue;
         }
         let lang = match path.file_name().and_then(|s| s.to_str()) {
-            Some(s) => s.to_string(),
+            Some(s) => super::searcher::folder_language(s).to_string(),
             None => continue,
         };
 
@@ -1215,7 +1307,7 @@ pub fn list_indexed_source_uids_in_dict_index(index_dir: &Path) -> Result<HashSe
             continue;
         }
         let lang = match path.file_name().and_then(|s| s.to_str()) {
-            Some(s) => s.to_string(),
+            Some(s) => super::searcher::folder_language(s).to_string(),
             None => continue,
         };
 
@@ -1348,17 +1440,25 @@ mod tests {
 
     #[test]
     fn plan_index_steps_order_total_and_labels() {
-        let steps = plan_index_steps(&langs(&["pli", "en"]), &langs(&["en", "pli"]), &langs(&["en"]));
+        let bundle = crate::sutta_bundles::bundle_for_language("th").unwrap();
+        let sutta_targets = vec![
+            SuttaIndexTarget::base("pli"),
+            SuttaIndexTarget::base("en"),
+            SuttaIndexTarget::bundle(bundle, "th"),
+        ];
+        let steps = plan_index_steps(&sutta_targets, &langs(&["en", "pli"]), &langs(&["en"]));
         let labels: Vec<String> = steps.iter().map(|s| s.label()).collect();
         assert_eq!(labels, vec![
             "Suttas (pli)",
             "Suttas (en)",
+            "Suttas (th.thai_tipitaka)",
             "Dictionary words (en)",
             "Dictionary words (pli)",
             "Library (en)",
             "DPD bold definitions (pli)",
         ]);
-        assert_eq!(steps[5].area, IndexStepArea::BoldDefinitions);
+        assert_eq!(steps[6].area, IndexStepArea::BoldDefinitions);
+        assert_eq!((steps[2].lang.as_str(), steps[2].folder.as_str()), ("th", "th.thai_tipitaka"));
     }
 
     #[test]
@@ -1447,8 +1547,8 @@ mod tests {
         // A library language no book has keeps step 1 small. Step 2 would be
         // a full Pāli sutta build if the cancel were missed.
         let steps = vec![
-            IndexStep { area: IndexStepArea::Library, lang: "dummy-none".to_string() },
-            IndexStep { area: IndexStepArea::Suttas, lang: "pli".to_string() },
+            IndexStep::new(IndexStepArea::Library, "dummy-none"),
+            IndexStep::new(IndexStepArea::Suttas, "pli"),
         ];
 
         let cancel = AtomicBool::new(false);
@@ -1477,7 +1577,7 @@ mod tests {
             return;
         };
 
-        let steps = vec![IndexStep { area: IndexStepArea::Library, lang: "dummy-none".to_string() }];
+        let steps = vec![IndexStep::new(IndexStepArea::Library, "dummy-none")];
         let cancel = AtomicBool::new(false);
         let outcome = build_steps_with_progress(&steps, false, &appdata, &dict, &dpd, &paths, &mut |_, _, _| {}, &mut no_doc_progress, &cancel).unwrap();
 
@@ -1501,7 +1601,7 @@ mod tests {
         // An earlier full build stopped part way.
         write_incomplete_marker(&paths.index_dir).unwrap();
 
-        let steps = vec![IndexStep { area: IndexStepArea::Library, lang: "dummy-none".to_string() }];
+        let steps = vec![IndexStep::new(IndexStepArea::Library, "dummy-none")];
         let cancel = AtomicBool::new(false);
 
         let outcome = build_steps_with_progress(&steps, false, &appdata, &dict, &dpd, &paths, &mut |_, _, _| {}, &mut no_doc_progress, &cancel).unwrap();
@@ -1525,7 +1625,7 @@ mod tests {
             return;
         };
 
-        let steps = vec![IndexStep { area: IndexStepArea::Suttas, lang: "pli".to_string() }];
+        let steps = vec![IndexStep::new(IndexStepArea::Suttas, "pli")];
         let cancel = AtomicBool::new(false);
         let mut reports: Vec<(u64, u64)> = Vec::new();
         let mut cancelled_at: Option<Instant> = None;

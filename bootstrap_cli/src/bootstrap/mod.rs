@@ -839,7 +839,7 @@ RELEASE_CHANNEL=development
                                                 // The leftover index must go either way: see cleanup_language_index_dir().
                                                 cleanup_language_index_dir(&lang_index_dir, lang);
                                             } else {
-                                                match create_language_archive(&lang_db_path, &lang_index_dir, &assets_dir, &release_databases_dir) {
+                                                match create_language_archive(&lang_db_path, std::slice::from_ref(&lang_index_dir), &assets_dir, &release_databases_dir) {
                                                     Ok(_) => {
                                                         logger::info(&format!("Successfully created archive for language: {}", lang));
                                                         cleanup_language_index_dir(&lang_index_dir, lang);
@@ -917,7 +917,7 @@ RELEASE_CHANNEL=development
                 // Create archive with database and index directory
                 let lang_index_dir = globals.paths.suttas_index_dir.join(lang);
                 if !skip_archives {
-                    create_language_archive(&lang_db_path, &lang_index_dir, &assets_dir, &release_databases_dir)?;
+                    create_language_archive(&lang_db_path, std::slice::from_ref(&lang_index_dir), &assets_dir, &release_databases_dir)?;
                 }
                 cleanup_language_index_dir(&lang_index_dir, lang);
             } else {
@@ -937,6 +937,9 @@ RELEASE_CHANNEL=development
         let db = suttacentral::connect_to_arangodb()
             .context("Failed to connect to ArangoDB for the Pāli titles")?;
         let pali_titles = suttacentral::get_titles(&db, "pli")?;
+        // The same folder as `AppGlobalPaths::suttas_index_dir`, which is
+        // `<app-assets>/index/suttas`.
+        let suttas_index_dir = assets_dir.join("index").join("suttas");
         thai_tipitaka::bootstrap_bundle(
             aligned,
             &pali_titles,
@@ -944,6 +947,7 @@ RELEASE_CHANNEL=development
                 aligned_db: &aligned_db_path,
                 assets_dir: &assets_dir,
                 release_databases_dir: &release_databases_dir,
+                suttas_index_dir: &suttas_index_dir,
             },
             skip_archives,
         )?;
@@ -1243,14 +1247,16 @@ pub fn create_index_archive(assets_dir: &Path, release_databases_dir: &Path) -> 
     Ok(())
 }
 
-/// Create a per-language archive containing the .sqlite3 file and the sutta index directory.
+/// Create a per-language archive containing the .sqlite3 file and its sutta
+/// index directories.
 ///
 /// The archive is named after the database (e.g., `suttas_lang_hu.tar.bz2`) and contains:
 /// - `suttas_lang_hu.sqlite3`
-/// - `index/suttas/hu/` (if the index directory exists)
+/// - each of `index_dirs` that exists, relative to `assets_dir`: `index/suttas/hu/`,
+///   or for a bundle `index/suttas/th.thai_tipitaka/` and `index/suttas/pli.thai_tipitaka/`
 pub fn create_language_archive(
     db_path: &Path,
-    lang_index_dir: &Path,
+    index_dirs: &[PathBuf],
     assets_dir: &Path,
     release_databases_dir: &Path,
 ) -> Result<()> {
@@ -1269,11 +1275,18 @@ pub fn create_language_archive(
         .arg(&tar_name)
         .arg(db_name);
 
-    // Include the index directory if it exists (relative to assets_dir)
-    if let Ok(true) = lang_index_dir.try_exists() {
-        // Get the relative path from assets_dir to the index dir
-        if let Ok(rel_path) = lang_index_dir.strip_prefix(assets_dir) {
-            cmd.arg(rel_path.to_str().unwrap_or(""));
+    // Include each index directory that exists (relative to assets_dir)
+    for index_dir in index_dirs {
+        if let Ok(true) = index_dir.try_exists() {
+            match index_dir.strip_prefix(assets_dir) {
+                Ok(rel_path) => {
+                    cmd.arg(rel_path.to_str().unwrap_or(""));
+                }
+                Err(_) => anyhow::bail!(
+                    "{} is not under {}: it cannot go into {}",
+                    index_dir.display(), assets_dir.display(), tar_name
+                ),
+            }
         }
     }
 

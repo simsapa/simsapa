@@ -233,7 +233,9 @@ the producer only wraps literal ranges.
      (`render_snippet` is shared by the sutta/dict/library/bold doc-builders, so
      this also fixes Dictionary fulltext nesting.)
    - **All-snippets:** enumerate **all** occurrences across the doc's full
-     `content` by re-tokenizing it with the index analyzer and matching tokens
+     `content` by re-tokenizing it with the analyzer the index's schema names
+     for its `content` field (`pli_stem`, `th_seg1_stem`: never built from the
+     language, the names are versioned) and matching tokens
      whose stem equals a query term's stem (every term, for AND queries). For
      each occurrence, window via `fragment_around_offset()` and highlight **only
      the focal** occurrence. One `SearchResult` per occurrence,

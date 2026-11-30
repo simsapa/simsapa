@@ -108,12 +108,13 @@ fn test_th_is_exported_with_bundle_rows_only_and_with_suttacentral_rows_only() {
     );
 }
 
-/// The uids in the sutta index at `dir`.
+/// The uids in the sutta index at `dir`, a folder of `lang`.
 fn indexed_uids(dir: &std::path::Path, lang: &str) -> Vec<String> {
     use tantivy::schema::Value;
+    let folder = dir.file_name().and_then(|n| n.to_str()).unwrap();
     let index = simsapa_backend::search::indexer::open_or_create_index(
         dir,
-        simsapa_backend::search::schema::build_sutta_schema(lang),
+        simsapa_backend::search::schema::build_sutta_schema_for_target(lang, folder),
         lang,
     )
     .expect("open index");
@@ -150,6 +151,51 @@ fn test_bundle_records_are_not_indexed_in_the_language_folders() {
 
     assert_eq!(indexed_uids(&index_dir.join("pli"), "pli"), vec!["mn1/pli/ms"]);
     assert_eq!(indexed_uids(&index_dir.join("th"), "th"), vec!["mn1/th/dhiranando"]);
+}
+
+/// The in-app rebuild plans one step per folder: the bundle's folders exist
+/// only for a language that has bundle records, and each record is indexed in
+/// exactly one folder.
+#[test]
+fn test_rebuild_targets_put_each_record_in_one_folder() {
+    use simsapa_backend::search::indexer::{build_sutta_index_target, get_sutta_index_targets};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = temp_appdata(tmp.path());
+    for uid in ["mn1/th/royal", "mn1/th/mbu", "mn1/th/dhiranando", "mn1/pli/siam", "mn1/pli/ms", "mn1/en/sujato"] {
+        insert(&mut conn, uid);
+    }
+    diesel::sql_query("UPDATE suttas SET content_plain = 'text'").execute(&mut conn).unwrap();
+    drop(conn);
+
+    let db = simsapa_backend::db::DatabaseHandle::new(tmp.path().join("appdata.sqlite3").to_str().unwrap())
+        .expect("db handle");
+    let targets = get_sutta_index_targets(&db).expect("targets");
+    let folders: Vec<(&str, &str)> = targets.iter().map(|t| (t.language.as_str(), t.folder.as_str())).collect();
+    assert_eq!(folders, vec![
+        ("en", "en"),
+        ("pli", "pli"),
+        ("pli", "pli.thai_tipitaka"),
+        ("th", "th"),
+        ("th", "th.thai_tipitaka"),
+    ]);
+
+    let index_dir = tmp.path().join("index");
+    for t in &targets {
+        build_sutta_index_target(&db, &index_dir, t).expect("build");
+    }
+    let schema_dir = |folder: &str| index_dir.join(folder);
+    assert_eq!(indexed_uids(&schema_dir("pli"), "pli"), vec!["mn1/pli/ms"]);
+    assert_eq!(indexed_uids(&schema_dir("th"), "th"), vec!["mn1/th/dhiranando"]);
+    assert_eq!(indexed_uids(&schema_dir("th.thai_tipitaka"), "th"), vec!["mn1/th/mbu", "mn1/th/royal"]);
+    assert_eq!(indexed_uids(&schema_dir("pli.thai_tipitaka"), "pli"), vec!["mn1/pli/siam"]);
+
+    // Without Siam Rath rows there is no `pli.thai_tipitaka` step.
+    let mut conn = SqliteConnection::establish(tmp.path().join("appdata.sqlite3").to_str().unwrap()).unwrap();
+    diesel::sql_query("DELETE FROM suttas WHERE source_uid = 'siam'").execute(&mut conn).unwrap();
+    drop(conn);
+    let folders: Vec<String> = get_sutta_index_targets(&db).unwrap().into_iter().map(|t| t.folder).collect();
+    assert!(!folders.contains(&"pli.thai_tipitaka".to_string()), "{folders:?}");
 }
 
 trait TapMkdir {

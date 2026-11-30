@@ -244,6 +244,10 @@ const DHOVANA_SUTTA_UID: &str = "an10.107.att/pli/cst";
 const DHOVANA_QUERY: &str = "sattame dhovananti aṭṭhidhovanaṃ";
 
 fn search_finds_uid(query: &str, mode: SearchMode, want_uid: &str) -> bool {
+    search_finds_uid_in_lang(query, mode, "pli", want_uid)
+}
+
+fn search_finds_uid_in_lang(query: &str, mode: SearchMode, lang: &str, want_uid: &str) -> bool {
     use simsapa_backend::get_app_data;
     use simsapa_backend::query_task::SearchQueryTask;
     use simsapa_backend::types::{SearchArea, SearchParams};
@@ -252,7 +256,7 @@ fn search_finds_uid(query: &str, mode: SearchMode, want_uid: &str) -> bool {
     let params = SearchParams {
         mode,
         page_len: Some(50),
-        lang: Some("pli".to_string()),
+        lang: Some(lang.to_string()),
         lang_include: true,
         source: None,
         source_include: true,
@@ -315,6 +319,42 @@ fn fulltext_match_finds_dhovana_sutta() {
         search_finds_uid(DHOVANA_QUERY, SearchMode::FulltextMatch, DHOVANA_SUTTA_UID),
         "FulltextMatch should find {DHOVANA_SUTTA_UID} for query {DHOVANA_QUERY:?} \
          — re-index content_plain if this fails after the RE_BOLD_SPAN fix"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Thai: Contains search (FTS5 trigram on content_plain) needs no segmenter.
+// The Thai Tipiṭaka bundle's records in the dist database.
+// ---------------------------------------------------------------------------
+
+#[test]
+#[serial]
+fn contains_match_leaves_a_thai_query_intact() {
+    h::app_data_setup();
+    assert_eq!(normalized_query("ท่านอนาถบิณฑิกคฤหบดี", SearchMode::ContainsMatch), "ท่านอนาถบิณฑิกคฤหบดี");
+    assert_eq!(normalized_query("อนาถปิณฺฑิกสฺส", SearchMode::ContainsMatch), "อนาถปิณฺฑิกสฺส");
+}
+
+#[test]
+#[serial]
+fn fulltext_match_leaves_a_thai_query_intact() {
+    h::app_data_setup();
+    assert_eq!(normalized_query("ท่านอนาถบิณฑิกคฤหบดี", SearchMode::FulltextMatch), "ท่านอนาถบิณฑิกคฤหบดี");
+    assert_eq!(normalized_query("เอวมฺเม สุตํ", SearchMode::FulltextMatch), "เอวมฺเม สุตํ");
+}
+
+#[test]
+#[serial]
+fn contains_match_finds_thai_and_siam_rath_records() {
+    h::app_data_setup();
+    // Rare words, so that the record is on the first pages.
+    assert!(
+        search_finds_uid_in_lang("อุกกัฏฐา", SearchMode::ContainsMatch, "th", "mn1/th/royal"),
+        "ContainsMatch should find mn1/th/royal for อุกกัฏฐา (needs the Thai Tipiṭaka bundle in the dist database)"
+    );
+    assert!(
+        search_finds_uid_in_lang("อุกฺกฏฺฐ", SearchMode::ContainsMatch, "pli", "mn1/pli/siam"),
+        "ContainsMatch should find mn1/pli/siam for อุกฺกฏฺฐ (needs the Thai Tipiṭaka bundle in the dist database)"
     );
 }
 

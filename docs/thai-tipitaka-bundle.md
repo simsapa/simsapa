@@ -21,11 +21,8 @@ dump). The other collections are added by the alignment tool and a
 re-bootstrap, with no app change.
 
 **Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`),
-the bundle's own fulltext index folders and the Thai word segmenter, romanized
-DPD lookups from a Siam Rath selection, the "Siam Rath Mūla in Search"
-checkbox, and the `VACUUM` after removal. Until the index folders exist, the
-bundle's records are found by Contains search (the FTS5 trigram index, built on
-import), not by Fulltext search.
+romanized DPD lookups from a Siam Rath selection, the "Siam Rath Mūla in
+Search" checkbox, and the `VACUUM` after removal.
 
 ## 1. Data flow
 
@@ -63,6 +60,16 @@ D-tipitaka dumps ──► thai-tipitaka-parser ──► thai-tipitaka-aligned.
 `suttas_bundle_thai_tipitaka.sqlite3`: the appdata schema, the bundle's
 `suttas` rows only, and no FTS5 table (the app's insert trigger builds the
 trigram index on import).
+
+- **Archive:** `suttas_bundle_thai_tipitaka.tar.bz2` holds the database and
+  the bundle's two index folders, `index/suttas/th.thai_tipitaka/` (Royal, MCU,
+  Mahamakut) and `index/suttas/pli.thai_tipitaka/` (Siam Rath).
+  `build_bundle_indexes()` builds them from the bundle database with the app's
+  own `build_sutta_index_target()`, so a download needs no Rebuild Search
+  Index. Their sizes go into the sidecar's `index_bytes`, and the folders are
+  removed from dist after archiving, as a language's are
+  (`cleanup_language_index_dir()`). DN and MN: archive 24 MB, indexes 19.6 MB
+  (`th`) and 6.2 MB (`pli`).
 
 - **Selected by** `th` in a normal run, by `--only-languages th` (which builds
   `suttas_lang_th` too) and by `--only-bundles thai_tipitaka`. The aligned
@@ -132,7 +139,22 @@ of the language selection, never a second source of URLs. The rule is in
   `build_sutta_index(lang)` therefore leaves the bundle's records out of
   `index/suttas/<lang>/`. Indexed there, the `pli/siam` records would stay in
   `pli/` after Thai is removed, and Fulltext search would keep finding them.
-- Until the bundle folders are built, the archive holds the database only.
+- **One step per folder.** `get_sutta_index_targets()` reads the folders from
+  the records with `index_folder_for_record()`; Rebuild Search Index and
+  `simsapa index build` build `th/` and `th.thai_tipitaka/`, and `pli/` and,
+  when `pli/siam` records exist, `pli.thai_tipitaka/`. `has_other_edition` is
+  set only in the `pli` folder.
+- **The searcher opens every folder** and keys it by folder name; a language
+  filter selects every folder of its language (`folder_language()`), and
+  each folder's queries are parsed with that index's own analyzers.
+- **A folder built with other analyzers is replaced, not opened:** Tantivy
+  opens an existing index only with the schema it was created with, so
+  `build_sutta_index_target()` empties a `th/` that still names `th_stem` and
+  builds it again.
+- **The bundle archive carries its folders** (§2), and the import moves them
+  into `index/suttas/` after removing an older copy
+  (`clear_replaced_sutta_index_dirs()`), so a download is searchable at the
+  next start.
 
 ## 5. Removal
 
@@ -174,3 +196,130 @@ rows stay in `appdata.sqlite3` as free pages until a `VACUUM`.
   whatever the source, so they will cover the Thai commentary too.
 - The language filter's `pli` covers the `pli/siam` records, `th` the Thai
   translations.
+
+## 8. Thai word segmentation
+
+Thai is written without spaces between words, so a Thai index needs a word
+segmenter. With `SimpleTokenizer` and `RemoveLongFilter(50)` (the legacy
+`th_stem`), a phrase becomes one long token, and the filter, which counts
+bytes (3 per Thai character), drops it. Fulltext search then finds almost
+nothing.
+
+### 8.1 How the candidates were measured
+
+Each candidate indexed every `th` record of one source (Royal, MCU, Mahamakut,
+SuttaCentral `siam_rath`) with segmenter → word-like segments →
+`RemoveLongFilter(150)` → `LowerCaser`. The query list below was run as phrase
+queries, and the results were compared with substring containment, which is
+what Contains search (FTS5 trigram) returns. Each occurrence of a query in the
+text was sorted into one of four classes:
+
+- **aligned, same tokens**: the occurrence is whole tokens, and they are the
+  query's tokens. It is found.
+- **aligned, different tokens**: the boundaries match, but the text inside is
+  split differently in context than in the query alone. The hit is silently
+  missed. A segmenter must have none of these.
+- **inside a longer token**: the query is part of a longer word (`ตา` in
+  `ตถาคต`). A word index does not find it, and usually should not. Contains
+  search finds it.
+- **crossing a boundary**: a token boundary falls inside the occurrence. This
+  is a wrong split, and the hit is missed.
+
+Query list (Royal hits by Contains in brackets):
+
+- Common terms: ภิกษุ (174), พระผู้มีพระภาค (184), ธรรม (182), นิพพาน (70),
+  ทุกข์ (142), สมาธิ (88), ปัญญา (130), ศีล (72), ตถาคต (91), พราหมณ์ (113),
+  เทวดา (92), อุเบกขา (81), เมตตา (34).
+- Doctrinal compounds and Pāli loanwords: ปฏิจจสมุปบาท (5), อริยสัจ (8),
+  สติปัฏฐาน (20), อานาปานสติ (2), อวิชชา (51), ตัณหา (48), วิญญาณ (73),
+  เวทนา (72), สังขาร (53), นิวรณ์ (33), จตุตถฌาน (61), ปฐมฌาน (63), อนัตตา (5),
+  อนาคามี (8), สกทาคามี (12), โสดาบัน (15), พระอรหันต์ (60), สัมมาสัมพุทธะ (3).
+- Names and places: สารีบุตร (27), อานนท์ (38), โมคคัลลานะ (12),
+  พระนครสาวัตถี (83), เชตวัน (75), อนาถบิณฑิก (67), ราชคฤห์ (36), เวสาลี (12),
+  ปเสนทิโกศล (14), นิครนถ์นาฏบุตร (10), อุกกัฏฐา (2).
+- Short words, and words that sit inside other words: ตา, มา, ใจ, รูป, กาม,
+  มาร, สัญญา, ความสุข, ไม่เที่ยง, ข้าพเจ้าได้สดับมาอย่างนี้.
+
+### 8.2 Results
+
+Royal, 186 records, 11.4 MB of `content_plain`. Occurrences summed over the
+52 queries:
+
+| Segmenter | Aligned, same | Aligned, different | Inside | Crossing | Docs found / Contains |
+|---|---|---|---|---|---|
+| legacy `SimpleTokenizer` + limit 50 | 1 426 | 0 | 40 690 | 23 922 | 751 / 3 700 |
+| `icu_segmenter` 2.4.0, dictionary | 44 777 | 0 | 19 168 | 2 093 | 3 310 / 3 700 |
+| `icu_segmenter` 2.4.0, LSTM | 29 882 | **2 042** | 31 084 | 3 030 | 2 673 / 3 700 |
+| `charabia` 0.10.0, Thai | 39 795 | 0 | 24 856 | 1 387 | 3 291 / 3 700 |
+| `nlpo3` 1.4.0, newmm | 40 266 | 0 | 25 335 | **437** | 3 303 / 3 700 |
+
+MCU, Mahamakut and SuttaCentral `siam_rath` give the same ranking (`nlpo3`
+crossings: 467, 409 and 516; ICU dictionary: 2 056, 2 126 and 2 854).
+
+- **The LSTM is context-dependent:** the same word splits one way inside a
+  sentence and another way alone, so queries miss hits they should find
+  (`เมตตา`: 0 of 34 documents, `พระนครสาวัตถี` 3 of 83).
+- **The ICU dictionary splits Pāli names into fragments that do not match in
+  context:** `อนาถบิณฑิก` is found in 0 of 67 documents. Its finer splits
+  (`พระ·ผู้·มี·พระ·ภาค`) also make the snippet highlight end at the wrong place.
+- **`charabia` uses the same PyThaiNLP word list as `nlpo3`** with a greedy
+  longest match, and an unknown character becomes a token of its own
+  (`ปฏิ·จ·จ·สม·ุ·ป·บาท`). It has three times as many crossings as `nlpo3`.
+- **`nlpo3` (newmm)** has the fewest wrong splits, no context mismatches, and
+  every snippet highlight equal to the query. Its dictionary is PyThaiNLP's
+  `words_th.txt` (62 055 words, 1.5 MB), which the app has to ship.
+- Index size and build time are about the same for all of them (4.3–4.5 MB,
+  0.2–0.3 s; the LSTM takes 2.5–6 s).
+- **What no word index finds:** a word inside a longer dictionary word, such
+  as `ธรรม` in 422 of the 1 981 SuttaCentral `siam_rath` documents that
+  contain it. Contains search covers that case.
+
+Size of the segmenter in a stripped, LTO `aarch64-linux-android` `.so` (raw /
+gzip -9), against an empty library of 0.27 / 0.14 MB and a library linking
+`regex`, `rayon` and `lazy_static`, which the app already has, of 1.72 /
+0.68 MB:
+
+| Segmenter | Raw MB | gzip MB |
+|---|---|---|
+| ICU dictionary (`compiled_data`; the data also holds the CJK dictionaries) | 3.37 | 2.36 |
+| ICU LSTM (`compiled_data`, `lstm`) | 0.65 | 0.46 |
+| `charabia`, `thai` feature only (word list as an FST) | 1.68 | 0.72 |
+| `nlpo3`, no dictionary | 2.41 | 0.88 |
+| `nlpo3` with `words_th.txt` embedded | 3.93 | 1.18 |
+
+### 8.3 The analyzers
+
+`analyzer_set_for_target(language, folder)` (`backend/src/search/tokenizer.rs`)
+gives the sutta schema its analyzers:
+
+| Folder | `content` / `content_exact` | `title` |
+|---|---|---|
+| `th`, `th.thai_tipitaka` | `th_seg1_stem` / `th_seg1_normalize` | `th_seg1_fold` |
+| `pli.thai_tipitaka` | `pli_thai1_stem` / `pli_thai1_normalize` | `simple_fold` |
+| any other `<lang>` | `<lang>_stem` / `<lang>_normalize` | `simple_fold` |
+
+- `th_seg1_*`: `nlpo3` newmm (`thai_segmenter.rs`) with PyThaiNLP's
+  `words_th.txt` and the app's `simsapa_words_th.txt`
+  (`backend/src/search/thai_words/`), the segments that hold a letter or digit
+  (not `ฯ`, `ๆ`), `RemoveLongFilter(150)`, `LowerCaser`; `th_seg1_fold` adds
+  `AsciiFoldingFilter` and has no length limit. No stemmer. The dictionary is
+  built on first use, not when an index opens.
+- `pli_thai1_*` (Siam Rath, space separated): `SimpleTokenizer`,
+  `RemoveLongFilter(150)`, `LowerCaser`, and `ฯ`, `ๆ` removed. `pli_stem` is
+  unchanged; its limit of 50 bytes would drop Thai-script tokens over 16
+  characters.
+- **Never change the analyzer behind a name.** A query is tokenized with what
+  the app registers under the names in the index's schema, so a changed word
+  list or `nlpo3` version with the same name makes the app split some words
+  differently from the index, and hits are silently missed. A change gets new
+  names (`th_seg2_*`) with its own copy of the lists, and `th_seg1_*` stays
+  registered. `test_thai_word_lists_are_pinned` fails when a list changes.
+- **Every name stays registered on every index**, the legacy `th_stem` /
+  `th_normalize` too: a `th` index built before the versioned names (the 1.3
+  release) and the dictionary and library indexes, which keep `{lang}_*`, name
+  them.
+- **Every place that needs an analyzer name reads it from the index's schema**
+  (`field_tokenizer_name()`): the Show All Snippets ranges and the debug
+  report. A name built from the language would not exist for a versioned set.
+- The word lists add 1.6 MB to the binary; they are compiled into `backend`,
+  not put in `assets/`, which the GUI embeds whole.
