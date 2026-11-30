@@ -121,6 +121,10 @@ an older `languages.json`) no bundle is offered or downloaded.
   ticked). A tick only edits the selector's input text
   (`toggled_input_text()`); after the click the checkbox binds again, since a
   click assignment breaks the binding.
+- The description line names the bundle's collections by their short labels
+  ("Collections: DN, MN."), from the `collections` of the `bundle` object
+  through `collections_label()`, so it stays one line as collections are
+  added. `simsapa setup` prints the same label.
 - The URLs are built from the language codes alone
   (`urls_for_languages()`): `th` gives `suttas_lang_th` and
   `suttas_bundle_thai_tipitaka`. The checkbox is never a second source of

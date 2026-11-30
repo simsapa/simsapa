@@ -1218,7 +1218,7 @@ mod tests {
         );
         assert_eq!(
             bundle_notes(&codes(&["de", "th"]), &available),
-            vec!["Language th includes the Thai Tipiṭaka (Dīgha and Majjhima Nikāya).".to_string()]
+            vec!["Language th includes the Thai Tipiṭaka (DN, MN).".to_string()]
         );
         assert!(bundle_notes(&codes(&["th"]), &without).is_empty());
     }

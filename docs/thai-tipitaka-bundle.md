@@ -17,11 +17,14 @@ already uses. The PRD is
 `<sc_uid>` is the SuttaCentral uid (`mn1`, `dn22`). `siam` is the edition's
 label in uids; `sya` is only SuttaCentral's name for its page references.
 
-**What the bundle holds today:** DN and MN, in all four editions, with the
-Mahamakut commentary (923 records: siam 186, royal 186, mcu 179, mbu 372 —
-186 canon and 186 commentary; MCU MN stops at MN 93 in the source dump). The
-other collections are added by the alignment tool and a re-bootstrap, with
-no app change.
+**What the bundle holds today (phase 1):** DN and MN, in all four editions,
+with the Mahamakut commentary (923 records: siam 186, royal 186, mcu 179,
+mbu 372 — 186 canon and 186 commentary). MCU lacks MN 94–100: its volume 13
+ends at paragraph 625 in the source dump. **Phase 2** adds SN, AN, KN, the
+Vinaya and the Abhidhamma, collection by collection, in the alignment tool
+(its own task list); a collection joins the bundle when the tool accepts it,
+with a re-bootstrap and no app change. The download windows name the
+collections from the `bundle` object of `languages.json` ("DN, MN").
 
 ## 1. Data flow
 
@@ -51,6 +54,25 @@ D-tipitaka dumps ──► thai-tipitaka-parser ──► thai-tipitaka-aligned.
 - **The romanizer has one copy**, `backend/src/thai_pali.rs`
   (`thai_pali_to_roman()`), which the tool includes by `#[path]`. Keep it
   std-only. It writes the niggahīta as `ṁ`, the app-wide form (§6.1).
+
+### 1.1 The alignment report and acceptance
+
+The tool places each sutta of each edition by one of four methods, in this
+order: an override, its SuttaCentral `sya` page, its title and order between
+placed neighbours, or a range record. Each edition × collection is
+**accepted** when its coverage (placed suttas over the SuttaCentral suttas of
+the collection) reaches the threshold, **0.95** for every collection so far;
+the bootstrap reads accepted collections only. The report's first table
+gives the counts per method; the rest lists the `sya` disagreements with
+SuttaCentral, the suttas left out, title mismatches, the commentary sections
+and the source issues the parser found, all kept verbatim.
+
+DN and MN (report of 2026-11-30): every edition is accepted with **no
+override** (`alignment-overrides.toml` is empty). Siam Rath, Royal and
+Mahamakut place all 186 suttas (DN: 32 by `sya`, 2 by title and order; MN:
+101 and 51); MCU MN has coverage 0.954, the seven suttas its dump lacks left
+out. 53 suttas have a `sya` reference one or two pages after their heading
+(MN 13–50, MN 140–152, DN 22–23), and are placed by title and order.
 
 ## 2. The bootstrap step
 
@@ -155,12 +177,13 @@ of the language selection, never a second source of URLs. The rule is in
 
   | Import                                  | Time  | appdata growth | Peak journal | Peak extra disk |
   |-----------------------------------------|-------|----------------|--------------|-----------------|
-  | `suttas_lang_th` (35 MB)                | 2.8 s | 37 MB          | 3.9 MB       | 41 MB           |
-  | `suttas_bundle_thai_tipitaka` (81 MB)   | 5.5 s | 83 MB          | 4.6 MB       | 88 MB           |
+  | `suttas_lang_th` (35 MB)                | 1.1 s | 38 MB          | 18 MB        | 56 MB           |
+  | `suttas_bundle_thai_tipitaka` (108 MB)  | 1.9 s | 106 MB         | 4.7 MB       | 111 MB          |
 
   The "peak extra disk" is measured in the appdata folder only; the extracted
-  database (81 MB) and indexes (25 MB) add to it in the extract folder, for a
-  bundle peak of about 195 MB against about 110 MB installed. The one
+  database (108 MB) and indexes (37 MB) add to it in the extract folder, for a
+  bundle peak of about 255 MB against about 143 MB installed (`languages.json`:
+  `peak_bytes` 270.5 MB, `installed_bytes` 157.8 MB, decimal). The one
   transaction's rollback journal stays small, because the rows are appended
   to the file and appended pages are not journaled. (All figures in MiB; the
   windows show decimal MB.)
@@ -216,9 +239,9 @@ stderr.
   With less, or on any failure, the database is left as it was, the marker is
   kept and the next start tries again. An unreadable free-space figure does
   not stop it: a full disk fails the copy, not the database.
-- **Cost:** removing Thai with its bundle freed 109 MB (1164 → 1055 MB), and
-  the compaction took 6 s on a desktop NVMe, with the copy (1055 MB) as the
-  peak extra disk. It is bracketed by `STARTUP-TRACE` lines; **the time on a
+- **Cost:** removing Thai with its bundle (3 976 rows) freed 134 MB
+  (1192 → 1059 MB), and the compaction took 1.5 s on a desktop NVMe, with the
+  copy (1059 MB) as the peak extra disk. It is bracketed by `STARTUP-TRACE` lines; **the time on a
   phone is not measured yet.**
 - **Not at the end of the removal job.** The app's connection pool has the
   database open there: on Linux and Android this session would go on writing
@@ -415,6 +438,12 @@ crossings: 467, 409 and 516; ICU dictionary: 2 056, 2 126 and 2 854).
 - **What no word index finds:** a word inside a longer dictionary word, such
   as `ธรรม` in 422 of the 1 981 SuttaCentral `siam_rath` documents that
   contain it. Contains search covers that case.
+- **On the installed data** (dist, `th` with the bundle, 2026-11-30), the
+  query list in Fulltext finds as many documents as Contains for the names
+  and doctrinal terms, and fewer for the short words (`ตา` 525 against
+  1 871), which sit inside longer words. Siam Rath has no stemmer: a Pāli
+  stem matches only as a whole token (`ปฏิจฺจสมุปฺปาท`: Fulltext 0, Contains 4,
+  all inside inflected forms).
 
 Size of the segmenter in a stripped, LTO `aarch64-linux-android` `.so` (raw /
 gzip -9), against an empty library of 0.27 / 0.14 MB and a library linking

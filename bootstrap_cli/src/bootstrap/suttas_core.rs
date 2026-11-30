@@ -1961,10 +1961,9 @@ mod tests {
             map.mappings.len(), counts, unmapped, map.invalid_overrides, shared,
         ));
         // kp1-kp9 (not in suttas-core); sn44, Ṭhānissaro's introduction to
-        // the Abyākata Saṁyutta, a page suttas-core has no raw of; thag3.8,
-        // whose suttas-core segments are all empty.
+        // the Abyākata Saṁyutta, a page suttas-core has no raw of.
         let mut expected: Vec<String> = (1..=9).map(|n| format!("kp{}", n)).collect();
-        expected.extend(["sn44", "thag3.8"].map(String::from));
+        expected.push("sn44".to_string());
         assert_eq!(unmapped, expected);
     }
 

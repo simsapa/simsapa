@@ -340,7 +340,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
       - `onToggled` fires only on user interaction, so the binding update it causes does not call it back.
     - `validate_language_codes()` is unchanged: `th` is an ordinary code.
 24. **Download window** (`DownloadAppdataWindow.qml`, Idx 1). Under "General bundle (always included)", add a CheckBox **"Thai Tipiṭaka"** (the commented-out "Include additional texts" item is the slot for it):
-    - description line: "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries", followed by the collections it holds (phase 1: "Dīgha and Majjhima Nikāya"). Write the list into the `bundle` object of `languages.json` (`collections`), so it changes with a database release and needs no app code;
+    - description line: "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries", followed by the collections it holds, as short labels (phase 1: "DN, MN"; settled 2026-11-30, so the line stays short as collections are added). Write the list into the `bundle` object of `languages.json` (`collections`), so it changes with a database release and needs no app code;
     - it shows its download size from the `bundle` object of the compiled `languages.json` (item 22);
     - unchecked by default, unless `download_languages.txt` pre-selects `th` (item 27);
     - shown only when the compiled `languages.json` describes the bundle;
@@ -592,7 +592,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 
 1. **Abhidhamma commentary uids** (phase 2). CST has no imported `.att` records for the Abhidhamma. Should the Mahamakut Abhidhamma commentary use `<sc_uid>.att/th/mbu` per SuttaCentral Abhidhamma uid (`ds1.1.att`), or one record per Mahamakut section? Decide from the Mahamakut section boundaries during implementation.
 2. **Edition of the MCU text.** Is D-tipitaka's MCU the B.E. 2539 printing or the revised B.E. 2552 one? Record the answer in the attribution.
-3. **Coverage thresholds** per collection (item 17): 95% is a starting value.
+3. ~~Coverage thresholds.~~ Settled (2026-11-30): 0.95 for DN and MN. Every edition is accepted with no override; MCU MN, the lowest, is 0.954 (its dump lacks MN 94–100). Phase-2 collections start at 0.95 and are reviewed with their reports.
 4. **Segmenter choice:** `icu_segmenter` or `nlpo3`, decided by the test in item 34, and the Android binary-size budget it may use.
 5. ~~`bundles.json` and the release lookup.~~ Settled in review: the bundle is described in the compiled `languages.json` (item 22). The releases info only has to tolerate the new `suttas_bundles` key.
 6. ~~Repeat-Pāli column default for a Thai reader.~~ Settled: a Thai text without segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside `<base>/pli/siam` when it is installed, else `/pli/ms`; the segmented Thai translations keep `/pli/ms`. The Repeat-Pāli arrangement repeats whichever Pāli column is first, `siam` included, so `siam` is not excluded there.
@@ -601,4 +601,4 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 9. ~~Reclaiming space after removal.~~ Settled in review: `VACUUM` at the next start, behind a marker and a free-space check (item 29).
 10. ~~The commentary search option.~~ Settled in review: both commentary options cover every commentary, the Thai one included, and are relabelled "Commentaries in Search" / "Commentaries in Translations" (item 46b).
 11. ~~The alignment tool's name and home.~~ Settled: `thai-tipitaka-parser` in `bootstrap-assets-resources/thai-tipitaka/`, with its own git repo (§4.3a item 18b).
-12. **Release with DN and MN only?** Phase 1 can go out in a database release with only DN and MN, the checkbox describing what is included, or wait for some phase-2 collections. The bundle's description line (item 24) has to say which collections it holds either way. Maintainer's choice.
+12. **Release with DN and MN only?** The maintainer decides when the release is ready. The description line (item 24) names the collections by short labels ("DN, MN"), so it holds whichever collections a release carries.

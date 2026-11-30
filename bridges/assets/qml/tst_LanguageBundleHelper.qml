@@ -18,7 +18,7 @@ Item {
     readonly property string bundles_json: JSON.stringify([{
         language: "th", code: "thai_tipitaka", title: "Thai Tipiṭaka",
         archive_bytes: 4400000, installed_bytes: 89600000,
-        collections: ["dn", "mn"], collections_label: "Dīgha and Majjhima Nikāya"
+        collections: ["dn", "mn"], collections_label: "DN, MN"
     }])
     readonly property var bundles: helper.parse_bundles(rig.bundles_json)
 
@@ -140,7 +140,7 @@ Item {
         function test_texts() {
             const b = test_case.bundles[0];
             compare(helper.size_text(b), "Download: 4.4 MB, about 89.6 MB once installed");
-            verify(helper.description_text(b).indexOf("Dīgha and Majjhima Nikāya") > -1);
+            verify(helper.description_text(b).indexOf("Collections: DN, MN.") > -1);
             verify(helper.description_text(b).indexOf("and the Mahamakut commentaries") > -1);
             compare(helper.removal_label("ไทย", "th", b),
                     "ไทย (th): SuttaCentral texts and the Thai Tipiṭaka, including the Siam Rath Pāli");

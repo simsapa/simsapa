@@ -169,7 +169,7 @@ pub struct LanguageBundleEntry {
     pub peak_bytes: u64,
     /// Collection codes in canon order (`dn`, `mn`).
     pub collections: Vec<String>,
-    /// The collections as names: "Dīgha and Majjhima Nikāya".
+    /// The collections as short labels: "DN, MN".
     pub collections_label: String,
 }
 
@@ -213,52 +213,22 @@ pub fn language_bundles_from_json(languages_json: &str) -> Vec<LanguageBundleEnt
     out
 }
 
-/// The display name of a bundle collection code. The Nikāyas are named
-/// without "Nikāya", which `collections_label()` adds once to the group.
-fn collection_name(code: &str) -> (String, bool) {
-    let nikaya = match code {
-        "dn" => Some("Dīgha"),
-        "mn" => Some("Majjhima"),
-        "sn" => Some("Saṃyutta"),
-        "an" => Some("Aṅguttara"),
-        "kn" => Some("Khuddaka"),
-        _ => None,
-    };
-    if let Some(n) = nikaya {
-        return (n.to_string(), true);
-    }
-    let name = match code {
-        "vinaya" | "vin" => "Vinaya Piṭaka".to_string(),
-        "abhidhamma" | "abhi" => "Abhidhamma Piṭaka".to_string(),
+/// The short label of a bundle collection code: `dn` → "DN". The label of
+/// the whole list stays short as collections are added, so the download
+/// windows can show it on one line.
+fn collection_short_label(code: &str) -> String {
+    match code {
+        "dn" | "mn" | "sn" | "an" | "kn" => code.to_uppercase(),
+        "vinaya" | "vin" => "Vinaya".to_string(),
+        "abhidhamma" | "abhi" => "Abhidhamma".to_string(),
         other => other.to_string(),
-    };
-    (name, false)
-}
-
-fn join_names(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [init @ .., last] => format!("{} and {}", init.join(", "), last),
     }
 }
 
-/// The bundle's collections as one phrase: `["dn", "mn"]` → "Dīgha and
-/// Majjhima Nikāya". The Nikāyas share one "Nikāya"; other collections
-/// follow under their own names. An unknown code is shown as it is.
+/// The bundle's collections as short labels: `["dn", "mn"]` → "DN, MN". An
+/// unknown code is shown as it is.
 pub fn collections_label(codes: &[String]) -> String {
-    let mut nikayas = Vec::new();
-    let mut others = Vec::new();
-    for code in codes {
-        let (name, is_nikaya) = collection_name(code);
-        if is_nikaya { nikayas.push(name) } else { others.push(name) }
-    }
-    let mut parts = Vec::new();
-    if !nikayas.is_empty() {
-        parts.push(format!("{} Nikāya", join_names(&nikayas)));
-    }
-    parts.extend(others);
-    join_names(&parts)
+    codes.iter().map(|c| collection_short_label(c)).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
@@ -342,10 +312,10 @@ mod tests {
     #[test]
     fn test_collections_label() {
         let l = |c: &[&str]| collections_label(&c.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(l(&["dn", "mn"]), "Dīgha and Majjhima Nikāya");
-        assert_eq!(l(&["dn"]), "Dīgha Nikāya");
-        assert_eq!(l(&["dn", "mn", "sn"]), "Dīgha, Majjhima and Saṃyutta Nikāya");
-        assert_eq!(l(&["dn", "mn", "vinaya"]), "Dīgha and Majjhima Nikāya and Vinaya Piṭaka");
+        assert_eq!(l(&["dn", "mn"]), "DN, MN");
+        assert_eq!(l(&["dn"]), "DN");
+        assert_eq!(l(&["dn", "mn", "sn", "an", "kn"]), "DN, MN, SN, AN, KN");
+        assert_eq!(l(&["dn", "mn", "vinaya", "abhidhamma"]), "DN, MN, Vinaya, Abhidhamma");
         assert_eq!(l(&["xyz"]), "xyz");
         assert_eq!(l(&[]), "");
     }
@@ -373,7 +343,7 @@ mod tests {
             installed_bytes: 20,
             peak_bytes: 30,
             collections: vec!["dn".to_string(), "mn".to_string()],
-            collections_label: "Dīgha and Majjhima Nikāya".to_string(),
+            collections_label: "DN, MN".to_string(),
         }]);
         // A file without bundles, and a broken file, give none.
         assert!(language_bundles_from_json(r#"[{"code": "th", "name": "ไทย", "sutta_count": 3}]"#).is_empty());

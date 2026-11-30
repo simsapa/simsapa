@@ -85,6 +85,11 @@ pub fn get_fallback_releases_info() -> Option<ReleasesInfo>;
 It returns `None` only if the bundled JSON itself cannot be parsed — which would
 be a build-time data error, not a runtime condition.
 
+A release entry may carry `suttas_bundles` (`["thai_tipitaka"]`, written by
+the bootstrap beside `suttas_lang`). The parser ignores the key
+(`test_release_entry_with_suttas_bundles`): what a bundle holds comes from the
+compiled `languages.json`, never from the releases info.
+
 The fallback mirrors the `PROVIDERS_JSON` pattern in
 `backend/src/app_settings.rs` (a bundled JSON asset included at build time).
 
