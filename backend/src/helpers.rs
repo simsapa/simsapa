@@ -1713,6 +1713,15 @@ pub fn normalize_dpd_query_split(text: &str) -> String {
     normalize_query_text(Some(text))
 }
 
+/// The DPD stream's query on the Dictionary search page: a Thai-script query
+/// is romanized as Thai-script Pāli first (`dpd_search_query_to_roman()`),
+/// then split as `normalize_dpd_query_split`. `SearchQueryTask::dpd_query_text`
+/// and the result page's break-down selector both use this, so their grouped
+/// lookups agree. The other streams take the query as typed.
+pub fn normalize_dpd_search_query_split(text: &str) -> String {
+    normalize_dpd_query_split(&crate::thai_pali_lookup::dpd_search_query_to_roman(text))
+}
+
 /// Join a word written with quote marks inside it, for the steps that need one
 /// whole word: the DPD lookups and gloss word extraction.
 ///

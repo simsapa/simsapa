@@ -1996,7 +1996,7 @@ views, not for headless data retrieval.
 | `GET /open_sutta_navigation?node_uid=<uid>` | Open or raise the **Sutta Navigation** window with the node's level entered (the button on a Timeline entry). 404 when the tree has no such node. |
 | `GET /lookup_window_query/<text>` | Open the word-lookup window and run a query (text in the path). |
 | `POST /lookup_window_query` | Open the word-lookup window. If `query_text` is a word **uid** (contains `/`) it opens that entry directly (dict_words → DPD headword fallback); otherwise it runs a lookup search. Body: `LookupWindowRequest` (§15). |
-| `GET /summary_query/<window_id>/<text>` | Run a summary query in `window_id`. |
+| `GET /summary_query/<window_id>/<text>?uid=<uid>` | Run a summary query in `window_id`. The optional `uid` is the record the word was selected in: a word from a Siam Rath record (`…/pli/siam`, Pāli in Thai script) is romanized before the lookup. |
 | `POST /dppn_lookup` | Look up a proper name (DPPN — *Dictionary of Pāli Proper Names*) in `window_id`. Body: `DppnLookupRequest` (§15). |
 | `POST /sutta_menu_action` | Trigger a sutta context-menu action (selected-text action) in `window_id`. Body: `SuttaMenuRequest` (§15). |
 | `GET /toggle_reading_mode/<window_id>/<is_active>` | Toggle reading mode on/off (`is_active` = `true`/`false`) in `window_id`. |
@@ -2134,7 +2134,9 @@ struct LookupWindowRequest { query_text: String }
 struct ReferenceSearchRequest { query_text: String, field: Option<String>, limit: Option<usize> }
 
 // POST /sutta_menu_action  ← request
-struct SuttaMenuRequest { window_id: String, action: String, text: String }
+struct SuttaMenuRequest { window_id: String, action: String, text: String, uid: Option<String> }
+// uid: the record the text was selected in; lookup-selection and gloss-selection
+// romanize a selection from a Siam Rath record (…/pli/siam).
 
 // POST /dppn_lookup  ← request
 struct DppnLookupRequest { window_id: String, query: String }

@@ -40,7 +40,7 @@
 //! | `POST /lookup_forms` | shared | api |
 //! | `GET /lookup_window_query/<text>` | GUI | bridges |
 //! | `POST /lookup_window_query` | GUI | bridges |
-//! | `GET /summary_query/<window_id>/<text>` | GUI | bridges |
+//! | `GET /summary_query/<window_id>/<text>?<uid>` | GUI | bridges |
 //! | `GET /toggle_reading_mode/<window_id>/<is_active>` | GUI | bridges |
 //! | `POST /sutta_menu_action` | GUI | bridges |
 //! | `POST /dppn_lookup` | GUI | bridges |

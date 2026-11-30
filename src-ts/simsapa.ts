@@ -156,6 +156,10 @@ function footnote_bottom_bar_refresh(): void {
 // loads, but only call these from event handlers.
 (window as any).ssp_word_at_offset = pali_word.word_at_offset;
 (window as any).ssp_expand_selection_to_word = pali_word.expand_selection_to_word;
+// The record a selection or a tapped word is in, sent with lookups so the
+// backend romanizes a Siam Rath (`/pli/siam`) selection.
+(window as any).ssp_source_uid_of_node = pali_word.source_uid_of_node;
+(window as any).ssp_selection_source_uid = pali_word.selection_source_uid;
 
 document.addEventListener('DOMContentLoaded', () => {
     // h.log_info('[simsapa] DOMContentLoaded event fired');

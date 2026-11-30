@@ -28,6 +28,7 @@ use simsapa_backend::dir_list::generate_html_directory_listing;
 use simsapa_backend::db::DbManager;
 use simsapa_backend::helpers::{create_or_update_linux_desktop_icon_file, convert_verse_ref_to_sutta_uid};
 use simsapa_backend::helpers::WordSelectionParagraphInput;
+use simsapa_backend::thai_pali_lookup::selection_text_for_lookup;
 use simsapa_backend::gloss_word_selection_run::{run_word_selection, WordSelectionRunEvent};
 use simsapa_backend::logger::{info, warn, error};
 use simsapa_backend::app_settings::ModelUsageEntry;
@@ -178,10 +179,14 @@ fn lookup_window_query(text: &str) -> Status {
     Status::Ok
 }
 
-#[get("/summary_query/<window_id>/<text>")]
-fn summary_query(window_id: &str, text: &str) -> Status {
+/// `uid` is the record the word was selected in (the page's column `data-uid`,
+/// else its `SUTTA_UID`): a word from a Siam Rath record (`/pli/siam`) is
+/// romanized here, before the DPD lookup normalizes it.
+#[get("/summary_query/<window_id>/<text>?<uid>")]
+fn summary_query(window_id: &str, text: &str, uid: Option<&str>) -> Status {
+    let text = selection_text_for_lookup(text, uid);
     ffi::callback_run_summary_query(ffi::QString::from(window_id),
-                                    ffi::QString::from(text));
+                                    ffi::QString::from(&text));
     Status::Ok
 }
 
@@ -198,16 +203,30 @@ struct SuttaMenuRequest {
     window_id: String,
     action: String,
     text: String,
+    /// The record the selection was made in, as for `/summary_query`.
+    #[serde(default)]
+    uid: Option<String>,
 }
+
+/// The menu actions that look the selection up in the DPD: their text is
+/// romanized when it was selected in a Siam Rath record. Copy, and the AI
+/// prompts, take the text as selected.
+const LOOKUP_MENU_ACTIONS: &[&str] = &["lookup-selection", "gloss-selection"];
 
 #[post("/sutta_menu_action", data = "<request>")]
 fn sutta_menu_action(request: Json<SuttaMenuRequest>) -> Status {
     info(&format!("sutta_menu_action(): window_id: {}, action: {}, text len: {}",
                   request.window_id, request.action, request.text.len()));
 
+    let text = if LOOKUP_MENU_ACTIONS.contains(&request.action.as_str()) {
+        selection_text_for_lookup(&request.text, request.uid.as_deref())
+    } else {
+        request.text.clone()
+    };
+
     ffi::callback_run_sutta_menu_action(ffi::QString::from(&request.window_id),
                                         ffi::QString::from(&request.action),
-                                        ffi::QString::from(&request.text));
+                                        ffi::QString::from(&text));
     Status::Ok
 }
 

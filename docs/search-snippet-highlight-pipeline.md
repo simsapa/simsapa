@@ -367,6 +367,11 @@ derives every downstream offset from the length of the stream in front of it:
 | DPD Lookup | regular DPD rows | bold definitions | — |
 | Combined | regular DPD rows | bold definitions | Fulltext Match |
 
+Stream 1 takes `SearchQueryTask::dpd_query_text`
+(`normalize_dpd_search_query_split()`), which romanizes a Thai-script query as
+Thai-script Pāli; streams 2 and 3 search the query as typed (see
+[thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §6.1).
+
 Only **stream 1** is deconstructor-derived. Streams 2 and 3 stay **lazily
 paged** (SQL `LIMIT/OFFSET` / Tantivy paging) and are never eagerly
 materialised — `vāti` alone has 6118 Dictionary fulltext hits (3.3 s / 3.7 MB

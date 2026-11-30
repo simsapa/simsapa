@@ -8,7 +8,7 @@ use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::{Text, BigInt, Integer};
 
-use crate::helpers::{normalize_dpd_query_split, normalize_fulltext_query, normalize_plain_text, normalize_query_text, pali_to_ascii, strip_html, sutta_range_from_ref};
+use crate::helpers::{normalize_dpd_search_query_split, normalize_fulltext_query, normalize_plain_text, normalize_query_text, pali_to_ascii, strip_html, sutta_range_from_ref};
 use crate::highlight::{literal_ranges, wrap_ranges};
 use crate::cst_files::{cst_file_query, uid_is_record_of_file, CstFileQuery};
 use crate::{get_app_data, get_app_globals};
@@ -170,9 +170,10 @@ struct LemmaResolveFilters<'f> {
 pub struct SearchQueryTask<'a> {
     pub dbm: &'a DbManager,
     pub query_text: String,
-    /// The query as the DPD lookups take it (`normalize_dpd_query_split`):
+    /// The query as the DPD lookups take it (`normalize_dpd_search_query_split`):
     /// `query_text` has lost the apostrophe in `manopubbaṅ’gamā`, which the
-    /// DPD normalization joins.
+    /// DPD normalization joins, and a Thai-script query is romanized here
+    /// only; the other streams search the Thai text as typed.
     pub dpd_query_text: String,
     pub search_mode: SearchMode,
     pub search_area: SearchArea,
@@ -231,7 +232,7 @@ impl<'a> SearchQueryTask<'a> {
         // For other modes, normalize to handle punctuation and spacing.
         let dpd_query_text = match params.mode {
             SearchMode::UidMatch => query_text_orig.to_lowercase(),
-            _ => normalize_dpd_query_split(&query_text_orig),
+            _ => normalize_dpd_search_query_split(&query_text_orig),
         };
 
         let query_text = match params.mode {

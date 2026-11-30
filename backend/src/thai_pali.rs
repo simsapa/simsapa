@@ -2,8 +2,9 @@
 //!
 //! `thai_pali_to_roman()` is the one romanizer: the alignment tool uses it to
 //! match Siam Rath headings to SuttaCentral titles, and the app uses it before
-//! a DPD lookup of a word selected on a `/pli/siam` page. The stored text stays
-//! in Thai script. See docs/thai-tipitaka-bundle.md.
+//! a DPD lookup of a word selected on a `/pli/siam` page (through
+//! `thai_pali_lookup.rs`, which adds the Thai punctuation). The stored text
+//! stays in Thai script. See docs/thai-tipitaka-bundle.md.
 //!
 //! **This file must stay std-only.** The alignment tool
 //! (`bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser`) includes
@@ -14,7 +15,14 @@
 //!
 //! - a consonant carries an inherent `a`;
 //! - `ฺ` (phinthu) is the virama: the consonant has no vowel;
-//! - `ํ` (nikkhahit) is `ṃ`, and `ึ` is `iṃ`;
+//! - `ํ` (nikkhahit) is `ṁ`, `ึ` is `iṁ` and `ำ` is `aṁ`: the app-wide
+//!   niggahīta (`consistent_niggahita()`), the form of the DPD headwords, the
+//!   stored Roman texts and the indexes. It is written directly because this
+//!   file cannot call that helper (std-only, see above). The reference
+//!   converters it was cross-checked with (Aksharamukha, and `vidyut-lipi` in
+//!   the tool's real-data test) write the IAST `ṃ`; the tool's
+//!   `normalize_title()` folds `ṃ` and `ṁ` to `m`, so the comparison does not
+//!   depend on the form;
 //! - the Thai marks `์` `ั` `ะ` and the tone marks are silent. The Siam Rath
 //!   text does not use them in Pāli spelling (it writes `ฺ` and `ํ`, never
 //!   `์` or `สังฆ`); in `pali_siam` they occur only as stray characters at
@@ -143,7 +151,7 @@ struct Marks {
     virama: bool,
     vowel: Option<&'static str>,
     niggahita: bool,
-    /// `ำ`: `aṃ`.
+    /// `ำ`: `aṁ`.
     am: bool,
 }
 
@@ -178,6 +186,10 @@ fn read_marks(chars: &[char], mut i: usize) -> (Marks, usize) {
 /// Romanize Pāli written in Thai script (Siam Rath orthography). Thai digits
 /// become Arabic digits; characters outside the script (spaces, punctuation,
 /// Roman letters) are kept as they are.
+///
+/// The niggahīta comes out as `ṁ` (see the module notes). App code that
+/// looks a word up calls `thai_pali_lookup::thai_pali_query_to_roman()`,
+/// which also converts the Thai punctuation.
 pub fn thai_pali_to_roman(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -204,7 +216,7 @@ pub fn thai_pali_to_roman(text: &str) -> String {
                 }
                 out.push_str(pre);
                 if marks.niggahita || marks.am {
-                    out.push('ṃ');
+                    out.push('ṁ');
                 }
                 emitted_onset = true;
                 break;
@@ -219,11 +231,11 @@ pub fn thai_pali_to_roman(text: &str) -> String {
             let (marks, next) = read_marks(&chars, i + 1);
             out.push_str(cons);
             if marks.am {
-                out.push_str("aṃ");
+                out.push_str("aṁ");
             } else if !marks.virama {
                 out.push_str(marks.vowel.unwrap_or("a"));
                 if marks.niggahita {
-                    out.push('ṃ');
+                    out.push('ṁ');
                 }
             }
             i = next;
@@ -235,11 +247,11 @@ pub fn thai_pali_to_roman(text: &str) -> String {
         } else if let Some(v) = dependent_vowel(c) {
             out.push_str(v);
         } else if c == NIKKHAHIT {
-            out.push('ṃ');
+            out.push('ṁ');
         } else if c == SARA_UE {
-            out.push_str("iṃ");
+            out.push_str("iṁ");
         } else if c == SARA_AM {
-            out.push_str("aṃ");
+            out.push_str("aṁ");
         } else if c == PHINTHU || is_silent_mark(c) {
             // A stray mark with no consonant before it.
         } else {
@@ -271,18 +283,18 @@ mod tests {
         let cases = [
             ("ปุถุชฺชโน", "puthujjano"),
             ("ปฏิจฺจสมุปฺปาโท", "paṭiccasamuppādo"),
-            ("สํยุตฺต", "saṃyutta"),
+            ("สํยุตฺต", "saṁyutta"),
             ("พฺรหฺมชาล", "brahmajāla"),
             ("เมตฺตา", "mettā"),
             ("ไตฺร", "trai"),
             ("เทฺว", "dve"),
-            ("เอวํ", "evaṃ"),
+            ("เอวํ", "evaṁ"),
             ("เม", "me"),
-            ("สุตํ", "sutaṃ"),
-            ("เอกํ", "ekaṃ"),
-            ("สมยํ", "samayaṃ"),
+            ("สุตํ", "sutaṁ"),
+            ("เอกํ", "ekaṁ"),
+            ("สมยํ", "samayaṁ"),
             ("ภควา", "bhagavā"),
-            ("สาวตฺถิยํ", "sāvatthiyaṃ"),
+            ("สาวตฺถิยํ", "sāvatthiyaṁ"),
             ("วิหรติ", "viharati"),
             ("เชตวเน", "jetavane"),
             ("อนาถปิณฺฑิกสฺส", "anāthapiṇḍikassa"),
@@ -291,8 +303,8 @@ mod tests {
             ("อามนฺเตสิ", "āmantesi"),
             ("ภิกฺขโวติ", "bhikkhavoti"),
             ("ภทนฺเตติ", "bhadanteti"),
-            ("มูลปริยายสุตฺตํ", "mūlapariyāyasuttaṃ"),
-            ("สพฺพธมฺมมูลปริยายํ", "sabbadhammamūlapariyāyaṃ"),
+            ("มูลปริยายสุตฺตํ", "mūlapariyāyasuttaṁ"),
+            ("สพฺพธมฺมมูลปริยายํ", "sabbadhammamūlapariyāyaṁ"),
             ("ญาณ", "ñāṇa"),
             ("ปญฺญา", "paññā"),
             ("วิรุฬฺห", "viruḷha"),
@@ -300,15 +312,15 @@ mod tests {
             ("อุทาน", "udāna"),
             ("เอตฺถ", "ettha"),
             ("โอโลเกติ", "oloketi"),
-            ("เสยฺยถีทํ", "seyyathīdaṃ"),
+            ("เสยฺยถีทํ", "seyyathīdaṁ"),
             ("เปกฺขติ", "pekkhati"),
             ("สงฺฆ", "saṅgha"),
             ("ทิฏฺฐิ", "diṭṭhi"),
             ("วุฑฺฒิ", "vuḍḍhi"),
             ("สิกฺขาปท", "sikkhāpada"),
             ("ปฏิจฺจสมุปฺปาทปจฺจยาการวิภงฺค", "paṭiccasamuppādapaccayākāravibhaṅga"),
-            ("กึ", "kiṃ"),
-            ("ตสฺมึ", "tasmiṃ"),
+            ("กึ", "kiṁ"),
+            ("ตสฺมึ", "tasmiṁ"),
         ];
         for (thai, roman) in cases {
             assert_eq!(thai_pali_to_roman(thai), roman, "{thai}");
@@ -321,7 +333,7 @@ mod tests {
         assert_eq!(thai_pali_to_roman("[๕๓๕]"), "[535]");
         assert_eq!(
             thai_pali_to_roman("เอวํ เม สุตํฯ"),
-            "evaṃ me sutaṃฯ"
+            "evaṁ me sutaṁฯ"
         );
         assert_eq!(thai_pali_to_roman("abc, ภควา."), "abc, bhagavā.");
         assert_eq!(thai_pali_to_roman(""), "");

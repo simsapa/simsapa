@@ -31,6 +31,29 @@ async function log_error(msg) {
 // the selection UI has been dismissed still receive the intended text.
 // Desktop never writes to this variable.
 let last_mobile_selection_text = "";
+// The record that cached text came from (see source_uid_of_node()).
+let last_mobile_selection_uid = "";
+
+// The uid of the record a node is in: its column's `data-uid`, else the
+// page's SUTTA_UID (src-ts/pali_word.ts). Lookups send it with the text, and
+// the backend romanizes a selection from a Siam Rath record (`/pli/siam`).
+// The bundle loads after this script, so fall back to the page uid.
+function source_uid_of_node(node) {
+    if (typeof window.ssp_source_uid_of_node === "function") {
+        return window.ssp_source_uid_of_node(node);
+    }
+    return (typeof SUTTA_UID === "string") ? SUTTA_UID : "";
+}
+
+function selection_source_uid() {
+    const selection = document.getSelection();
+    return source_uid_of_node(selection ? selection.anchorNode : null);
+}
+
+// The `?uid=` query of a lookup URL, or "" when the record is not known.
+function uid_query(uid) {
+    return uid ? `?uid=${encodeURIComponent(uid)}` : "";
+}
 
 function selection_text() {
     const selection = document.getSelection();
@@ -75,6 +98,7 @@ function clear_html_selection() {
     // Drop the cached mobile selection text so subsequent menu actions
     // don't operate on a selection the user just cleared.
     last_mobile_selection_text = "";
+    last_mobile_selection_uid = "";
 }
 
 function lookup_selection() {
@@ -88,15 +112,20 @@ function lookup_selection() {
     fetch(`${API_URL}/lookup_window_query/${encodeURIComponent(selected_text)}`);
 }
 
-function summary_selection(explicit_text) {
+// `source_node` is where an explicit word was tapped; without it the record is
+// read from the current selection.
+function summary_selection(explicit_text, source_node) {
     let text = "";
+    let uid = "";
     if (typeof explicit_text === "string" && explicit_text.trim() !== "") {
         text = explicit_text.trim();
+        uid = source_uid_of_node(source_node || null);
     } else {
         text = selection_text();
+        uid = selection_source_uid();
     }
     if (text !== "") {
-        fetch(`${API_URL}/summary_query/${WINDOW_ID}/${encodeURIComponent(text)}`);
+        fetch(`${API_URL}/summary_query/${WINDOW_ID}/${encodeURIComponent(text)}${uid_query(uid)}`);
     }
 }
 
@@ -229,10 +258,12 @@ class HamburgerMenu {
         }
 
         let query_text = "";
+        let uid = "";
         if (action === "summarize-sutta") {
             query_text = this.getAllContentText();
         } else {
             query_text = this.getSelectedText();
+            uid = this.getSelectedTextUid();
         }
 
         if (action === "gloss-selection" && query_text.trim() === "") {
@@ -251,6 +282,7 @@ class HamburgerMenu {
                     window_id: WINDOW_ID,
                     action: action,
                     text: query_text,
+                    uid: uid,
                 })
             });
 
@@ -284,6 +316,15 @@ class HamburgerMenu {
             text = last_mobile_selection_text || "";
         }
         return text;
+    }
+
+    // The record getSelectedText()'s text came from, by the same fallback.
+    getSelectedTextUid() {
+        const live = window.getSelection ? window.getSelection().toString() : "";
+        if ((!live || live === "") && typeof IS_MOBILE !== "undefined" && IS_MOBILE) {
+            return last_mobile_selection_uid || "";
+        }
+        return selection_source_uid();
     }
 
     getAllContentText() {
@@ -672,8 +713,9 @@ document.addEventListener("DOMContentLoaded", function(_event) {
                 // text too, so Lookup/Gloss/Copy/... selection actions
                 // triggered right after a tap operate on that word.
                 last_mobile_selection_text = word;
+                last_mobile_selection_uid = source_uid_of_node(hit.node);
                 highlight_tapped_word(hit.node, found.start, found.end);
-                summary_selection(word);
+                summary_selection(word, hit.node);
             } catch (e) {
                 log_error("mobile tap-to-lookup: " + e);
             }
@@ -759,6 +801,7 @@ document.addEventListener("DOMContentLoaded", function(_event) {
                 // must update on every event — it's O(1) and the menu may
                 // be opened at any moment.
                 last_mobile_selection_text = text;
+                last_mobile_selection_uid = source_uid_of_node(selection.anchorNode);
 
                 // Throttled live lookup. `summary_selection()` reads the
                 // current selection via selection_text() and fetches

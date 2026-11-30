@@ -46,6 +46,7 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 ### Backend (`backend/`)
 
 - `backend/src/sutta_bundles.rs` - **New.** The one bundle registry table: language, bundle code, sources, index folder names; `bundle_for_language()`, `bundle_by_code()`, `bundle_for_source()`, `index_folder_for_record()`, `is_bundle_source()`, `same_bundle_family()`, `parse_index_folder_name()`, `removal_other_language_sources()`, `removal_index_folders()`; `LanguageBundleEntry`, `language_bundles_from_json()`, `collections_label()` (the `bundle` objects of `languages.json` for the download windows and `simsapa setup`).
+- `backend/src/thai_pali_lookup.rs` - **New.** The app's lookup wrappers over `thai_pali_to_roman()`: `thai_pali_query_to_roman()` (`ฯ` → `.`), `selection_text_for_lookup()`, `dpd_search_query_to_roman()`. Kept out of `thai_pali.rs`, which holds only what the alignment tool shares.
 - `backend/src/thai_pali.rs` - **New.** `thai_pali_to_roman()`, `is_thai_script_pali_uid()`, `has_thai_script()`, and the shared Thai digit helpers `thai_digit_value()` / `thai_digits_to_arabic()` / `parse_thai_number()` / `thai_digits()` (Arabic → Thai, for the printed paragraph numbers). Std-only (the tool includes it); `ฎ` unmapped, `์` / `ั` silent (they occur in `pali_siam` only as stray line-end characters).
 - `backend/src/lib.rs` - Register the new modules; `check_remove_lang_index_dirs()` accepts `<code>.<bundle>` (done, via `parse_index_folder_name()`); `check_vacuum_appdata()` (STARTUP-TRACE bracketed) and the `vacuum_appdata_marker` path; `write_vacuum_appdata_marker()` (done).
 - `cpp/gui.cpp` - Runs `check_vacuum_appdata()` on a thread behind `AppdataVacuumWindow.qml`, just before `init_app_data()` (done; `backend_cli/src/startup.rs` runs it with a stderr line).
@@ -69,7 +70,8 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - `backend/src/db/appdata.rs` - `remove_sutta_languages()` removes the linked bundle through `delete_sutta_language_rows()` and writes every folder of `removal_index_folders()` to the marker; `installed_bundle_codes()` / `installed_bundles()`; writes `vacuum_appdata.txt` when rows were deleted; `sort_suttas()` puts `siam` after `cst` (done).
 - `backend/src/db/mod.rs` - `installed_bundles()` pass-through.
 - `backend/src/app_data.rs` - `export_download_languages()` through `download_languages_to_export()` (adds an installed bundle's language); `default_english_for_pali()` (a `siam` text takes `th/royal`, done), `refresh_language_caches()`.
-- `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam` (done); DPD query normalization entry point for romanized queries.
+- `backend/src/helpers.rs` - `related_text_lookup()` same-bundle tier and `pli/` step excluding `siam` (done); `normalize_dpd_search_query_split()`, the Dictionary DPD stream's query (a Thai-script query romanized), used by `query_task.rs` `dpd_query_text`.
+- `backend/tests/test_thai_pali_lookups.rs` - **New.** A `/pli/siam` selection finds `puthujjana`, a `/th/` one is unchanged, the Dictionary DPD stream romanizes while Contains keeps the Thai.
 - `backend/src/sutta_display.rs` - `columns_can_align()` with `text_family()`: the bundle family (done).
 - `backend/src/pali_edition.rs` - Comment at `hide_twins_sql()`: a `siam` record is never a twin (done).
 - `backend/src/types.rs`, `backend/src/search/types.rs`, `backend/src/query_task.rs`, `backend/src/search/searcher.rs`, `backend/src/app_settings.rs`, `backend/src/app_data.rs` - `include_siam_mula` filter (SQL by uid suffix `SIAM_UID_LIKE_PATTERN`, Tantivy by `source_uid`), setting `include_siam_mula_in_search_results` and its getter/setter.
@@ -103,15 +105,18 @@ Alignment lives in the **alignment tool** (`thai-tipitaka-parser`, in `bootstrap
 - `bridges/assets/qml/DownloadAppdataWindow.qml` - Thai Tipiṭaka checkbox, URL list, size warning.
 - `bridges/assets/qml/SuttaLanguagesWindow.qml` - Download and Remove checkboxes.
 - `bridges/assets/qml/LanguageListSelector.qml` - Unchanged API; used by the helper.
-- `bridges/assets/qml/SuttaSearchWindow.qml` - "Siam Rath Mūla in Search" checkbox; relabelled commentary options; romanized lookups from `/pli/siam` pages.
-- `bridges/assets/qml/WordSummary.qml` - Receives the romanized query (or the flag).
+- `bridges/assets/qml/SuttaSearchWindow.qml` - "Siam Rath Mūla in Search" checkbox; relabelled commentary options. (No change for the lookups: the text arrives romanized.)
+- `bridges/assets/qml/WordSummary.qml` - Unchanged: receives the romanized query.
+- `bridges/src/api.rs` - `/summary_query?uid=` and `/sutta_menu_action` `uid`: romanize a Siam Rath selection (`selection_text_for_lookup()`) for lookup-selection and gloss-selection.
+- `bridges/src/sutta_bridge.rs` - The break-down selector in `results_page()` takes `normalize_dpd_search_query_split()`.
 - `bridges/build.rs` - Add new QML files to `qml_files`.
 
 ### Reader (`src-ts/`)
 
 - `src-ts/column_bar.ts`, `src-ts/column_bar.test.ts` - Labels of `siam`, `royal`, `mcu`, `mbu` (tests only; the order comes from the route).
 - `assets/sass/suttas.sass`, `assets/css/suttas.css` - `.suttacentral.thai-tipitaka` takes Sarabun, also for the Thai-script `/pli/siam`; bold paragraph numbers, the lighter MCU `.siam-ref`, the centred `p.end-line`.
-- `src-ts/pali_word.ts` - Selection path, if romanization happens on the page.
+- `src-ts/pali_word.ts`, `src-ts/pali_word.test.ts`, `src-ts/simsapa.ts` - `source_uid_of_node()` / `selection_source_uid()` (exposed as `window.ssp_source_uid_of_node`): the record a selection is in.
+- `assets/js/suttas.js` - Sends the source uid with `/summary_query` and `/sutta_menu_action`; caches it with the mobile selection text.
 
 ### Docs
 
@@ -162,7 +167,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 1.2 Create `backend/src/sutta_bundles.rs` with `SuttaBundle`, `SUTTA_BUNDLES` and the derived helpers above; register it in `backend/src/lib.rs`.
   - [x] 1.3 `parse_index_folder_name()`: `"th"` → `("th", None)`, `"th.thai_tipitaka"` → `("th", Some("thai_tipitaka"))`; each part non-empty `[A-Za-z0-9_-]+`; refuse `..`, `/`, `\`, empty parts, a second `.`. Unit tests, including `../x` and `th..x`.
   - [x] 1.4 Unit tests for `index_folder_for_record()` (`("pli","siam")` → `pli.thai_tipitaka`, `("pli","ms")` → `pli`, `("th","royal")` → `th.thai_tipitaka`, `("th","dhiranando")` → `th`) and `same_bundle_family()` (`th/royal`~`th/mbu` true; `th/royal`~`pli/siam` false; `pli/siam`~`th/mbu` false; `en/sujato`~`pli/cst` false; `th/dhiranando`~`th/royal` false).
-  - [x] 1.5 Create `backend/src/thai_pali.rs` with `thai_pali_to_roman()`: consonant table with inherent `a`; `ฺ` as virama; `ํ` → `ṃ`; `ญ` → `ñ`, retroflexes `ฏ ฐ ฑ ฒ ณ` → `ṭ ṭh ḍ ḍh ṇ`, `ฬ` → `ḷ`; independent vowels `อ`-based (`อ`, `อา`, `อิ`, `อี`, `อุ`, `อู`, `เอ`, `โอ`); dependent vowels `า ิ ี ุ ู` and pre-posed `เ` `โ` `ไ` (reorder before the consonant cluster they precede); Thai digits `๐–๙`. Cross-check the tables against Aksharamukha / `paliscript`.
+  - [x] 1.5 Create `backend/src/thai_pali.rs` with `thai_pali_to_roman()`: consonant table with inherent `a`; `ฺ` as virama; `ํ` → `ṁ` (the app-wide niggahīta); `ญ` → `ñ`, retroflexes `ฏ ฐ ฑ ฒ ณ` → `ṭ ṭh ḍ ḍh ṇ`, `ฬ` → `ḷ`; independent vowels `อ`-based (`อ`, `อา`, `อิ`, `อี`, `อุ`, `อู`, `เอ`, `โอ`); dependent vowels `า ิ ี ุ ู` and pre-posed `เ` `โ` `ไ` (reorder before the consonant cluster they precede); Thai digits `๐–๙`. Cross-check the tables against Aksharamukha / `paliscript`.
   - [x] 1.6 Unit tests on a hand-made list (at least: `ปุถุชฺชโน` → `puthujjano`, `ปฏิจฺจสมุปฺปาโท`, `สํยุตฺต`, `พฺรหฺมชาล`, `เมตฺตา`, `ไตฺร`/edge cases, `๑๒๓` → `123`). The full heading test against `/pli/ms` titles is added in task 3 (it needs the data).
   - [x] 1.7 Add `is_thai_script_pali_uid(uid) -> bool` (`uid` ends with `/pli/siam`) in `thai_pali.rs`, with tests.
   - [x] 1.8 `cd backend && cargo test sutta_bundles thai_pali` passes; `make build -B` builds.
@@ -421,15 +426,13 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 
 **Depends on:** 1.0.
 
-**Deferred** (2026-11-25): after the bundle is usable.
-
-- [ ] 10.0 Pāli lookups from Thai-script Pāli (PRD §4.7 items 38–40)
-  - [ ] 10.1 Trace every reader selection path: word summary (selection / double-click), DPD lookup, gloss, Word in Sentence (start from `SuttaSearchWindow.qml:1025`, `WordSummary.qml` `lookup_from_outside()`, `src-ts/pali_word.ts`, `bridges/src/api.rs` routes); list them in the feature doc.
-  - [ ] 10.2 Pick the mechanism (recommended: flag) and implement it on each path; the page's uid tells whether it is `/pli/siam`; `/th/` pages never romanize.
-  - [ ] 10.3 Backend: romanize before `normalize_dpd_query_text()`; pass the query on with `normalize_dpd_query_split()`.
-  - [ ] 10.4 Dictionary search area: romanized query for the DPD stream of the three-stream page (`docs/search-snippet-highlight-pipeline.md`); other streams unchanged.
-  - [ ] 10.5 Tests: `ปุถุชฺชโน` from a `/pli/siam` selection yields DPD `puthujjana`; a `/th/royal` selection is passed unchanged; the Dictionary DPD stream finds `puthujjana` for the Thai-script query while the other streams see the Thai text.
-  - [ ] 10.6 qmllint stubs for any new bridge function; `make qml-test`, `make build -B`.
+- [x] 10.0 Pāli lookups from Thai-script Pāli (PRD §4.7 items 38–40)
+  - [x] 10.1 Trace every reader selection path: word summary (selection / double-click), DPD lookup, gloss, Word in Sentence (start from `SuttaSearchWindow.qml:1025`, `WordSummary.qml` `lookup_from_outside()`, `src-ts/pali_word.ts`, `bridges/src/api.rs` routes); list them in the feature doc. (Table in `docs/thai-tipitaka-bundle.md` §6.1. Every path leaves the page through one of two GUI routes: `GET /summary_query` (double-click, tap, mobile selection) and `POST /sutta_menu_action` (Lookup Selection, Gloss Selection and the Gloss button; Word in Sentence is a gloss format). The Gloss tab's `requestWordSummary` sends a word that is already Roman.)
+  - [x] 10.2 Pick the mechanism (recommended: flag) and implement it on each path; the page's uid tells whether it is `/pli/siam`; `/th/` pages never romanize. (A variant of the flag: the page sends the **uid of the record** the text is in, so the `/pli/siam` test stays in the backend (`is_thai_script_pali_uid()`) as well as the romanizer. `source_uid_of_node()` in `src-ts/pali_word.ts` reads the column's `data-uid`, else `SUTTA_UID`; `assets/js/suttas.js` sends `?uid=` on `/summary_query` and `uid` in the `/sutta_menu_action` body, and on mobile caches it with the selection text. The routes romanize before the QML: lookup-selection and gloss-selection only; copy and the AI prompts get the text as selected.)
+  - [x] 10.3 Backend: romanize before `normalize_dpd_query_text()`; pass the query on with `normalize_dpd_query_split()`. (`selection_text_for_lookup()` and `thai_pali_query_to_roman()` in `thai_pali_lookup.rs`; the latter also turns `ฯ` into `.`. `thai_pali_to_roman()` writes the app-wide `ṁ` for the niggahīta (`ปจฺจสฺโสสุํ` → `paccassosuṁ`); the tool's title matching folds `ṃ` and `ṁ`, so the alignment is unaffected, and the tool's `test_shared_romanizer_compiles_here` now expects `mūlapariyāyasuttaṁ`. The text reaches WordSummary and the Gloss tab in Roman script, and they normalize it as before.)
+  - [x] 10.4 Dictionary search area: romanized query for the DPD stream of the three-stream page (`docs/search-snippet-highlight-pipeline.md`); other streams unchanged. (Detection: any Thai-script text (`has_thai_script()`), since the DPD has no Thai headwords and many Pāli words have neither `ฺ` nor `ํ`. `normalize_dpd_search_query_split()` feeds `SearchQueryTask::dpd_query_text` and the break-down selector in `results_page()`, so both stay one memo entry. The bold-definition and Fulltext streams keep the Thai text.)
+  - [x] 10.5 Tests: `ปุถุชฺชโน` from a `/pli/siam` selection yields DPD `puthujjana`; a `/th/royal` selection is passed unchanged; the Dictionary DPD stream finds `puthujjana` for the Thai-script query while the other streams see the Thai text. (`backend/tests/test_thai_pali_lookups.rs`, 3 passed; `thai_pali` and `thai_pali_lookup` unit tests; `source_uid_of_node` jest cases in `src-ts/pali_word.test.ts`, 31 passed. `dict_modes_filtering` 11 and `test_deconstructor_result_pagination` 13 still pass.)
+  - [x] 10.6 qmllint stubs for any new bridge function; `make qml-test`, `make build -B`. (No new bridge function. `make qml-test`: 209 passed.)
 
 ### 11.0 Search options: Siam Rath as a third Pāli edition
 
@@ -440,8 +443,6 @@ The Mahamakut commentary is deferred to task 14.0 (maintainer's decision, 2026-1
 - No change to the "Text in both editions" dropdown, `PaliEditionPreference`, `hidden_edition()`, API/CLI `pali_edition`.
 
 **Depends on:** 5.0 (Tantivy side).
-
-**Deferred** (2026-11-25): after the bundle is usable. Siam Rath records are included in search results meanwhile, as if the checkbox were ticked.
 
 - [x] 11.0 Search options (PRD §4.8b)
   - [x] 11.1 Add the setting with `#[serde(default = …true)]` so older settings JSON loads; add the bridge getter/setter and the `SuttaBridge.qml` stub. (Also `has_siam_records()` on the appdata handle and the bridge, with its stub.)

@@ -461,7 +461,7 @@ All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads it
 37. Add `thai_pali_to_roman()` (backend, pure function) for the Siam Rath orthography:
     - consonants with inherent `a`;
     - `ฺ` (pinthu) as virama;
-    - `ํ` as `ṃ`;
+    - `ํ` as `ṁ`, the app-wide niggahīta;
     - `ญฺ`/`ญ`, `ฏ`/`ฐ`/`ฑ`/`ฒ`/`ณ` retroflexes, and `ฬ`;
     - vowel signs including the pre-posed `เ` `โ` and `ไ`;
     - Thai digits.

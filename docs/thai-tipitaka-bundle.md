@@ -20,8 +20,7 @@ siam 186, royal 186, mcu 179, mbu 186; MCU MN stops at MN 93 in the source
 dump). The other collections are added by the alignment tool and a
 re-bootstrap, with no app change.
 
-**Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`)
-and romanized DPD lookups from a Siam Rath selection.
+**Not built yet:** the Mahamakut commentary (`<cst_att_text_code>/th/mbu`).
 
 ## 1. Data flow
 
@@ -50,7 +49,7 @@ D-tipitaka dumps ──► thai-tipitaka-parser ──► thai-tipitaka-aligned.
   collapsing justification spaces) is not a repair.
 - **The romanizer has one copy**, `backend/src/thai_pali.rs`
   (`thai_pali_to_roman()`), which the tool includes by `#[path]`. Keep it
-  std-only.
+  std-only. It writes the niggahīta as `ṁ`, the app-wide form (§6.1).
 
 ## 2. The bootstrap step
 
@@ -238,6 +237,63 @@ stderr.
 - **Repeat Pāli:** `arrange_repeat_pali()` takes a `siam` record as the Pāli
   column like any Pāli record, so a Thai text without segments repeats the
   Siam Rath Pāli it opened beside. It is not excluded there.
+
+### 6.1 DPD lookups from Thai-script Pāli
+
+The DPD has only Roman headwords, so a word from a Siam Rath record is
+romanized before it is looked up. Whether to romanize depends on **where the
+text came from**, and only the page knows that: the receiving QML
+(`lookup_from_outside()`) gets the text alone. The rule:
+
+- **The page sends the uid of the record the text is in; the backend
+  romanizes.** `source_uid_of_node()` (`src-ts/pali_word.ts`) reads the
+  column's `data-uid` in the multi-column views (segmented cells and block
+  columns alike), else the page's `SUTTA_UID`. The GUI routes romanize when
+  `is_thai_script_pali_uid()` holds, with `selection_text_for_lookup()`
+  (`backend/src/thai_pali_lookup.rs`). The page never romanizes: there is one
+  romanizer, `thai_pali_to_roman()`.
+- **A Thai translation (`/th/…`) is never romanized**, nor a text with no
+  known record (Dictionary pages send no uid).
+- **Romanization comes before `normalize_dpd_query_text()`**: the text reaches
+  WordSummary, the Gloss tab and the Dictionary tab already in Roman script.
+  `thai_pali_query_to_roman()` also turns the Thai punctuation that
+  `thai_pali_to_roman()` keeps into Roman (`ฯ` → `.`, so `ปฯ` is `pa.`).
+- **The niggahīta is `ṁ`**, the app-wide form (`consistent_niggahita()`): the
+  DPD headwords, the stored Roman texts and the indexes use it.
+  `thai_pali_to_roman()` writes it directly for `ํ`, `ึ` (`iṁ`) and `ำ`
+  (`aṁ`), so `ปจฺจสฺโสสุํ` is looked up and shown as `paccassosuṁ`. It cannot
+  call `consistent_niggahita()`, because the tool includes `thai_pali.rs` by
+  `#[path]` and the file stays std-only (§1). The reference converters it was
+  cross-checked with (Aksharamukha, `vidyut-lipi`) write the IAST `ṃ`; the
+  tool's `normalize_title()` folds `ṃ` and `ṁ` to `m` before every title
+  comparison, so the alignment does not depend on the form.
+
+The paths a reader selection takes, and what each does:
+
+| Path | Page → route | Romanized |
+|---|---|---|
+| Double-click (desktop), tap and long-press selection (mobile) | `summary_selection()` (`assets/js/suttas.js`) → `GET /summary_query/<window_id>/<text>?uid=<uid>` → `set_summary_query()` → WordSummary | yes |
+| Menu "Lookup Selection" | `runAction()` → `POST /sutta_menu_action` `{action, text, uid}` → `set_summary_query()` | yes |
+| Menu "Gloss Selection" and the Gloss button (the gloss, Word in Sentence included) | the same, action `gloss-selection` → `gloss_selected_text()` | yes |
+| Gloss tab word → WordSummary (`requestWordSummary`) | already Roman, from the gloss | — |
+| Copy, Translate, Analyse, Summarize | `sutta_menu_action`, other actions | no: the text as selected |
+
+On mobile, a menu action after the selection was cleared uses the cached
+text and the uid cached with it (`last_mobile_selection_uid`).
+
+**Thai typed in the Dictionary search area.** Any Thai-script query is read as
+Thai-script Pāli for the **DPD stream only**: `SearchQueryTask::dpd_query_text`
+and the result page's break-down selector both take
+`normalize_dpd_search_query_split()`, so their grouped lookups stay one memo
+entry. The bold-definition and Fulltext streams, and the other search modes,
+search the query as typed, because a user may have imported a Thai dictionary.
+There is no fallback between the two. A Thai word that happens to romanize to
+a DPD headword shows that headword in the DPD stream; that is accepted.
+
+Tests: `backend/tests/test_thai_pali_lookups.rs` (`ปุถุชฺชโน` from
+`mn1/pli/siam` finds `puthujjana`; `/th/` is unchanged; the Dictionary DPD
+stream romanizes while Contains keeps the Thai), the `thai_pali_lookup` unit tests,
+and `source_uid_of_node` in `src-ts/pali_word.test.ts`.
 
 ## 7. Search
 

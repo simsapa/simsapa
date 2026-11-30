@@ -16,6 +16,7 @@ pub mod pali_edition;
 pub mod sutta_bundles;
 pub mod appdata_vacuum;
 pub mod thai_pali;
+pub mod thai_pali_lookup;
 pub mod sutta_uid_renames;
 pub mod footnotes;
 pub mod fulltext_status;
