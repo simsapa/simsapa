@@ -74,6 +74,37 @@ Mahamakut place all 186 suttas (DN: 32 by `sya`, 2 by title and order; MN:
 out. 53 suttas have a `sya` reference one or two pages after their heading
 (MN 13–50, MN 140–152, DN 22–23), and are placed by title and order.
 
+### 1.2 Adding a collection
+
+The bundle holds DN and MN. The other collections (SN, AN, KN, Vinaya,
+Abhidhamma, in that order) are aligned in the tool and planned in its own
+`tasks/`. A new collection is **new rows in the aligned database and a
+re-bootstrap**, with no change to the app or the bootstrap step: the step
+reads every `accepted` collection, and the download size and the
+"Collections:" line come from the measured `languages.json`.
+
+To check a new collection before a release:
+
+1. **Report.** Read the tool's report with the maintainer: coverage per
+   method, the suttas left out, the `sya` disagreements, title mismatches,
+   and for Mahamakut the commentary openings and closings per volume.
+   Overrides go in `alignment-overrides.toml`; re-run `align`.
+2. **Acceptance.** Each edition × collection is `accepted` at the threshold
+   (0.95 so far, §1.1), or the maintainer sets another. The DN and MN rows of
+   the aligned database stay as they were (only `meta.tool_version` changes).
+3. **Bootstrap.** `--only-bundles thai_tipitaka --only-languages th`, so the
+   bundle and `suttas_lang_th` are built from the same acceptance table. Take
+   `languages.json` from a full run, never from this partial one (§2).
+4. **The item-10 guard.** Where Royal is accepted for the collection,
+   `royal_nikayas()` drops SuttaCentral's Royal texts of that collection
+   (`…/th/siam_rath`) from `suttas_lang_th`, and
+   `check_lang_th_without_bundled_royal()` stops the bundle step if a
+   `suttas_lang_th` built earlier still holds them. Check also that the
+   bundle has every Royal text the `th` archive lost, so none is missing.
+5. **Tests.** The tool's real-data tests, and the bootstrap's
+   `test_real_data_thai_tipitaka_records` / `test_real_data_bundle_step` and
+   the app's `test_thai_tipitaka_real_commentary` (Simsapa task 12.5).
+
 ## 2. The bootstrap step
 
 `bootstrap_cli/src/bootstrap/thai_tipitaka.rs` reads the aligned database

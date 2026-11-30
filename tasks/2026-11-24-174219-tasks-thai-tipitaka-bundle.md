@@ -488,10 +488,10 @@ The Mahamakut commentary is task 14.0: the Mahamakut canon placements end at the
 
 **Depends on:** 2.0–4.0 (the tool and the aligned DB contract); can start once phase 1's aligned DB is stable, in parallel with 5.0–12.0.
 
-- [ ] 13.0 Phase 2 hand-over (PRD §4.3a item 18f)
-  - [ ] 13.1 With the maintainer, choose the order of the phase-2 collections.
-  - [ ] 13.2 Write the phase-2 PRD and task list in the tool's `tasks/`, from the findings above.
-  - [ ] 13.3 Note in `docs/thai-tipitaka-bundle.md` that collections are added by the tool and a re-bootstrap, with no app change, and how to check a new collection (report, acceptance, `--only-bundles thai_tipitaka`, the item-10 guard).
+- [x] 13.0 Phase 2 hand-over (PRD §4.3a item 18f)
+  - [x] 13.1 With the maintainer, choose the order of the phase-2 collections. (2026-11-30: SN, AN, KN, Vinaya, Abhidhamma. One PRD for SN and AN first, the Mahamakut SN and AN commentary included; whether SN ships alone when accepted, the maintainer decides at the time.)
+  - [x] 13.2 Write the phase-2 PRD and task list in the tool's `tasks/`, from the findings above. (A handover draft, `tasks/2026-11-30-185439-prd---phase-2-sn-and-an.md` in the tool: the findings above, an outline of requirements, and a planned examination of the range approach (the maintainer asked for one, comparing `tipitaka-xml-parser` and other options, before the PRD rule of step 14.5 is kept). The maintainer fleshes out the full PRD and its task list later.)
+  - [x] 13.3 Note in `docs/thai-tipitaka-bundle.md` that collections are added by the tool and a re-bootstrap, with no app change, and how to check a new collection (report, acceptance, `--only-bundles thai_tipitaka`, the item-10 guard). (§1.2, "Adding a collection".)
 
 ### 14.0 Mahamakut commentary
 

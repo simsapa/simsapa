@@ -973,7 +973,8 @@ pub fn source_counts(db_path: &Path) -> Result<BTreeMap<String, i64>> {
 /// Stops when a `suttas_lang_th` database holds SuttaCentral Royal texts
 /// (`…/th/siam_rath`) of a nikaya the bundle carries in Royal: the release
 /// would have that part of the Royal translation twice. Texts of the other
-/// nikayas are expected (SuttaCentral has Royal SN and AN, the bundle not yet).
+/// nikayas are expected (SuttaCentral Royal texts of a collection the bundle
+/// has not accepted in Royal).
 pub fn check_lang_th_without_bundled_royal(lang_th_db: &Path, nikayas: &BTreeSet<String>) -> Result<()> {
     if nikayas.is_empty() {
         return Ok(());
