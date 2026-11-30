@@ -229,9 +229,11 @@ stderr.
 
 - **Commentary ranking:** `related_text_lookup()` ranks a candidate of the same
   language and the same bundle (`same_bundle_family()`) right after the
-  record's own source, and `pli/siam` is out of the "any Pāli" step. So the
-  **a** button opens `mn1.att/th/mbu` from `mn1/th/royal`, `mcu` or `mbu`,
-  and from `mn1/pli/siam` the Pāli commentary still opens.
+  record's own source, then a bundle source of another language
+  (`same_bundle()`), and `pli/siam` is out of the "any Pāli" step. So the
+  **a** button opens `mn1.att/th/mbu` from `mn1/th/royal`, `mcu`, `mbu` and
+  from `mn1/pli/siam`, and from `mn1.att/th/mbu` the **m** button opens a
+  Thai sutta before the Siam Rath Pāli.
 - **Default column:** a `siam` text opens beside `<base>/th/royal` when it
   exists (`default_english_for_pali()`), and a Thai translation without
   segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside

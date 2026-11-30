@@ -109,24 +109,31 @@ pub fn index_folder_for_record(language: &str, source_uid: &str) -> String {
     }
 }
 
-/// Whether two `<lang>/<source>` pairs (`th/royal`, `th/mbu`) are of the same
-/// language and both belong to one bundle. Used by the related-text source
-/// preference: from `mn1/th/royal` the Thai commentary `mn1.att/th/mbu`
-/// ranks above the Pāli one. The language condition keeps `pli/siam` out of
-/// the Thai family, so from `mn1/pli/siam` the Pāli commentary still wins.
-pub fn same_bundle_family(lang_source_a: &str, lang_source_b: &str) -> bool {
+/// Whether two `<lang>/<source>` pairs (`pli/siam`, `th/mbu`) both belong to
+/// one bundle, whatever their language.
+pub fn same_bundle(lang_source_a: &str, lang_source_b: &str) -> bool {
     let (Some((la, sa)), Some((lb, sb))) =
         (lang_source_a.split_once('/'), lang_source_b.split_once('/'))
     else {
         return false;
     };
-    if la != lb {
-        return false;
-    }
     match (bundle_for_source(la, sa), bundle_for_source(lb, sb)) {
         (Some(a), Some(b)) => a.code == b.code,
         _ => false,
     }
+}
+
+/// Whether two `<lang>/<source>` pairs (`th/royal`, `th/mbu`) are of the same
+/// language and both belong to one bundle. Used by the related-text source
+/// preference: from `mn1/th/royal` the Thai commentary `mn1.att/th/mbu`
+/// ranks above the Pāli one. A bundle record of another language
+/// ([`same_bundle`]) ranks next, so from `mn1/pli/siam` the Thai commentary
+/// opens too, while from `mn1.att/th/mbu` the **m** button prefers a Thai
+/// sutta to the Siam Rath Pāli.
+pub fn same_bundle_family(lang_source_a: &str, lang_source_b: &str) -> bool {
+    lang_source_a.split_once('/').map(|(l, _)| l).is_some_and(|la| {
+        lang_source_b.split_once('/').is_some_and(|(lb, _)| la == lb)
+    }) && same_bundle(lang_source_a, lang_source_b)
 }
 
 fn is_folder_name_part(s: &str) -> bool {
@@ -306,6 +313,11 @@ mod tests {
         assert!(!same_bundle_family("en/sujato", "pli/cst"));
         assert!(!same_bundle_family("th/dhiranando", "th/royal"));
         assert!(!same_bundle_family("th", "th/royal"));
+        assert!(same_bundle("pli/siam", "th/mbu"));
+        assert!(same_bundle("th/royal", "th/mbu"));
+        assert!(!same_bundle("pli/cst", "th/mbu"));
+        assert!(!same_bundle("th/dhiranando", "pli/siam"));
+        assert!(!same_bundle("th", "th/royal"));
     }
 
     #[test]

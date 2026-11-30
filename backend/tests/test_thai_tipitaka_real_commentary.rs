@@ -6,7 +6,7 @@
 //!   `…att/th/mbu` records in Fulltext, Contains and Title search;
 //! - they are listed in the translations only with "Commentaries in
 //!   Translations";
-//! - the **a** button opens `mn1.att/th/mbu` from `mn1/th/royal`.
+//! - the **a** button opens `mn1.att/th/mbu` from `mn1/th/royal` and `mn1/pli/siam`.
 //!
 //! Ignored: it needs a bundle archive. Build one with the bootstrap's real-data
 //! test, then point `THAI_TIPITAKA_BUNDLE_DIR` at the same folder:
@@ -135,9 +135,12 @@ fn thai_tipitaka_real_commentary_records() {
     let from_att = appdata.get_translations_data_json_for_sutta_uid("mn1.att/th/mbu", false, true);
     assert!(from_att.contains("mn1/th/mbu") && from_att.contains("mn1/th/royal"), "{}", from_att);
 
-    // --- The **a** button: the Thai commentary from a Thai record, the
+    // --- The **a** button: the Thai commentary from a Thai or Siam Rath record, the
     // mūla back from it.
     let lookups = appdata.related_texts_lookup("mn1/th/royal");
+    let att = lookups.iter().find(|(k, _)| *k == SuttaRefKind::Atthakatha).map(|(_, l)| l.clone());
+    assert_eq!(att, Some(RelatedTextLookup::Found("mn1.att/th/mbu".to_string())));
+    let lookups = appdata.related_texts_lookup("mn1/pli/siam");
     let att = lookups.iter().find(|(k, _)| *k == SuttaRefKind::Atthakatha).map(|(_, l)| l.clone());
     assert_eq!(att, Some(RelatedTextLookup::Found("mn1.att/th/mbu".to_string())));
     let lookups = appdata.related_texts_lookup("dn1.att/th/mbu");

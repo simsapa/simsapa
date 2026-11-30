@@ -201,7 +201,7 @@ the tool's first and easy pass, so the DN/MN rules are not written twice.
       So from `mn1/th/royal`, `mn1.att/th/mbu` ranks 4, behind `mn1.att/pli/cst`, and the **a** button opens the Pāli commentary.
 
       Add a tier between 0 and 1: the candidate has the **same language** as the opened record, and both sources belong to the **same bundle** (`th/royal`, `th/mcu`, `th/mbu` are one family). It reads the same table as removal (item 29).
-      - **Both conditions are needed.** The bundle also holds `pli/siam`. With the bundle condition alone, `mn1.att/th/mbu` would rank above `mn1.att/pli/cst` from `mn1/pli/siam`. With the language condition as well, from `mn1/pli/siam` the Pāli commentary still opens.
+      - **A second tier, the same bundle in another language**, follows it. From `mn1/pli/siam` the **a** button opens `mn1.att/th/mbu`, the commentary that corresponds to the Thai page (decided 2026-11-30, after the phase-1 commentary import; an earlier draft kept `mn1.att/pli/cst` here). The language condition of the first tier still makes the **m** button from `mn1.att/th/mbu` prefer a Thai sutta to `mn1/pli/siam`.
       - Nothing outside a bundle changes: `mn1/en/sujato` keeps opening `mn1.att/pli/cst`, and `th/dhiranando` is not in the Thai family.
       - The uid scheme alone already makes the Thai commentary a candidate. `related_sutta_uids_like_pattern()` matches by range group, and the commentary-table branch adds every candidate whose base is a `cst_commentaries` unit. Only the rank changes.
     - **Cut the sections.** Split the Mahamakut text at its commentary headings, and assign each section to its suttas by order and by the sutta number or title in the heading.

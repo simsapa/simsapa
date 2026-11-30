@@ -572,10 +572,21 @@ mod related_text_lookup_tests {
     }
 
     #[test]
-    fn siam_rath_pali_and_other_translations_keep_the_pali_commentary() {
+    fn siam_rath_pali_opens_the_thai_commentary() {
+        let c = thai_tipitaka_candidates();
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &[]), found("mn1.att/th/mbu"));
+        let row = [has(ATT, "mn1.att/pli/cst")];
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &row), found("mn1.att/th/mbu"));
+        // Without the Thai commentary, the Pāli one.
+        let c = uids(&["mn1/pli/siam", "mn1/th/royal", "mn1.att/pli/cst"]);
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &[]), found("mn1.att/pli/cst"));
+    }
+
+    #[test]
+    fn other_translations_keep_the_pali_commentary() {
         let c = thai_tipitaka_candidates();
         assert_eq!(related_text_lookup("mn1/en/sujato", ATT, &c, &[]), found("mn1.att/pli/cst"));
-        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &[]), found("mn1.att/pli/cst"));
+        assert_eq!(related_text_lookup("mn1/pli/ms", ATT, &c, &[]), found("mn1.att/pli/cst"));
     }
 
     #[test]

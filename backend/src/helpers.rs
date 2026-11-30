@@ -559,7 +559,9 @@ pub struct CommentaryStatus {
 /// Among those: the same language and source as the opened record, then
 /// another source of the opened record's bundle in the same language
 /// ([`crate::sutta_bundles::same_bundle_family`]: from `mn1/th/royal` the Thai
-/// commentary `mn1.att/th/mbu`), then `pli/cst`, `pli/ms`, any Roman-script
+/// commentary `mn1.att/th/mbu`), then a source of that bundle in another
+/// language ([`crate::sutta_bundles::same_bundle`]: from `mn1/pli/siam` the
+/// same Thai commentary), then `pli/cst`, `pli/ms`, any Roman-script
 /// Pāli record (not `pli/siam`), anything, and the lowest span first.
 ///
 /// When nothing is found, the text is [`RelatedTextLookup::Missing`] if CST
@@ -599,14 +601,16 @@ pub fn related_text_lookup(
             0
         } else if crate::sutta_bundles::same_bundle_family(lang_source, opened_lang_source) {
             1
-        } else if lang_source == "pli/cst" {
+        } else if crate::sutta_bundles::same_bundle(lang_source, opened_lang_source) {
             2
-        } else if lang_source == "pli/ms" {
+        } else if lang_source == "pli/cst" {
             3
-        } else if lang_source.starts_with("pli/") && !crate::thai_pali::is_thai_script_pali_uid(candidate) {
+        } else if lang_source == "pli/ms" {
             4
-        } else {
+        } else if lang_source.starts_with("pli/") && !crate::thai_pali::is_thai_script_pali_uid(candidate) {
             5
+        } else {
+            6
         }
     };
 
