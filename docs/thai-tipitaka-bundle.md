@@ -150,10 +150,15 @@ rows stay in `appdata.sqlite3` as free pages until a `VACUUM`.
   record's own source, and `pli/siam` is out of the "any Pāli" step. From
   `mn1/pli/siam` the Pāli commentary still opens.
 - **Default column:** a `siam` text opens beside `<base>/th/royal` when it
-  exists (`default_english_for_pali()`).
+  exists (`default_english_for_pali()`), and a Thai translation without
+  segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside
+  `<base>/pli/siam` when it exists, else `<base>/pli/ms`
+  (`get_pali_for_translated()`). The segmented Dhīranandī and Jayasāro texts
+  keep `/pli/ms`, which they align with line by line.
 - **Column alignment:** the bundle's records are one family across both
   languages (`text_family()`); they have no `content_json`, so the block
-  layout is used.
+  layout is used, in Lines as well as in Columns (an opened text without
+  segments keeps its columns in Lines).
 - **Sort order:** `siam` sorts after the `ms` and `cst` records of its kind.
 - **Font:** `.suttacentral.thai-tipitaka` takes Sarabun, so the Thai-script
   `/pli/siam` pages get the Thai font although their body class is `lang-pli`.

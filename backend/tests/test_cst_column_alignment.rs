@@ -603,10 +603,44 @@ fn an_english_with_no_segments_is_a_block_in_columns_and_dropped_in_lines() {
 fn a_siam_rath_text_opens_beside_the_royal_thai() {
     let _fixture = set_up();
 
-    assert_eq!(default_columns(PALI_SIAM, SuttaLayout::SideBySide), [PALI_SIAM, ROYAL_THAI]);
-    assert!(render_default(PALI_SIAM, SuttaLayout::SideBySide).contains("sbs-blocks"));
+    // Siam Rath has no segments, so Lines shows the same block columns as
+    // Columns instead of the Pāli alone.
+    for layout in [SuttaLayout::LineByLine, SuttaLayout::SideBySide] {
+        assert_eq!(default_columns(PALI_SIAM, layout), [PALI_SIAM, ROYAL_THAI]);
+        assert!(render_default(PALI_SIAM, layout).contains("sbs-blocks"));
+    }
     // Without the Royal translation, the English as for any Pāli text.
     assert_eq!(default_columns(PALI_SIAM_NO_ROYAL, SuttaLayout::SideBySide), [PALI_SIAM_NO_ROYAL, SIAM_NO_ROYAL_ENGLISH]);
+}
+
+#[test]
+#[serial]
+fn a_thai_translation_with_no_segments_opens_beside_the_siam_rath_pali() {
+    let _fixture = set_up();
+
+    for layout in [SuttaLayout::LineByLine, SuttaLayout::SideBySide] {
+        assert_eq!(default_columns(ROYAL_THAI, layout), [PALI_SIAM, ROYAL_THAI]);
+    }
+}
+
+#[test]
+#[serial]
+fn a_second_pali_edition_is_a_column_of_its_own() {
+    let _fixture = set_up();
+    let app_data = get_app_data();
+
+    let options = app_data.resolve_sutta_display_options(
+        &sutta(PALI_MS),
+        &requested_overrides(SuttaLayout::SideBySide, &[PALI_MS, ENGLISH_SUJATO, PALI_CST]),
+    );
+    assert_eq!(options.columns, [PALI_MS, ENGLISH_SUJATO, PALI_CST]);
+
+    // The repeated anchor still collapses, and the other edition keeps its place.
+    let options = app_data.resolve_sutta_display_options(
+        &sutta(PALI_MS),
+        &requested_overrides(SuttaLayout::SideBySide, &[PALI_MS, PALI_CST, PALI_MS, ENGLISH_SUJATO]),
+    );
+    assert_eq!(options.columns, [PALI_MS, PALI_CST, ENGLISH_SUJATO]);
 }
 
 #[test]

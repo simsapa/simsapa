@@ -519,6 +519,12 @@ describe("apply_css_vars", () => {
     // Idempotent: re-arranging an atend list under off collapses it.
     expect(ds.arrange_display_columns([pali, tr, pali], "off").map((c) => c.uid))
       .toEqual(["mn1/pli/ms", "mn1/en/sujato"]);
+    // A second Pāli edition is placed as a translation, not collapsed.
+    const siam = { uid: "mn1/pli/siam", label: "Pāli", author: "pali", is_pali: true };
+    expect(ds.arrange_display_columns([pali, tr, siam], "off").map((c) => c.uid))
+      .toEqual(["mn1/pli/ms", "mn1/en/sujato", "mn1/pli/siam"]);
+    expect(ds.arrange_display_columns([pali, siam, pali, tr], "off").map((c) => c.uid))
+      .toEqual(["mn1/pli/ms", "mn1/pli/siam", "mn1/en/sujato"]);
     // No Pāli column / no translations.
     expect(ds.arrange_display_columns([tr], "atend").map((c) => c.uid))
       .toEqual(["mn1/en/sujato"]);

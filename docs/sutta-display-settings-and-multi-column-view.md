@@ -153,7 +153,10 @@ a re-jump and the wrapper's own scroll path read.
 - applies the **Repeat Pāli arrangement** (`arrange_repeat_pali`): the first
   Pāli column anchors first, translations keep their order; `alternate` =
   Pāli before each translation, `atend` = Pāli first and once more last.
-  Idempotent — an already-arranged list collapses back to one anchor.
+  Idempotent — an already-arranged list collapses back to one anchor. Only
+  repeats of the anchor collapse: a second Pāli edition (`/pli/cst` or
+  `/pli/siam` beside `/pli/ms`) is a column of its own, placed like a
+  translation.
   The client does **not** mirror the arrangement — it adopts the server's
   resolved list from the `X-SSP-Columns` response header (§4); the only TS
   twin that must stay in sync is the bar's *base-set collapse*
@@ -164,7 +167,10 @@ a re-jump and the wrapper's own scroll path read.
   `content_json`) and texts of another family (§9). This happens at
   resolution, so the renderer never sees them, and the API and the UI (which
   disables such entries in the bar) behave identically. A non-segmented
-  *opened* sutta reduces to a single column. On a content-block fetch the
+  *opened* sutta keeps its columns, and Lines shows them as block columns,
+  as Columns does (the Thai Tipiṭaka records have no segments, and Lines is
+  the default layout); the page state's `opened_segmented: false` tells the
+  bar to apply the Columns rules, and a switch to Lines shows a notice. On a content-block fetch the
   client learns of the drop from `X-SSP-Columns` and shows a transient
   notice (§6). **A single column renders that column, not the opened text**,
   because the bar can replace or remove the opened text; only Solo always
@@ -413,8 +419,9 @@ arrangement mirroring. A missing/unparsable header falls back to keeping the
 client's own list (with a logged warning). If the adopted list is shorter
 than the requested one (the Lines-mode non-segmented drop, FR 8), a
 transient notice strip (`#sspDropNotice`, 6 s auto-dismiss, styles in
-`_display_settings.scss`) names the dropped text: "*<label>* has no
-segmented text — shown only in the Columns layout".
+`_display_settings.scss`) names the dropped text: "*<label>* cannot be shown
+line by line with this text — shown only in the Columns layout" (a Pāli text
+as "Pāli (*edition*)").
 
 **Re-init contract** — what is bound to content *nodes* and must re-run
 after a swap (page chrome lives outside `#ssp_content` and survives):
@@ -461,8 +468,9 @@ re-renders on it (an event rather than an import, to avoid a module cycle:
   anandajoti (en, comm), daw (en, comm), …, opentipitaka (en), opentipitaka
   (en, comm)), where search results (`sort_suttas()`) list every mūla text
   first.
-- Rules: minimum one column (last "×" disabled); "+" suggests the Pāli
-  first, then the next unshown translation; options displayed in another
+- Rules: minimum one column (last "×" disabled); "+" suggests a Pāli text
+  when none is shown, then the next unshown translation, then another Pāli
+  edition; options displayed in another
   column are disabled; in Lines mode `has_content_json == false` entries,
   which are non-segmented or of another text family (§9), are disabled with
   the notice title ("Cannot be shown line by line with this
@@ -513,7 +521,9 @@ succeed.
   of `span.segment` (§3). The old `flex: 0 0 100%; order: -1` rule was the
   workaround for having them as a cell sibling and is gone; so is the
   `flex-wrap` it needed.
-- `get_pali_for_translated` resolves **only `<ref>/pli/ms`**.
+- `get_pali_for_translated` resolves `<ref>/pli/siam` for a Thai translation
+  without segments (when installed), `<ref>/pli/cst` for the OpenTipitaka
+  English, and `<ref>/pli/ms` for everything else.
 - Segmented rendering requires **all** columns segmented; one non-segmented
   column switches the whole block to the `sbs-blocks` fallback — which is
   why the fallback's `.sbs-col` divs must also carry the `pali`/`translated`

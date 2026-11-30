@@ -129,6 +129,23 @@ describe("column_bar helpers", () => {
     )).toBeNull();
   });
 
+  test("next_unshown suggests a translation before a second Pāli edition", () => {
+    const with_cst = [...options, cb.to_option({
+      item_uid: "mn1/pli/cst", language: "pli", author: "cst", has_content_json: true,
+    })];
+    const shown = ["mn1/en/sujato", "mn1/pli/ms"];
+    expect(cb.next_unshown(with_cst, shown, "sidebyside")!.uid).toBe("mn1/en/bodhi");
+    expect(cb.next_unshown(with_cst, [...shown, "mn1/en/bodhi", "mn1/hu/gambhiro"], "sidebyside")!.uid)
+      .toBe("mn1/pli/cst");
+  });
+
+  test("bar_layout treats Lines as Columns when the opened text has no segments", () => {
+    expect(cb.bar_layout({ layout: "linebyline", opened_segmented: false })).toBe("sidebyside");
+    expect(cb.bar_layout({ layout: "linebyline", opened_segmented: true })).toBe("linebyline");
+    expect(cb.bar_layout({ layout: "linebyline" })).toBe("linebyline");
+    expect(cb.bar_layout({ layout: "solo", opened_segmented: false })).toBe("solo");
+  });
+
   test("next_unshown skips non-segmented texts in the Lines layout", () => {
     // bodhi has no content_json: the server would silently drop it in Lines
     // mode, so it must not be suggested there …

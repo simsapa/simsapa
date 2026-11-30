@@ -246,6 +246,24 @@ describe("fetch_content_block", () => {
     expect(notice.textContent).toContain("horner");
     expect(notice.textContent).toContain("Columns layout");
   });
+
+  test("a dropped Pāli column is named by its edition", async () => {
+    (globalThis as any).SUTTA_DISPLAY.columns = [
+      { uid: "mn1/pli/ms", label: "Pāli", author: "pali", is_pali: true },
+      { uid: "mn1/en/sujato", label: "sujato", author: "sujato", is_pali: false },
+      { uid: "mn1/pli/siam", label: "Pāli", author: "pali", is_pali: true },
+    ];
+    await cr.fetch_content_block("linebyline", ["mn1/pli/ms", "mn1/en/sujato", "mn1/pli/siam"], false);
+    expect(document.getElementById("sspDropNotice")!.textContent).toContain("Pāli (siam)");
+  });
+
+  test("switching to Lines on a text without segments says it is shown in columns", async () => {
+    const sd = (globalThis as any).SUTTA_DISPLAY;
+    sd.layout = "sidebyside";
+    sd.opened_segmented = false;
+    await cr.fetch_content_block("linebyline", ["mn1/en/sujato", "mn1/pli/ms"], false);
+    expect(document.getElementById("sspDropNotice")!.textContent).toBe(cr.LINES_AS_BLOCKS_NOTICE);
+  });
 });
 
 describe("parse_columns_header", () => {

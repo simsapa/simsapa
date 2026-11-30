@@ -134,6 +134,7 @@ export async function fetch_content_block(
   // set (only the renderer shows one text), so adoption is safe there too.
   const sd = (globalThis as any).SUTTA_DISPLAY;
   if (sd) {
+    const previous_layout = sd.layout;
     sd.layout = layout;
     sd.show_references = show_references;
     sd.repeat_pali = repeat_pali;
@@ -141,6 +142,10 @@ export async function fetch_content_block(
     if (adopted) {
       notice_dropped_columns(columns, adopted, sd.columns);
       sd.columns = adopted;
+      if (layout === "linebyline" && previous_layout !== layout
+          && sd.opened_segmented === false && adopted.length >= 2) {
+        show_transient_notice(LINES_AS_BLOCKS_NOTICE);
+      }
     } else {
       h.log_error("fetch_content_block: no usable X-SSP-Columns header; keeping the client column state");
     }
@@ -169,11 +174,17 @@ export function parse_columns_header(header: string | null): ds.SuttaDisplayColu
   }
 }
 
+/** Shown on a switch to Lines when the opened text has no segments: the
+ * server keeps the columns and renders them as blocks. */
+export const LINES_AS_BLOCKS_NOTICE = "This text has no segmented version — shown in columns, not line by line";
+
 /**
- * PRD FR 8: a Lines-mode request whose columns include a non-segmented text
- * drops that column server-side. When the adopted (resolved) list is missing
- * a requested uid, show a one-line transient notice naming the dropped text
- * (label looked up in the pre-swap column state, falling back to the uid).
+ * PRD FR 8: a Lines-mode request whose columns include a text that cannot be
+ * aligned with the opened text (no segments, or another text family) drops
+ * that column server-side. When the adopted (resolved) list is missing a
+ * requested uid, show a one-line transient notice naming the dropped text
+ * (label looked up in the pre-swap column state, falling back to the uid; a
+ * Pāli text names its edition, since several can be offered).
  */
 function notice_dropped_columns(
   requested_uids: string[],
@@ -187,10 +198,13 @@ function notice_dropped_columns(
   }
   const label_of = (uid: string): string => {
     const prev = (previous_columns || []).find((col) => col.uid === uid);
+    if (prev && prev.is_pali) {
+      return `Pāli (${uid.split("/")[2] || ""})`;
+    }
     return prev ? prev.label : uid;
   };
   const names = dropped.map(label_of).join(", ");
-  show_transient_notice(`${names} has no segmented text — shown only in the Columns layout`);
+  show_transient_notice(`${names} cannot be shown line by line with this text — shown only in the Columns layout`);
 }
 
 const NOTICE_TIMEOUT_MS = 6000;

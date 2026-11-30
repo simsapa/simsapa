@@ -306,6 +306,23 @@ impl AppData {
 
         let db_conn = &mut self.dbm.appdata.get_conn().expect("No appdata conn");
 
+        // A Thai translation without segments (the bundle's Royal, MCU and
+        // Mahamakut, SuttaCentral's `siam_rath` Royal) is read beside the Siam
+        // Rath Pāli, when it is installed. A segmented Thai translation keeps
+        // the MS Pāli, which it can be aligned with line by line.
+        let is_segmented = sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false);
+        if sutta.language == "th" && !is_segmented {
+            let siam = suttas
+                .select(Sutta::as_select())
+                .filter(uid.eq(format!("{}/pli/siam", uid_base(&sutta.uid))))
+                .first(db_conn)
+                .optional()
+                .context("Database query failed for the Siam Rath Pāli of a Thai text")?;
+            if siam.is_some() {
+                return Ok(siam);
+            }
+        }
+
         // Segment keys compare only within one text family, so the counterpart
         // is the Pāli of the translation's own family.
         let res = suttas
@@ -497,8 +514,9 @@ impl AppData {
         // never sees them. The UI disables such entries in the bottom-bar
         // dropdowns while in Lines mode; an API request that includes one
         // simply drops that column (no error), so UI and API behave
-        // identically. When the opened sutta itself is non-segmented, it
-        // renders alone via the standard whole-document path.
+        // identically. When the opened sutta itself is non-segmented, nothing
+        // can be read line by line: the columns are kept, and the renderer
+        // shows them as block columns, as Columns does.
         if options.layout == SuttaLayout::LineByLine {
             let opened_is_segmented = sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false);
             if opened_is_segmented {
@@ -514,8 +532,6 @@ impl AppData {
                         None => true, // unknown uids are reported by the renderer, not dropped
                     }
                 });
-            } else {
-                options.columns = vec![sutta.uid.clone()];
             }
         }
 
@@ -524,7 +540,8 @@ impl AppData {
 
     /// Applies the `repeat_pali` arrangement to a resolved column uid list.
     /// The first Pāli column (by the sutta's language) is the anchor; the
-    /// translations keep their order. Off: Pāli first, once. Alternate: Pāli
+    /// translations keep their order, and a second Pāli edition is placed as a
+    /// translation. Off: Pāli first, once. Alternate: Pāli
     /// before each translation. AtEnd: Pāli first and once more as the last
     /// column. Without a Pāli column (or with no translations) the list is
     /// returned with the Pāli-first normalization only. Unknown uids are kept
@@ -546,15 +563,18 @@ impl AppData {
             }
         };
 
+        // The first Pāli column is the anchor. Its repeats (e.g. an atend
+        // arrangement echoed back by the client) collapse to it. Another Pāli
+        // edition (`/pli/cst`, `/pli/siam` beside `/pli/ms`) is a column of its
+        // own and keeps its place among the translations.
         let mut pali: Option<String> = None;
         let mut translations: Vec<String> = Vec::new();
         for col_uid in columns {
-            if is_pali(col_uid) {
-                // Repeated Pāli entries (e.g. an atend arrangement echoed
-                // back by the client) collapse to one anchor.
-                if pali.is_none() {
-                    pali = Some(col_uid.clone());
-                }
+            if pali.as_deref() == Some(col_uid.as_str()) || translations.contains(col_uid) {
+                continue;
+            }
+            if pali.is_none() && is_pali(col_uid) {
+                pali = Some(col_uid.clone());
             } else {
                 translations.push(col_uid.clone());
             }
@@ -774,7 +794,11 @@ impl AppData {
     /// layout, ordered column uids + labels, `show_references`) that the
     /// in-page display-settings menu and column bar read as their initial
     /// state and reproduce in content-block fetches.
-    fn sutta_display_js(&self, column_suttas: &[Sutta], options: &SuttaDisplayOptions) -> String {
+    ///
+    /// `opened_segmented` is false when the opened text has no segments: the
+    /// Lines layout then shows block columns, so the column bar applies the
+    /// Columns rules to it.
+    fn sutta_display_js(&self, sutta: &Sutta, column_suttas: &[Sutta], options: &SuttaDisplayOptions) -> String {
         let columns = display_columns_json(column_suttas);
         let defaults = {
             let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
@@ -785,6 +809,7 @@ impl AppData {
             "repeat_pali": options.repeat_pali.as_str(),
             "columns": columns,
             "show_references": options.show_references,
+            "opened_segmented": sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false),
             "defaults": defaults,
         });
         // Escape "</" so a value can never terminate the surrounding
@@ -841,7 +866,7 @@ impl AppData {
         }
 
         js_extra.push_str(&format!(" const SHOW_BOOKMARKS = {};", show_bookmarks));
-        js_extra.push_str(&self.sutta_display_js(&column_suttas, options));
+        js_extra.push_str(&self.sutta_display_js(sutta, &column_suttas, options));
 
         if let Some(quote) = sutta_quote {
             // Escape the quote text for JavaScript string literal

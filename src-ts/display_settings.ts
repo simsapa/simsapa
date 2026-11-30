@@ -382,17 +382,25 @@ export function set_show_references(show_references: boolean): void {
 /**
  * The Repeat Pāli column arrangement, mirroring the server's
  * `AppData::arrange_repeat_pali` (keep the two in sync): the first Pāli
- * column anchors, translations keep their order. Off = Pāli first, once;
- * alternate = Pāli before each translation; atend = Pāli first and once more
- * as the last column. Idempotent: re-arranging an arranged list collapses
- * the repeated Pāli entries back to one anchor first.
+ * column anchors, translations keep their order, and a second Pāli edition
+ * (`/pli/cst`, `/pli/siam` beside `/pli/ms`) is placed as a translation.
+ * Off = Pāli first, once; alternate = Pāli before each translation; atend =
+ * Pāli first and once more as the last column. Idempotent: re-arranging an
+ * arranged list collapses the repeated Pāli entries back to one anchor first.
  */
 export function arrange_display_columns(
   columns: SuttaDisplayColumn[],
   repeat_pali: string,
 ): SuttaDisplayColumn[] {
   const pali = columns.find((col) => col.is_pali) || null;
-  const translations = columns.filter((col) => !col.is_pali);
+  const seen = new Set<string>(pali ? [pali.uid] : []);
+  const translations = columns.filter((col) => {
+    if (seen.has(col.uid)) {
+      return false;
+    }
+    seen.add(col.uid);
+    return true;
+  });
   if (!pali) {
     return translations;
   }
