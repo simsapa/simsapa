@@ -51,6 +51,29 @@ pub fn open_or_create_index(dir: &Path, schema: tantivy::schema::Schema, lang: &
     Ok(index)
 }
 
+/// Whether an error from `open_or_create_index()` is Tantivy's refusal to open
+/// an index with a schema other than the one it was created with.
+pub fn is_schema_mismatch(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<tantivy::TantivyError>(), Some(tantivy::TantivyError::SchemaError(_)))
+}
+
+/// `open_or_create_index()` for a build that replaces every document of the
+/// folder. An index built with other analyzers (a `th` folder naming the
+/// legacy `th_stem`, or `th_seg1_*`) cannot be opened with the new schema, so
+/// the folder is emptied and the index created again. Only for full builds:
+/// an incremental write must not lose the documents it does not rewrite.
+fn open_or_replace_index(dir: &Path, schema: tantivy::schema::Schema, lang: &str) -> Result<Index> {
+    match open_or_create_index(dir, schema.clone(), lang) {
+        Ok(index) => Ok(index),
+        Err(e) if is_schema_mismatch(&e) => {
+            info(&format!("{} was built with another schema, rebuilding it from empty", dir.display()));
+            std::fs::remove_dir_all(dir)?;
+            open_or_create_index(dir, schema, lang)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// The writer memory budget of every build step.
 const WRITER_MEMORY_BUDGET: usize = 50_000_000;
 
@@ -106,19 +129,7 @@ fn build_sutta_index_cancellable(
 
     let lang_index_dir = index_dir.join(folder);
     let schema = build_sutta_schema_for_target(lang, folder);
-    let index = match open_or_create_index(&lang_index_dir, schema.clone(), lang) {
-        Ok(index) => index,
-        // An index built with other analyzers (a `th` folder naming the
-        // legacy `th_stem`): this build replaces every document anyway, so
-        // replace the folder. Tantivy opens an existing index only with the
-        // schema it was created with.
-        Err(e) if matches!(e.downcast_ref::<tantivy::TantivyError>(), Some(tantivy::TantivyError::SchemaError(_))) => {
-            info(&format!("build_sutta_index(): {} was built with another schema, rebuilding it from empty", lang_index_dir.display()));
-            std::fs::remove_dir_all(&lang_index_dir)?;
-            open_or_create_index(&lang_index_dir, schema, lang)?
-        }
-        Err(e) => return Err(e),
-    };
+    let index = open_or_replace_index(&lang_index_dir, schema, lang)?;
 
     let mut writer: IndexWriter<TrackedDoc> = index.writer(WRITER_MEMORY_BUDGET)?;
 
@@ -247,6 +258,55 @@ pub fn build_dict_index(dict_db: &DatabaseHandle, index_dir: &Path, lang: &str) 
     build_dict_index_cancellable(dict_db, index_dir, lang, &AtomicBool::new(false), &mut no_doc_progress).map(|_| ())
 }
 
+/// `build_dict_index()` that reports `(done, total)` dictionary words while it
+/// runs, for a caller that shows progress (the startup reconcile pass).
+pub fn build_dict_index_with_progress(
+    dict_db: &DatabaseHandle,
+    index_dir: &Path,
+    lang: &str,
+    on_docs: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    build_dict_index_cancellable(dict_db, index_dir, lang, &AtomicBool::new(false), on_docs).map(|_| ())
+}
+
+/// The language folders of the dictionary index (`index/dict_words/<lang>`)
+/// whose stored schema is not the one `build_dict_schema()` gives now: built
+/// by an older version with other analyzers (a `th` folder naming `th_stem`).
+/// Documents cannot be added to such a folder (Tantivy opens an index only
+/// with its own schema); only a full rebuild of the language replaces it.
+///
+/// Reads each folder's `meta.json` only. A folder that does not open as an
+/// index is left out (logged): it is not this check's to judge.
+pub fn dict_folders_with_other_schema(index_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(index_dir) {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(lang) = path.file_name().and_then(|s| s.to_str()).map(|s| super::searcher::folder_language(s).to_string()) else {
+            continue;
+        };
+        let stored = LenientLockMmapDirectory::open(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|dir| Index::open(dir).map_err(anyhow::Error::from));
+        match stored {
+            Ok(index) => {
+                if index.schema() != build_dict_schema(&lang) {
+                    out.push(lang);
+                }
+            }
+            Err(e) => warn(&format!("dict_folders_with_other_schema: {}: {}", path.display(), e)),
+        }
+    }
+    out.sort();
+    out
+}
+
 fn build_dict_index_cancellable(
     dict_db: &DatabaseHandle,
     index_dir: &Path,
@@ -260,7 +320,7 @@ fn build_dict_index_cancellable(
 
     let lang_index_dir = index_dir.join(lang);
     let schema = build_dict_schema(lang);
-    let index = open_or_create_index(&lang_index_dir, schema, lang)?;
+    let index = open_or_replace_index(&lang_index_dir, schema, lang)?;
 
     let mut writer: IndexWriter<TrackedDoc> = index.writer(WRITER_MEMORY_BUDGET)?;
 
@@ -584,7 +644,7 @@ fn build_library_index_cancellable(
 
     let lang_index_dir = index_dir.join(lang);
     let schema = build_library_schema(lang);
-    let index = open_or_create_index(&lang_index_dir, schema, lang)?;
+    let index = open_or_replace_index(&lang_index_dir, schema, lang)?;
 
     let mut writer: IndexWriter<TrackedDoc> = index.writer(WRITER_MEMORY_BUDGET)?;
 
@@ -621,12 +681,7 @@ fn build_library_index_cancellable(
             return Ok(indexed_count);
         }
 
-        // Determine effective language: spine_item.language > book.language > "en"
-        let effective_lang = spine_item.language.as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| book.language.as_deref().filter(|s| !s.is_empty()))
-            .unwrap_or("en")
-            .to_lowercase();
+        let effective_lang = effective_library_language(spine_item.language.as_deref(), book.language.as_deref());
 
         if effective_lang != lang {
             feed.skip_row();
@@ -672,6 +727,47 @@ fn build_library_index_cancellable(
     Ok(result)
 }
 
+/// The language folder of the library index that a book chapter goes into:
+/// the chapter's own language, else the book's, else `en`, lowercased.
+pub fn effective_library_language(spine_item_language: Option<&str>, book_language: Option<&str>) -> String {
+    spine_item_language
+        .filter(|s| !s.is_empty())
+        .or_else(|| book_language.filter(|s| !s.is_empty()))
+        .unwrap_or("en")
+        .to_lowercase()
+}
+
+/// Rebuild the library index of each language in `langs`, after the user's
+/// books were restored into `appdata` (`import_user_books()`). A release
+/// upgrade brings a new `index/` folder that holds only the bundled books, and
+/// its `VERSION` is current, so nothing else would add the restored books.
+///
+/// Does nothing when `index_dir` does not exist: the app then builds every
+/// index, the restored books included. Every language is tried; the first
+/// error is returned after the others ran.
+pub fn index_restored_books(
+    appdata_db: &DatabaseHandle,
+    index_dir: &Path,
+    library_index_dir: &Path,
+    langs: &std::collections::BTreeSet<String>,
+) -> Result<()> {
+    if langs.is_empty() || !matches!(index_dir.try_exists(), Ok(true)) {
+        return Ok(());
+    }
+    let mut first_error = None;
+    for lang in langs {
+        info(&format!("index_restored_books(): rebuilding the library index for {}", lang));
+        if let Err(e) = build_library_index(appdata_db, library_index_dir, lang) {
+            error(&format!("index_restored_books(): library index for {}: {:#}", lang, e));
+            first_error.get_or_insert(e);
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 /// Get distinct effective languages across all library book spine items.
 ///
 /// Uses the fallback chain: spine_item.language > book.language > "en".
@@ -688,12 +784,7 @@ pub fn get_library_languages(appdata_db: &DatabaseHandle) -> Result<Vec<String>>
 
     let mut langs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (spine_lang, book_lang) in items {
-        let effective = spine_lang.as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| book_lang.as_deref().filter(|s| !s.is_empty()))
-            .unwrap_or("en")
-            .to_lowercase();
-        langs.insert(effective);
+        langs.insert(effective_library_language(spine_lang.as_deref(), book_lang.as_deref()));
     }
 
     Ok(langs.into_iter().collect())
@@ -1076,7 +1167,7 @@ pub fn is_index_incomplete(index_dir: &Path) -> bool {
 /// per query against fields that are not in it. `is_index_current()` reads this
 /// against the `VERSION` file and the app offers a rebuild. See
 /// `docs/fulltext-index-storage-and-file-locking.md`.
-pub const INDEX_VERSION: &str = "1.1";
+pub const INDEX_VERSION: &str = "1.2";
 
 /// Write a VERSION file to the index directory.
 pub fn write_version_file(index_dir: &Path) -> Result<()> {
@@ -1403,6 +1494,28 @@ mod tests {
     /// such tombstoned-only `source_uid`s, otherwise the startup reconcile
     /// keeps treating the deleted dictionary as an orphan and pops the indexing
     /// window on every launch.
+    /// A `th` dictionary folder built with `th_stem` is reported, a folder
+    /// with today's schema is not, and a folder that is not an index is left
+    /// out. After a full build the `th` folder is current.
+    #[test]
+    fn dict_folders_with_other_schema_finds_an_old_th_folder() {
+        use crate::search::schema::build_dict_schema_with;
+        use crate::search::tokenizer::AnalyzerSet;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let index_dir = tmp.path();
+        let legacy = AnalyzerSet { stem: "th_stem".into(), normalize: "th_normalize".into(), fold: "simple_fold".into() };
+        open_or_create_index(&index_dir.join("th"), build_dict_schema_with(&legacy), "th").unwrap();
+        open_or_create_index(&index_dir.join("en"), build_dict_schema("en"), "en").unwrap();
+        std::fs::create_dir_all(index_dir.join("not-an-index")).unwrap();
+
+        assert_eq!(dict_folders_with_other_schema(index_dir), vec!["th".to_string()]);
+        assert!(dict_folders_with_other_schema(&index_dir.join("missing")).is_empty());
+
+        open_or_replace_index(&index_dir.join("th"), build_dict_schema("th"), "th").unwrap();
+        assert!(dict_folders_with_other_schema(index_dir).is_empty());
+    }
+
     #[test]
     fn list_indexed_excludes_tombstoned_source_uids() {
         let tmp = tempfile::tempdir().expect("tempdir");

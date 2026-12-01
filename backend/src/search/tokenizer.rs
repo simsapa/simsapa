@@ -241,8 +241,7 @@ const THAI_PUNCTUATION_LETTERS: [&str; 5] = ["\u{0E2F}", "\u{0E46}", "\u{0E4F}",
 ///   `simple_fold`
 /// - every other folder: `{lang}_stem`, `{lang}_normalize`, `simple_fold`
 ///
-/// Only the sutta schema reads this: the dictionary and library schemas keep
-/// `{lang}_*`, so the indexes users build in the app are unchanged.
+/// The dictionary and library schemas use `analyzer_set_for_dict_or_library()`.
 pub fn analyzer_set_for_target(language: &str, folder: &str) -> AnalyzerSet {
     let bundle = crate::sutta_bundles::parse_index_folder_name(folder).and_then(|(_, b)| b);
     match (language, bundle) {
@@ -254,6 +253,25 @@ pub fn analyzer_set_for_target(language: &str, folder: &str) -> AnalyzerSet {
         ("pli", Some("thai_tipitaka")) => AnalyzerSet {
             stem: PLI_THAI2_STEM.to_string(),
             normalize: PLI_THAI2_NORMALIZE.to_string(),
+            fold: "simple_fold".to_string(),
+        },
+        _ => AnalyzerSet {
+            stem: format!("{language}_stem"),
+            normalize: format!("{language}_normalize"),
+            fold: "simple_fold".to_string(),
+        },
+    }
+}
+
+/// The analyzers of a dictionary or library index's `content` and
+/// `content_exact` fields (`build_dict_schema()`, `build_library_schema()`):
+/// `th_seg2_*` for `th`, `{lang}_stem` / `{lang}_normalize` otherwise. Their
+/// other text fields stay `simple_fold`, so `fold` is always `simple_fold`.
+pub fn analyzer_set_for_dict_or_library(language: &str) -> AnalyzerSet {
+    match language {
+        "th" => AnalyzerSet {
+            stem: TH_SEG2_STEM.to_string(),
+            normalize: TH_SEG2_NORMALIZE.to_string(),
             fold: "simple_fold".to_string(),
         },
         _ => AnalyzerSet {
@@ -606,6 +624,15 @@ mod tests {
         let pli = analyzer_set_for_target("pli", "pli");
         assert_eq!((pli.stem.as_str(), pli.normalize.as_str(), pli.fold.as_str()), ("pli_stem", "pli_normalize", "simple_fold"));
         assert_eq!(analyzer_set_for_target("en", "en").stem, "en_stem");
+    }
+
+    #[test]
+    fn test_analyzer_set_for_dict_or_library() {
+        let th = analyzer_set_for_dict_or_library("th");
+        assert_eq!((th.stem.as_str(), th.normalize.as_str(), th.fold.as_str()), (TH_SEG2_STEM, TH_SEG2_NORMALIZE, "simple_fold"));
+        let en = analyzer_set_for_dict_or_library("en");
+        assert_eq!((en.stem.as_str(), en.normalize.as_str(), en.fold.as_str()), ("en_stem", "en_normalize", "simple_fold"));
+        assert_eq!(analyzer_set_for_dict_or_library("pli").stem, "pli_stem");
     }
 
     #[test]

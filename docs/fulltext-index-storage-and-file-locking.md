@@ -348,6 +348,30 @@ from the `pali_edition_twins` table) is such a schema change; it came with
 the Pāli edition filter and logs it once, instead of failing the query. See
 [text-processing-for-contains-match-and-fulltext-match-search.md](./text-processing-for-contains-match-and-fulltext-match-search.md).
 
+`INDEX_VERSION` `1.2` came with the Thai dictionary and library analyzers: a
+`th` dictionary or library index uses `th_seg2_stem` / `th_seg2_normalize` for
+`content` / `content_exact` (`analyzer_set_for_dict_or_library()`), where `1.1`
+built it with `th_stem` / `th_normalize`. The sutta folders `th`,
+`th.thai_tipitaka` and `pli.thai_tipitaka` come with the database download.
+
+The write paths do open with `open_or_create`, so they still meet the
+`SchemaError` of a folder that an older version built, also when the user
+declined the rebuild:
+
+- **A full build** of a sutta, dictionary or library language folder empties
+  the folder and builds it again (`open_or_replace_index()`): it replaces every
+  document anyway.
+- **The dictionary appends** (the startup reconcile pass indexing a new user
+  dictionary) cannot do that: the folder holds the other dictionaries of the
+  language. So the reconcile pass first looks for dictionary folders whose
+  stored schema differs from `build_dict_schema()`
+  (`dict_folders_with_other_schema()`, which reads `meta.json` only), and
+  `reconcile_needed()` counts one as work, so the progress window opens. Each
+  such folder is rebuilt in full from `dictionaries.sqlite3`, which holds the
+  shipped and the user-imported dictionaries of the language ("Rebuilding the
+  th dictionary index: n/m words"); for `pli` the DPD bold definitions are
+  appended again.
+
 ## 9. Benchmark — the wrapper costs nothing on a normal filesystem
 
 `backend/tests/test_lenient_directory_benchmark.rs`.

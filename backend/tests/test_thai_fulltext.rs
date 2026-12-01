@@ -401,3 +401,198 @@ fn building_over_an_old_th_index_replaces_it(old_set: &AnalyzerSet) {
     let index = tantivy::Index::open_in_dir(index_dir.join("th")).unwrap();
     assert_eq!(field_tokenizer_name(&index, "content").as_deref(), Some("th_seg2_stem"), "{}", old_set.stem);
 }
+
+/// Write one `(uid, content)` record into a dictionary index folder.
+fn write_dict_index(dir: &Path, schema: Schema, uid: &str, content: &str) {
+    let index = open_or_create_index(dir, schema, "th").expect("index");
+    let s = index.schema();
+    let f = |name: &str| s.get_field(name).unwrap();
+    let mut writer: tantivy::IndexWriter = index.writer(15_000_000).expect("writer");
+    writer
+        .add_document(doc!(
+            f("uid") => uid,
+            f("uid_rev") => uid.chars().rev().collect::<String>(),
+            f("word") => "",
+            f("synonyms") => "",
+            f("language") => "th",
+            f("source_uid") => "old",
+            f("nikaya_group_path") => "",
+            f("content") => content,
+            f("content_exact") => content,
+            f("is_bold_definition") => false,
+        ))
+        .expect("add");
+    writer.commit().expect("commit");
+}
+
+/// Write one `(spine_item_uid, content)` record into a library index folder.
+fn write_library_index(dir: &Path, schema: Schema, uid: &str, content: &str) {
+    let index = open_or_create_index(dir, schema, "th").expect("index");
+    let s = index.schema();
+    let f = |name: &str| s.get_field(name).unwrap();
+    let mut writer: tantivy::IndexWriter = index.writer(15_000_000).expect("writer");
+    writer
+        .add_document(doc!(
+            f("spine_item_uid") => uid,
+            f("spine_item_uid_rev") => uid.chars().rev().collect::<String>(),
+            f("book_uid") => "old",
+            f("book_title") => "",
+            f("author") => "",
+            f("title") => "",
+            f("language") => "th",
+            f("content") => content,
+            f("content_exact") => content,
+        ))
+        .expect("add");
+    writer.commit().expect("commit");
+}
+
+/// A Thai phrase typed without spaces, a word inside a compound, and the
+/// record the old index held (which the rebuild removes).
+fn assert_thai_queries(found: impl Fn(&str) -> Vec<String>, expected_uid: &str, what: &str) {
+    assert_eq!(found("ได้สดับ"), vec![expected_uid.to_string()], "{what}: phrase");
+    assert_eq!(found("สติ"), vec![expected_uid.to_string()], "{what}: compound part");
+    assert!(found("เก่า").is_empty(), "{what}: the old index's record is gone");
+}
+
+const THAI_DOC_TEXT: &str = "ข้าพเจ้าได้สดับมาอย่างนี้ ภิกษุเป็นผู้มีสติ";
+
+/// A `th` dictionary folder built with the legacy `th_stem` is replaced by a
+/// full build, which uses `th_seg2_*`; a Thai phrase query then finds the
+/// definition.
+#[test]
+fn test_a_thai_dictionary_index_is_rebuilt_with_th_seg2() {
+    use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
+    use simsapa_backend::search::schema::build_dict_schema_with;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("dictionaries.sqlite3");
+    let mut conn = SqliteConnection::establish(db_path.to_str().unwrap()).unwrap();
+    conn.run_pending_migrations(simsapa_backend::db::DICTIONARIES_MIGRATIONS).unwrap();
+    diesel::sql_query(
+        "INSERT INTO dictionaries (id, label, title, dict_type, is_user_imported, language) \
+         VALUES (1, 'dummy-th', 'Dummy', 'stardict', 1, 'th')",
+    )
+    .execute(&mut conn)
+    .unwrap();
+    diesel::sql_query(format!(
+        "INSERT INTO dict_words (id, dictionary_id, dict_label, uid, word, word_ascii, language, definition_plain) \
+         VALUES (1, 1, 'dummy-th', 'สดับ/dummy-th', 'สดับ', 'sdab', 'th', '{THAI_DOC_TEXT}')"
+    ))
+    .execute(&mut conn)
+    .unwrap();
+    drop(conn);
+
+    let index_dir = tmp.path().join("dict_words");
+    write_dict_index(&index_dir.join("th"), build_dict_schema_with(&legacy_th_set()), "old/dummy", "เก่า");
+
+    let db = simsapa_backend::db::DatabaseHandle::new(db_path.to_str().unwrap()).unwrap();
+    simsapa_backend::search::indexer::build_dict_index(&db, &index_dir, "th").expect("build");
+
+    let index = tantivy::Index::open_in_dir(index_dir.join("th")).unwrap();
+    assert_eq!(field_tokenizer_name(&index, "content").as_deref(), Some("th_seg2_stem"));
+    assert_eq!(field_tokenizer_name(&index, "content_exact").as_deref(), Some("th_seg2_normalize"));
+    assert_eq!(field_tokenizer_name(&index, "word").as_deref(), Some("simple_fold"));
+    drop(index);
+
+    let searcher = FulltextSearcher::open_from_dirs(&tmp.path().join("no-suttas"), &index_dir, None).expect("open");
+    let found = |q: &str| {
+        let (_, results) = searcher.search_dict_words_with_count(q, &lang_filter("th"), 20, 0).expect("search");
+        results.into_iter().map(|r| r.uid).collect::<Vec<_>>()
+    };
+    assert_thai_queries(found, "สดับ/dummy-th", "dictionary");
+}
+
+/// The same for a `th` library folder: a Thai EPUB's chapters.
+#[test]
+fn test_a_thai_library_index_is_rebuilt_with_th_seg2() {
+    use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
+    use simsapa_backend::search::schema::build_library_schema_with;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("appdata.sqlite3");
+    let mut conn = SqliteConnection::establish(db_path.to_str().unwrap()).unwrap();
+    conn.run_pending_migrations(simsapa_backend::db::APPDATA_MIGRATIONS).unwrap();
+    diesel::sql_query(
+        "INSERT INTO books (id, uid, document_type, title, author, language) \
+         VALUES (1, 'dummy-th-book', 'epub', 'หนังสือ', 'ผู้แต่ง', 'th')",
+    )
+    .execute(&mut conn)
+    .unwrap();
+    diesel::sql_query(format!(
+        "INSERT INTO book_spine_items (id, book_id, book_uid, spine_item_uid, spine_index, resource_path, title, content_plain) \
+         VALUES (1, 1, 'dummy-th-book', 'dummy-th-book.0', 0, 'ch0.xhtml', 'บทที่หนึ่ง', '{THAI_DOC_TEXT}')"
+    ))
+    .execute(&mut conn)
+    .unwrap();
+    drop(conn);
+
+    let index_dir = tmp.path().join("library");
+    write_library_index(&index_dir.join("th"), build_library_schema_with(&legacy_th_set()), "old.0", "เก่า");
+
+    let db = simsapa_backend::db::DatabaseHandle::new(db_path.to_str().unwrap()).unwrap();
+    simsapa_backend::search::indexer::build_library_index(&db, &index_dir, "th").expect("build");
+
+    let index = tantivy::Index::open_in_dir(index_dir.join("th")).unwrap();
+    assert_eq!(field_tokenizer_name(&index, "content").as_deref(), Some("th_seg2_stem"));
+    assert_eq!(field_tokenizer_name(&index, "content_exact").as_deref(), Some("th_seg2_normalize"));
+    assert_eq!(field_tokenizer_name(&index, "title").as_deref(), Some("simple_fold"));
+    drop(index);
+
+    let searcher = FulltextSearcher::open_from_dirs(&tmp.path().join("no-suttas"), &tmp.path().join("no-dict"), Some(&index_dir)).expect("open");
+    let found = |q: &str| {
+        let (_, results) = searcher.search_library_with_count(q, &lang_filter("th"), 20, 0).expect("search");
+        results.into_iter().map(|r| r.uid).collect::<Vec<_>>()
+    };
+    assert_thai_queries(found, "dummy-th-book.0", "library");
+}
+
+/// After a release upgrade the restored books are added to the library index
+/// of their language (`index_restored_books()`); the chapter language rule is
+/// `effective_library_language()`. Without an `index/` folder nothing is
+/// written: the app builds every index then.
+#[test]
+fn test_restored_books_are_added_to_the_library_index() {
+    use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
+    use simsapa_backend::search::indexer::{effective_library_language, index_restored_books};
+
+    assert_eq!(effective_library_language(Some("TH"), Some("en")), "th");
+    assert_eq!(effective_library_language(Some(""), Some("th")), "th");
+    assert_eq!(effective_library_language(None, None), "en");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("appdata.sqlite3");
+    let mut conn = SqliteConnection::establish(db_path.to_str().unwrap()).unwrap();
+    conn.run_pending_migrations(simsapa_backend::db::APPDATA_MIGRATIONS).unwrap();
+    diesel::sql_query(
+        "INSERT INTO books (id, uid, document_type, title, author, language) \
+         VALUES (1, 'dummy-th-book', 'epub', 'หนังสือ', 'ผู้แต่ง', 'th')",
+    )
+    .execute(&mut conn)
+    .unwrap();
+    diesel::sql_query(format!(
+        "INSERT INTO book_spine_items (id, book_id, book_uid, spine_item_uid, spine_index, resource_path, title, content_plain) \
+         VALUES (1, 1, 'dummy-th-book', 'dummy-th-book.0', 0, 'ch0.xhtml', 'บทที่หนึ่ง', '{THAI_DOC_TEXT}')"
+    ))
+    .execute(&mut conn)
+    .unwrap();
+    drop(conn);
+    let db = simsapa_backend::db::DatabaseHandle::new(db_path.to_str().unwrap()).unwrap();
+    let langs: std::collections::BTreeSet<String> = ["th".to_string()].into();
+
+    // No index folder: nothing is created.
+    let index_dir = tmp.path().join("index");
+    let library_dir = index_dir.join("library");
+    index_restored_books(&db, &index_dir, &library_dir, &langs).expect("no index");
+    assert!(!index_dir.exists());
+
+    // The upgrade's index folder, without a `th` library folder.
+    std::fs::create_dir_all(&library_dir).unwrap();
+    index_restored_books(&db, &index_dir, &library_dir, &langs).expect("index");
+    let searcher = FulltextSearcher::open_from_dirs(&tmp.path().join("no-suttas"), &tmp.path().join("no-dict"), Some(&library_dir)).expect("open");
+    let (_, results) = searcher.search_library_with_count("ได้สดับ", &lang_filter("th"), 20, 0).expect("search");
+    assert_eq!(results.into_iter().map(|r| r.uid).collect::<Vec<_>>(), vec!["dummy-th-book.0"]);
+}

@@ -25,7 +25,8 @@ use crate::logger::info;
 use crate::search::indexer;
 
 /// The language of the DPD documents in the dictionary index.
-const DPD_INDEX_LANG: &str = "pli";
+/// The dict index language folder that holds DPD and its bold definitions.
+pub const DPD_INDEX_LANG: &str = "pli";
 
 fn handle_for(path: &std::path::Path) -> Result<DatabaseHandle> {
     let abs = crate::normalize_path_for_sqlite(path.to_path_buf());

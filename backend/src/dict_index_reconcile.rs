@@ -7,6 +7,13 @@
 //!      the progress window: restoring 100k+ words takes long enough to look
 //!      like the app is not starting. Every row it restores has
 //!      `indexed_at = NULL`, so step 2 then indexes it.
+//!   0b. Rebuild every language folder of the dict index that was built with
+//!      another schema (an older version's analyzers: a `th` folder naming
+//!      `th_stem`). Nothing can be added to such a folder, so without this
+//!      step a new dictionary of that language would never be indexed. The
+//!      full build reads every dictionary of the language from
+//!      `dictionaries.sqlite3`, shipped and user-imported, so nothing is lost;
+//!      for `pli` the DPD bold definitions are appended again.
 //!   1. Drop orphan entries from the Tantivy dict index (any `source_uid`
 //!      term that no longer corresponds to a current `dictionaries.label`).
 //!   2. For each user-imported dictionary with `indexed_at IS NULL`:
@@ -35,7 +42,10 @@ use crate::get_app_data;
 use crate::get_app_globals;
 use crate::logger::{error, info, warn};
 use crate::search::indexer::{
+    append_bold_definitions_to_dict_index,
+    build_dict_index_with_progress,
     delete_from_dict_index_by_source_uid,
+    dict_folders_with_other_schema,
     index_dict_words_into_dict_index,
     list_indexed_source_uids_in_dict_index,
 };
@@ -45,6 +55,9 @@ pub enum ReconcileProgress {
     /// Restoring the user-imported dictionaries snapshot. `total = 0` while
     /// the snapshot is being read.
     RestoringDictionaries { done: usize, total: usize },
+    /// Rebuilding a language folder of the dict index that was built with
+    /// another schema. `total = 0` before the words are counted.
+    RebuildingLanguage { lang: String, done: usize, total: usize },
     DroppingOrphans { done: usize, total: usize, label: Option<String> },
     IndexingDictionary {
         label: String,
@@ -77,6 +90,11 @@ pub fn reconcile_needed() -> bool {
 
     // A snapshot waiting to be restored?
     if user_dictionaries_snapshot_pending() {
+        return true;
+    }
+
+    // A language folder built with another schema?
+    if !dict_folders_with_other_schema(&get_app_globals().paths.dict_words_index_dir).is_empty() {
         return true;
     }
 
@@ -137,6 +155,9 @@ where
         }) {
         error(&format!("reconcile: restoring user dictionaries failed: {:#}", e));
     }
+
+    // Phase 0b: rebuild the language folders built with another schema.
+    rebuild_folders_with_other_schema(index_dir, &on_progress);
 
     // Phase 1: orphan cleanup.
     let indexed_uids = list_indexed_source_uids_in_dict_index(index_dir)
@@ -237,6 +258,45 @@ where
 
     on_progress(ReconcileProgress::Done);
     Ok(())
+}
+
+/// Rebuild each language folder of the dict index that was built with another
+/// schema (phase 0b of the pass). A failure is logged and the pass goes on:
+/// the folder keeps searching with its old analyzers.
+fn rebuild_folders_with_other_schema<F>(index_dir: &std::path::Path, on_progress: &F)
+where
+    F: Fn(ReconcileProgress),
+{
+    let app_data = get_app_data();
+    for lang in dict_folders_with_other_schema(index_dir) {
+        info(&format!("reconcile: the {} dictionary index was built with another schema, rebuilding it", lang));
+        on_progress(ReconcileProgress::RebuildingLanguage { lang: lang.clone(), done: 0, total: 0 });
+        let mut on_docs = |done: u64, total: u64| {
+            on_progress(ReconcileProgress::RebuildingLanguage { lang: lang.clone(), done: done as usize, total: total as usize });
+        };
+        if let Err(e) = build_dict_index_with_progress(&app_data.dbm.dictionaries, index_dir, &lang, &mut on_docs) {
+            warn(&format!("reconcile: rebuilding the {} dictionary index failed: {:#}", lang, e));
+            continue;
+        }
+        if lang == crate::dpd_upgrade::reindex::DPD_INDEX_LANG
+            && let Err(e) = append_bold_definitions_to_dict_index(&app_data.dbm.dpd, index_dir, &lang)
+        {
+            warn(&format!("reconcile: the bold definitions of the rebuilt {} index failed: {:#}", lang, e));
+        }
+        // The full build read every dictionary of the language, the ones still
+        // waiting for phase 2 too: mark those indexed rather than index them twice.
+        match app_data.dbm.dictionaries.list_dictionaries_needing_index() {
+            Ok(pending) => {
+                for dict in pending.iter().filter(|d| d.language.as_deref() == Some(lang.as_str())) {
+                    if let Err(e) = app_data.dbm.dictionaries.set_indexed_at(dict.id, Utc::now().naive_utc()) {
+                        warn(&format!("reconcile: set_indexed_at({}) failed: {}", dict.id, e));
+                    }
+                }
+            }
+            Err(e) => warn(&format!("reconcile: list_dictionaries_needing_index failed: {:#}", e)),
+        }
+        info(&format!("reconcile: rebuilt the {} dictionary index", lang));
+    }
 }
 
 /// Set of every `source_uid` term that is legitimately present in the dict

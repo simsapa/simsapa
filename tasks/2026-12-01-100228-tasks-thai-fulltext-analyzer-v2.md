@@ -42,6 +42,15 @@ the two versions.
 - `backend/src/search/thai_segmenter.rs` (task 6.0) - `split_compound_recursive()`, `th_seg2_split_rule()`, `th_seg2_content_ranges()`, `th_seg2_exact_ranges()`, `ThaiSeg2ContentTokenizer`, `ThaiSeg2ExactTokenizer`; `SplitRule::never_split` removed. Tests for the rule, the ranges and the original-text offsets.
 - `backend/src/search/siam_rath_terms.rs` (task 6.0) - Only candidate E is left, as `pali_thai_term()`; `pali_thai_exact_token()`, `siam_rath_word_runs()`, `PaliThai2ContentTokenizer`, `PaliThai2ExactTokenizer` (a dropped run leaves a position hole, as `ฯ` did in v1).
 - `backend/src/search/thai_fold.rs` (task 6.2) - `test_thai_pua_fold_table_is_pinned`.
+- `backend/src/search/tokenizer.rs` (task 7.0) - `analyzer_set_for_dict_or_library()` (`th_seg2_*` for `th`, `{lang}_*` otherwise) and its test.
+- `backend/src/dict_index_reconcile.rs` (task 7.3) - Phase 0b rebuilds dict folders built with another schema; `ReconcileProgress::RebuildingLanguage`; `reconcile_needed()` counts such a folder.
+- `bridges/src/dictionary_manager.rs`, `backend_cli/src/startup.rs` (task 7.3) - Progress text for `RebuildingLanguage`.
+- `backend/src/dpd_upgrade/reindex.rs` (task 7.3) - `DPD_INDEX_LANG` is `pub` (the reconcile rebuild of `pli` appends the bold definitions).
+- `docs/fulltext-index-storage-and-file-locking.md` (task 7.0) - `INDEX_VERSION` 1.2 and what changed with it; how full builds and the reconcile pass handle a folder built with another schema.
+- `backend/src/app_data.rs` (task 7.4a) - `import_user_books()` returns the restored books' library languages; `import_user_data_from_assets()` indexes them.
+- `PROJECT_MAP.md` (task 7.4a) - The upgrade import step names the library index rebuild.
+- `backend/src/storage_diagnostics.rs` (task 7.0) - Test: the wrapper-open probe reads a `th_seg2` dictionary and library index; a comment names `th_seg2_stem`.
+- `backend/tests/test_thai_fulltext.rs` (task 7.0) - A `th` dictionary and a `th` library folder built with `th_stem` are replaced by the full build with `th_seg2_*`; a Thai phrase and a compound part find the record.
 - `backend/src/search/tokenizer.rs` (task 6.0) - `TH_SEG2_*`, `PLI_THAI2_*` registered on every index; `analyzer_set_for_target()` returns them; tests through the registered names.
 - `backend/tests/test_thai_fulltext.rs` (task 6.0) - v2 folder analyzers; compound parts, folds and phinthu through a real index; Siam Rath stemming, phinthu and Roman queries; whole word ranked above a compound part; snippet offsets after `ํา` / Thai digits; v1 indexes still search; a `th_stem` or `th_seg1` folder is replaced by the v2 build.
 - `backend/src/helpers.rs` (task 6.9) - `test_normalize_fulltext_query_passes_thai_through`.
@@ -49,8 +58,8 @@ the two versions.
 - `backend/src/search/phrase_highlight.rs`, `backend/src/search/searcher.rs` (task 6.0) - Comments name the v2 analyzers.
 - `PROJECT_MAP.md` (task 6.0) - The Thai analyzers entry describes v2.
 - `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
-- `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
-- `backend/src/search/indexer.rs` - `open_or_create_index()`, the "built with another schema, rebuild from empty" path of `build_sutta_index_cancellable()` (to repeat for dictionary and library indexes, including the incremental dictionary import paths), `INDEX_VERSION` (FR-7.4).
+- `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4). Task 7.0: the dict and library builders take `analyzer_set_for_dict_or_library()`, through new `build_dict_schema_with()` / `build_library_schema_with()` (tests build a `th_stem` folder with them).
+- `backend/src/search/indexer.rs` - `open_or_create_index()`, `INDEX_VERSION` (FR-7.4). Task 7.4a: `effective_library_language()`, `index_restored_books()`. Task 7.3: `build_dict_index_with_progress()`, `dict_folders_with_other_schema()`. `INDEX_VERSION` 1.2. Task 7.0: `is_schema_mismatch()` and `open_or_replace_index()` (empty a folder built with another schema, then build); used by the full sutta, dictionary and library builds.
 - `backend/src/search/searcher.rs` - `field_tokenizer_name()`, `debug_query()` (FR-8), the snippet ranges; the dual-field query (`content` Must, `content_exact` Should ×2) that FR-1.3 relies on.
 - `backend/src/search/phrase_highlight.rs` - **New** (task B). Query patterns (a whole phrase, not single terms) and their ranges in a text, for the snippet and all-snippets highlights.
 - `backend/src/search/searcher.rs` (task B) - `render_snippet()`, `expand_doc_occurrences()`, `enumerate_match_ranges()` (replaced), `search_indexes()` (patterns built once per folder per page).
@@ -346,7 +355,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 6.9 Check `normalize_fulltext_query()` on Thai input: it must pass every Thai character through unchanged (add a test with `ปฏิจฺจ`, `ํ`, `ฯ`, Thai digits).
   - [x] 6.10 `cd backend && cargo test` (capped, debug info off) and `cd api && cargo test` pass.
 
-- [ ] 7.0 Thai dictionary and library indexes on v2; `INDEX_VERSION` (FR-4, FR-7.4)
+- [x] 7.0 Thai dictionary and library indexes on v2; `INDEX_VERSION` (FR-4, FR-7.4)
 
   **Spec:**
   - `build_dict_schema(lang)` and `build_library_schema(lang)` take an analyzer set like the sutta schema: a new `analyzer_set_for_dict_or_library(lang)` returning v2 for `th` and `{lang}_stem` / `{lang}_normalize` otherwise. Only `content` / `content_exact` change; `word`, `synonyms`, `title`, `book_title`, `author` stay `simple_fold` (FR-4.4).
@@ -357,14 +366,18 @@ Update the file after completing each sub-task, not just after completing an ent
   - Bump `INDEX_VERSION` (`"1.1"` → `"1.2"`) in the same commit as the schema change, after asking the maintainer.
   - Depends on: 6.0.
 
-  - [ ] 7.1 Write `analyzer_set_for_dict_or_library()` and use it in both schema builders.
-  - [ ] 7.2 Add the schema-mismatch handling to the full-build paths (dictionary, library), with tests that build a `th` index with `th_stem`, then rebuild, and assert the new field analyzers via `field_tokenizer_name()`.
-  - [ ] 7.3 Read the reconciliation pass and the import paths that call the incremental functions; agree with the maintainer on the mismatch behaviour; implement it with a test.
-  - [ ] 7.4 Test that a Thai phrase query finds a document in a `th` dictionary index and in a `th` library index (in-memory or temp-dir indexes; no dist writes).
-  - [ ] 7.4a Check, without changing it, whether books restored by `import_user_books()` after an upgrade get a library index (no `build_library_index()` call was found on that path). If they do not, report it to the maintainer as a separate, pre-existing issue.
-  - [ ] 7.5 Check `storage_diagnostics.rs` (opens indexes, registers tokenizers) still reports correctly for a v2 index.
-  - [ ] 7.6 Bump `INDEX_VERSION`; update `docs/fulltext-index-storage-and-file-locking.md` (which version came with which schema change).
-  - [ ] 7.7 `cd backend && cargo test`, `cd backend_cli && cargo test` pass.
+  - [x] 7.1 Write `analyzer_set_for_dict_or_library()` and use it in both schema builders.
+  - [x] 7.2 Add the schema-mismatch handling to the full-build paths (dictionary, library), with tests that build a `th` index with `th_stem`, then rebuild, and assert the new field analyzers via `field_tokenizer_name()`.
+  - [x] 7.3 Read the reconciliation pass and the import paths that call the incremental functions; agree with the maintainer on the mismatch behaviour; implement it with a test.
+    - **Decided (maintainer, 2026-12-01): rebuild the language, with progress shown.** The incremental append that fails is the reconcile pass's `index_dict_words_into_dict_index()` (a new user dictionary); the DPD append/delete paths touch only `pli`, whose schema does not change. The pass now starts (after the snapshot restore) with phase 0b: `dict_folders_with_other_schema()` (reads `meta.json` only) lists the folders whose stored schema differs from `build_dict_schema()`; each is rebuilt in full from `dictionaries.sqlite3` (`build_dict_index_with_progress()`, shipped and user dictionaries of the language), for `pli` the bold definitions are appended again, and the pending dictionaries of that language are marked indexed (the build read them). `reconcile_needed()` counts such a folder as work, so the progress window opens; its new stage `RebuildingLanguage` shows "Rebuilding the th dictionary index: n/m words" (CLI: the spinner). Test `dict_folders_with_other_schema_finds_an_old_th_folder`; the rebuild itself is `test_a_thai_dictionary_index_is_rebuilt_with_th_seg2`.
+  - [x] 7.4 Test that a Thai phrase query finds a document in a `th` dictionary index and in a `th` library index (in-memory or temp-dir indexes; no dist writes).
+  - [x] 7.4a Check, without changing it, whether books restored by `import_user_books()` after an upgrade get a library index (no `build_library_index()` call was found on that path). If they do not, report it to the maintainer as a separate, pre-existing issue.
+    - **They do not (pre-existing, reported 2026-12-01).** `import_user_data_from_assets()` → `import_user_books()` copies the rows into `books` / `book_spine_items` and indexes nothing. The upgrade's new `index/` folder holds only the bootstrap's books (`library/en`) and a current `VERSION`, so no rebuild is offered either: a restored book is missing from Fulltext until the user rebuilds the index, or imports, edits or deletes a book of the same language (those call `build_library_index()` for it).
+    - **Fixed (maintainer asked, 2026-12-01).** `import_user_books()` returns the library languages of the books it inserted (`effective_library_language()`, now shared with the library build and `get_library_languages()`); `import_user_data_from_assets()` passes them to `index_restored_books()`, which rebuilds each language's library index when `index/` exists, and reopens the searcher only if one is open. Test `test_restored_books_are_added_to_the_library_index`.
+  - [x] 7.5 Check `storage_diagnostics.rs` (opens indexes, registers tokenizers) still reports correctly for a v2 index. Yes: it opens with the stored schema and `register_tokenizers()` registers every versioned name; test `the_wrapper_open_reads_a_th_seg2_dictionary_and_library_index`.
+  - [x] 7.6 Bump `INDEX_VERSION` (`1.1` → `1.2`, maintainer agreed 2026-12-01); update `docs/fulltext-index-storage-and-file-locking.md` (which version came with which schema change).
+  - [x] 7.7 `cd backend && cargo test`, `cd backend_cli && cargo test` pass.
+    - Run 2026-12-01 (capped, debug info off): `backend` 1 902 passed, 5 failed, 32 ignored; `backend_cli` 231 passed; `make build -B` builds. The 5 failures need the Thai bundle's records in the dist `appdata.sqlite3`, which the new bootstrap ships only in `suttas_bundle_thai_tipitaka.sqlite3`: `test_bare_reference_follows_the_preference` (`uid:mn1/pli/siam` returns a broad `mn1` list when the record is absent), `contains_match_finds_thai_and_siam_rath_records`, and the three `test_thai_pali_romanize_display` tests ("fixture record"). Not caused by 7.0.
 
 - [ ] 8.0 Debug report (FR-8)
 

@@ -3716,10 +3716,28 @@ impl AppData {
             // Continue with other imports even if settings fail
         }
 
-        // Import user books from appdata.sqlite3
-        if let Err(e) = self.import_user_books(&import_dir) {
-            error(&format!("Failed to import user books: {}", e));
-            // Continue with cleanup even if books import fails
+        // Import user books from appdata.sqlite3, then add them to the
+        // library index: the upgrade's new index holds only the bundled books.
+        match self.import_user_books(&import_dir) {
+            Ok(langs) => {
+                if let Err(e) = crate::search::indexer::index_restored_books(
+                    &self.dbm.appdata,
+                    &globals.paths.index_dir,
+                    &globals.paths.library_index_dir,
+                    &langs,
+                ) {
+                    error(&format!("Failed to index the restored user books: {:#}", e));
+                }
+                // At startup no searcher is open yet; reopen one only if
+                // something opened it before this ran.
+                if !langs.is_empty() && crate::with_fulltext_searcher(|_| ()).is_some() {
+                    crate::reinit_fulltext_searcher();
+                }
+            }
+            Err(e) => {
+                error(&format!("Failed to import user books: {}", e));
+                // Continue with cleanup even if books import fails
+            }
         }
 
         // Import user bookmarks
@@ -3832,7 +3850,10 @@ impl AppData {
     /// Import user books from the export database.
     ///
     /// Reads books from the import-me/appdata-books.sqlite3 and inserts them into the new database.
-    fn import_user_books(&self, import_dir: &Path) -> Result<()> {
+    /// Restore the user's books from `import-me/appdata-books.sqlite3`.
+    /// Returns the library index languages of the books it inserted (books
+    /// already present are skipped and not counted).
+    fn import_user_books(&self, import_dir: &Path) -> Result<std::collections::BTreeSet<String>> {
         use crate::db::appdata_schema::{books, book_spine_items, book_resources};
         use diesel::sqlite::SqliteConnection;
 
@@ -3840,7 +3861,7 @@ impl AppData {
 
         if !import_db_path.exists() {
             info("No appdata-books.sqlite3 found in import-me folder");
-            return Ok(());
+            return Ok(Default::default());
         }
 
         info(&format!("Importing user books from {}", import_db_path.display()));
@@ -3860,7 +3881,7 @@ impl AppData {
 
         if import_books.is_empty() {
             info("No books to import from appdata-books.sqlite3");
-            return Ok(());
+            return Ok(Default::default());
         }
 
         info(&format!("Found {} books to import", import_books.len()));
@@ -3868,6 +3889,8 @@ impl AppData {
         // Get connection to the current appdata database
         let db_conn = &mut self.dbm.appdata.get_conn()
             .context("Failed to get appdata connection")?;
+
+        let mut restored_langs = std::collections::BTreeSet::new();
 
         // Import each book with its related data
         for book in &import_books {
@@ -3917,6 +3940,10 @@ impl AppData {
                 .with_context(|| format!("Failed to load spine items for book: {}", book.uid))?;
 
             for spine_item in &spine_items {
+                restored_langs.insert(crate::search::indexer::effective_library_language(
+                    spine_item.language.as_deref(),
+                    book.language.as_deref(),
+                ));
                 let new_spine_item = NewBookSpineItem {
                     book_id: new_book_id,
                     book_uid: &spine_item.book_uid,
@@ -3961,7 +3988,7 @@ impl AppData {
         }
 
         info(&format!("Successfully imported {} user books", import_books.len()));
-        Ok(())
+        Ok(restored_langs)
     }
 
     /// Export user bookmarks to a SQLite database in the import-me folder.

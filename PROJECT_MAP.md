@@ -797,6 +797,7 @@ When the user triggers a database upgrade:
    - `backend/src/app_data.rs` - `import_user_data_from_assets()`
      - Imports app settings from `import-me/app_settings.json`
      - Imports user books, bookmarks, and chanting data from the per-table files
+     - Rebuilds the library index of each restored book's language (`indexer::index_restored_books()`): the upgrade's new `index/` holds only the bundled books and a current `VERSION`, so nothing else would add them. Skipped when `index/` is absent (the app then builds every index)
      - Cleans up the `import-me/` folder, keeping `user_dictionaries.sqlite3`
    - The user-imported dictionaries snapshot is restored afterwards by the startup
      reconcile (`dict_index_reconcile::reconcile_dict_indexes` →
