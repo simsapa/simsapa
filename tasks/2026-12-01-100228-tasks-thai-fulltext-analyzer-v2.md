@@ -32,6 +32,8 @@ the two versions.
 - `PROJECT_MAP.md` (task 2.0) - `thai_fold.rs` listed.
 - `backend/src/search/thai_segmenter.rs` (task 3.0) - `is_thai_script_pali_word()`, `SplitRule` (`min_part_chars`, `never_split`; `SplitRule::PLAIN`), `split_compound()` (fewest dictionary words, the whole token never a tiling, no part starts with a combining mark, ties by the longest first part), `SEG1_WORD_SET` (a `HashSet` of the `th_seg1` lists, no second trie). Not called yet.
 - `backend/src/search/thai_fold.rs` (task 3.0) - `is_thai_combining_mark()` shared with the segmenter (`pub(crate)`).
+- `backend/src/search/siam_rath_terms.rs` - **New** (task 4.0). The S-2 candidates `pali_thai_token_a/b/c/d()` and `skeleton_fold()`; Latin-letter tokens and punctuation-only tokens give `None`. Task 6.1 keeps only the chosen one. Unit tests in the same file.
+- `backend/src/search/mod.rs` (task 4.0) - Declares `siam_rath_terms`.
 - `backend/src/search/thai_words/` - The pinned word lists and their README. A never-split list (if S-1 keeps one) goes here, pinned the same way.
 - `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
 - `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
@@ -195,7 +197,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 3.3 Test that `split_compound()` of a token gives the same parts whether the token is alone or was cut out of a sentence by newmm (context independence, FR-1.2).
   - [x] 3.4 `cd backend && cargo test thai_segmenter` passes.
 
-- [ ] 4.0 Siam Rath candidates A / B / C (FR-5, spike S-2)
+- [x] 4.0 Siam Rath candidates A / B / C (FR-5, spike S-2)
 
   **Spec:**
   - Three functions `pali_thai_token_a/b/c(token: &str) -> Option<String>`, each returning the index term for one Siam Rath token, or `None` to drop it.
@@ -204,9 +206,10 @@ Update the file after completing each sub-task, not just after completing an ent
   - Reuse the existing filters from `tokenizer.rs` by running a small `TextAnalyzer` over the romanized string, so the stemmer is the one `pli_stem` uses.
   - Depends on: 2.0 (fold before romanizing). Nothing calls them yet.
 
-  - [ ] 4.1 Write the three candidates.
-  - [ ] 4.2 Unit tests per candidate: `ปฏิจฺจสมุปฺปาโท`, `ปฏิจฺจสมุปฺปาทํ`, `ปฏิจฺจสมุปฺปาท` give one term; `paticcasamuppada` gives `None`; `4` and `๔` give the same term; for B and C, `ปฏิจจสมุปปาท` (no phinthu) gives the same term as with phinthu; a short list of different words must give different terms (`ภิกฺขุ` / `ภิกฺขเว` the same; `ธมฺม` / `ธาม` different).
-  - [ ] 4.3 `cd backend && cargo test` for the new tests passes.
+  - [x] 4.1 Write the three candidates.
+    - **Added (2026-12-01): candidate D** = strip phinthu → romanize → ASCII fold → `skeleton_fold()` → stem. C folds the stem *after* the stemmer, which has already read a phinthu-less ending wrongly (`-ssa` romanized `-sasa`); D folds before it, so the stemmer sees the restored cluster, and stays phinthu-insensitive by construction like B. Measured with A/B/C in S-2. `skeleton_fold()` (ASCII): an `a` between a consonant and the same consonant or its aspirate dropped; an `a` between `n` and `k g c j t d`, or `m` and `p b`, dropped; `m` before `k g c j t d` → `n`.
+  - [x] 4.2 Unit tests per candidate: `ปฏิจฺจสมุปฺปาโท`, `ปฏิจฺจสมุปฺปาทํ`, `ปฏิจฺจสมุปฺปาท` give one term; `paticcasamuppada` gives `None`; `4` and `๔` give the same term; for B and C, `ปฏิจจสมุปปาท` (no phinthu) gives the same term as with phinthu; a short list of different words must give different terms (`ภิกฺขุ` / `ภิกฺขเว` the same; `ธมฺม` / `ธาม` different).
+  - [x] 4.3 `cd backend && cargo test` for the new tests passes.
 
 - [ ] 5.0 Measurement harness; spikes S-1 and S-2; maintainer's choice
 

@@ -2,6 +2,7 @@ pub mod types;
 pub mod tokenizer;
 pub mod thai_segmenter;
 pub mod thai_fold;
+pub mod siam_rath_terms;
 pub mod schema;
 pub mod indexer;
 mod index_feed;
