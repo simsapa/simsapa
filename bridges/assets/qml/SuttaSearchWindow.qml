@@ -1289,17 +1289,6 @@ ${query_text}`;
         return translations_data.length;
     }
 
-    // Clear all translation tabs without loading new ones.
-    function clear_translation_tabs() {
-        for (let i = 0; i < tabs_translations_model.count; i++) {
-            let tr_tab_data = tabs_translations_model.get(i);
-            if (tr_tab_data.web_item_key !== "") {
-                sutta_html_view_layout.delete_item(tr_tab_data.web_item_key);
-            }
-        }
-        tabs_translations_model.clear();
-    }
-
     function clear_all_tabs() {
         root.nav_history_paused = true;
 
@@ -1514,10 +1503,9 @@ ${query_text}`;
                     }
                 }
             }
-        } else {
-            // For dictionary results, clear translation tabs
-            root.clear_translation_tabs();
         }
+        // A dictionary, library or timeline result keeps the existing
+        // translation tabs: only a new sutta result replaces them.
 
         root.reveal_html_panel();
         if (!root.is_wide) {
