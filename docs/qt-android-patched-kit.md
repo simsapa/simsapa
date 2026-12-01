@@ -57,7 +57,7 @@ pristine copy of `~/Qt/6.9.3/Src/qtbase`:
 | `0002-…GET_EXTRACTED_TEXT_MONITOR.patch` | Java: `QtInputConnection` updates the extracted text instead of restarting the IME; `m_isComposing` guard in `setSelection` | backport of `f5c0296fdaad`, ported by hand (the file layout differs), same changed lines |
 | `0003-…setWindowInsetsAnimationCallback….patch` | Java: `QtInputDelegate.showKeyboard()` no longer takes control of the IME insets animation | backport of `5fd393cb69be` |
 | `0004-…longPress….patch` | C++: iterator fix in `QAndroidInputContext::longPress()` | backport of `83876bf5500b` |
-| `0005-…modifier keys.patch` | Java: `QtInputConnection.sendKeyEvent()` does not finish the composition, and `QtEditText.onKeyDown()` does not restart the IME, for a modifier key (`KeyEvent.isModifierKey()`) | **Qt-local**; to be reported upstream |
+| `0005-…modifier keys.patch` | Java: `QtInputConnection.sendKeyEvent()` does not finish the composition, and `QtEditText.onKeyDown()` does not restart the IME, for a modifier key (`KeyEvent.isModifierKey()`) | **Qt-local**; not reported upstream yet (the report is deferred; the commit message still says `Fixes: QTBUG-XXXXX`) |
 | `0006-…DO-NOT-MERGE-add-build-marker….patch` | Java + C++: the string `qt-thai-fix-marker-v1`, logged once when an input connection / input context is created | Simsapa-only: lets the verify gate prove the package carries the patched code |
 | `debug/0001-debug-input-logging.patch` | temporary logging of every IME call (tag `QtThaiDbg`) | **never** in a distributed build; `build-kit.sh --with-debug` |
 
@@ -250,3 +250,7 @@ Not tested on hardware: x86_64 (Intel/AMD Chromebooks) and armeabi-v7a; the
 gate checks that they carry the patched plugin. Not tested: Android 9/10
 (where `0003` does not act), other keyboards than Gboard, iOS (not affected:
 the patches are Android-only).
+
+Since then (2026-11-25 to 2026-12-01) the patched builds have been in
+everyday use on the S23 with no keyboard problems seen. This was casual use,
+not a repeat of the checks above.
