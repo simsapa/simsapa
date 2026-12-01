@@ -1043,9 +1043,9 @@ substantially.
   explains why every existing check passed: **SQLite locks with `fcntl`, Tantivy
   with `flock`**, so the tier-2 storage probe (a real SQLite database) passes on
   a volume where every index fails — the general lesson being that *a probe
-  proves only the primitive it used*. Covers the **two** Tantivy lock sites and
-  their asymmetric failures (blocking `META_LOCK` at `reader/mod.rs:194` keeps
-  the errno; non-blocking `INDEX_WRITER_LOCK` at `index/index.rs:545` maps
+  proves only the primitive it used*. Covers the **two** Tantivy locks and
+  their asymmetric failures (blocking `META_LOCK` at `reader/mod.rs:204` keeps
+  the errno; non-blocking `INDEX_WRITER_LOCK` at `index/index.rs:685` maps
   everything to `LockBusy` and **discards** it, which is why a probe is needed
   and not just an error check), and that **`Index::open` takes no lock at all**
   — the failure is precisely and only at the reader. Then

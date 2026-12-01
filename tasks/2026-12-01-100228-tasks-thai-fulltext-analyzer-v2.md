@@ -1,0 +1,230 @@
+# Tasks: Thai fulltext analyzer v2 (`th_seg2_*`, `pli_thai2_*`)
+
+PRD: `tasks/2026-12-01-100228-prd---thai-fulltext-analyzer-v2.md`
+
+## Relevant Files
+
+- `backend/Cargo.toml` - `tantivy = "0.25"` → `"0.27"` (task 0.0; only `backend` names it directly).
+- `backend/Cargo.lock`, `api/Cargo.lock`, `bridges/Cargo.lock`, `bootstrap_cli/Cargo.lock`, `backend_cli/Cargo.lock` - Each crate has its own lock file with `tantivy 0.25.0`; each is updated (task 0.0).
+- `backend/src/search/lenient_directory.rs` - The app's `Directory` wrapper; compiled unchanged with 0.27.
+- `backend/src/search/searcher.rs` (task 0.0) - `TopDocs::with_limit(n)` is no longer a `Collector` in 0.27: `.order_by_score()` added (same order, ties by doc id). Query-parser regression tests (inner slashes, `/…/` as a regex, repeated words, normalized slash queries).
+- `backend/tests/test_search.rs` - `.order_by_score()` on its two `TopDocs`.
+- `backend/src/helpers.rs` - `normalize_fulltext_query()` removes a `/` at a word's edge (`remove_edge_slashes()`), so 0.27 never parses `/dhamma/` as a regex; tests.
+- `docs/pali-sandhi-and-quote-marks.md` - The fulltext query row names the slash rule.
+- `backend/src/search/thai_segmenter.rs` - The newmm tokenizer (`ThaiSeg1Tokenizer`, `seg1_word_ranges()`). Gets the v2 tokenizer: the fold pre-pass with an offset map (FR-2), the phinthu removal for `content` (FR-6.1), the whole-token Pāli words for `content_exact` (FR-6.2) and the compound splitting (FR-1). Unit tests in the same file.
+- `backend/src/search/thai_words/` - The pinned word lists and their README. A never-split list (if S-1 keeps one) goes here, pinned the same way.
+- `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
+- `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
+- `backend/src/search/indexer.rs` - `open_or_create_index()`, the "built with another schema, rebuild from empty" path of `build_sutta_index_cancellable()` (to repeat for dictionary and library indexes, including the incremental dictionary import paths), `INDEX_VERSION` (FR-7.4).
+- `backend/src/search/searcher.rs` - `field_tokenizer_name()`, `debug_query()` (FR-8), the snippet ranges; the dual-field query (`content` Must, `content_exact` Should ×2) that FR-1.3 relies on.
+- `backend/src/thai_pali.rs` - `thai_pali_to_roman()`, a candidate step of FR-5 (one copy shared with the parser by `#[path]`; std-only; never add a source correction).
+- `backend/src/helpers.rs` - `normalize_fulltext_query()`: check that nothing in it changes Thai text before the analyzer.
+- `backend/examples/thai_analyzer_bench.rs` - **New.** The S-1 / S-2 measurement harness (the §8.1 method of `docs/thai-tipitaka-bundle.md`, extended with wrong hits and phinthu-less queries), reading the dist database read-only.
+- `backend/tests/test_thai_fulltext.rs` - Existing Thai fulltext tests (folders, legacy index replaced, snippet highlight). Extended for v2, the dictionary and library indexes, and Roman queries not matching Siam Rath.
+- `backend/tests/test_thai_search_options.rs` - Existing Siam Rath include-option tests; must still pass unchanged (FR-5.3).
+- `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (its own git repo) - FR-3: map the private-use glyph variants, report them (`src/layout.rs` / `src/parse.rs`, `src/report.rs`, its `docs/`).
+- `docs/thai-tipitaka-bundle.md` - §1 (FR-3), §7, §8 (v2 analyzers, measurements, chosen rules).
+- `docs/fulltext-index-storage-and-file-locking.md` - §2 verified against 0.27 (lock-site lines); later the `INDEX_VERSION` bump.
+- `docs/README.md` - The fulltext doc's summary names the 0.27 lock-site lines.
+- `CLAUDE.md`, `PROJECT_MAP.md` - Only if a rule or a file listing changes.
+
+### Notes
+
+- Backend tests: `cd backend && cargo test <name>`. They run against the dist database; tests here only read it. A full fresh `cargo test` with debug info fills the disk: use `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`, inside a memory-capped `systemd-run` scope, after checking for language servers (global instructions).
+- Real-data tests and the bench are `#[ignore]` / examples, run by hand.
+- **Never change the analyzer behind a name** (§8.3): v1 names stay registered and behave exactly as now.
+- Timing-assertion failures in `cargo test` are known drift, not regressions.
+- `INDEX_VERSION` is the index schema guard, not a release version, and the fulltext doc requires bumping it with a schema change. Still, ask the maintainer before the commit that bumps it.
+- Never commit any `*.sqlite3`.
+
+## Instructions for Completing Tasks
+
+**IMPORTANT:** As you complete each task, you must check it off in this markdown file by changing `- [ ]` to `- [x]`. This helps track progress and ensures you don't skip any steps.
+
+Example:
+- `- [ ] 1.1 Read file` → `- [x] 1.1 Read file` (after completing)
+
+Update the file after completing each sub-task, not just after completing an entire parent task.
+
+
+## Tasks
+
+- [ ] 0.0 Upgrade Tantivy 0.25.0 → 0.27.0 (PRD "Prerequisite: Tantivy 0.25 → 0.27")
+
+  **Spec:**
+  - Its own commit, with no analyzer change, so a search regression can be told from the Thai work.
+  - The index format is unchanged (`INDEX_FORMAT_VERSION` 7 in both), so the existing indexes open in 0.27: no re-index, no `INDEX_VERSION` bump for this task.
+  - Expected code changes: none, or only in `lenient_directory.rs` (`WritePtr` is now `BufWriter<Box<dyn TerminatingWrite + Send + Sync>>`). Fix whatever the compiler reports; do not change behaviour.
+  - This is a heavy job: the manifest edit makes rust-analyzer re-analyse, and every crate that depends on `backend` rebuilds Tantivy. Follow the global rules: check for language servers (whose they are), memory and disk space on `~/prods`, and run every build in a memory-capped `systemd-run` scope with limited jobs. Warn the maintainer before the manifest edit.
+  - Depends on: nothing. Blocks every other group.
+
+  - [x] 0.1 Warn the maintainer, check language servers, `free -h` and `df -h .` in `backend/`.
+  - [x] 0.2 Set `tantivy = "0.27"` in `backend/Cargo.toml`; run `cargo update -p tantivy` in `backend`, `api`, `bridges`, `bootstrap_cli` and `backend_cli` (capped). Check each `Cargo.lock` names `tantivy 0.27.0` and that no other crate moved more than Tantivy's own dependencies (`git diff --stat` on the locks; review new crates such as `frostem`).
+  - [x] 0.3 Build `backend` and fix compile errors, if any (expected: none, or the `WritePtr` type in `lenient_directory.rs`).
+  - [x] 0.4 Query-parser regression tests (in `backend/src/search/searcher.rs` tests or `backend/tests/`): a query `mn1/pli/ms` and `a / b` parses as before; a query `/dhamma/` (enclosing slashes) now errors with "Regex queries are not allowed" in raw Tantivy. Decide with the maintainer whether `normalize_fulltext_query()` strips the enclosing slashes so it keeps working; implement and test that. Also: a repeated word (`dhamma dhamma`) still finds the same documents.
+  - [x] 0.5 Run the lenient-directory tests (`lenient_directory.rs`, `backend/tests/test_lenient_directory_benchmark.rs`) and the Thai fulltext tests (`test_thai_fulltext.rs`, `test_thai_search_options.rs`) against existing indexes built with 0.25: they must open and search unchanged.
+  - [x] 0.6 `make rust-test` (capped, debug info off: `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`), `make build -B`. Timing-assertion failures are known drift; anything else is a regression to investigate.
+  - [x] 0.7 Compare search results before and after on the dist indexes: run a fixed query list (Pāli, English, Thai; the §8.1 list) with `simsapa search` built from 0.25 (before the change) and 0.27, and diff the result uids and counts. Expected differences: scores of queries that repeat a word (0.26 deduplication). Any other difference is investigated before going on.
+  - [ ] 0.8 **Skipped for now (maintainer, 2026-12-01).** Optional, measured: `default-features = false, features = ["mmap", "lz4-compression", "columnar-zstd-compression"]` drops Tantivy's `stemmer` (`frostem`) and `stopwords`. The app's own analyzers do not use them (`StopWordFilter::remove` with a custom list does not need `stopwords`; check it compiles). Measure the Android arm64 `.so` size before/after; keep it only if the maintainer wants the saving. A change of the doc store compressor is not allowed: existing indexes must still open (test 0.5 again).
+  - [ ] 0.9 **Deferred: the maintainer runs the Android build (2026-12-01).** `make android-apk-debug` or the arm64 beta debug build compiles (the NDK target with the new Tantivy); macOS and Windows builds are noted for the maintainer to run before a release (MSRV 1.88).
+  - [x] 0.10 Update `docs/fulltext-index-storage-and-file-locking.md` §2: "Verified against tantivy 0.27.0", the lock sites at `reader/mod.rs:204` and `index/index.rs:685`, and the mmap directory's new path `directory/mmap_directory/mod.rs` (behaviour checked unchanged); also anything else about the directory wrapper that changed, and `PROJECT_MAP.md` if a dependency note lists the Tantivy version. Ask the maintainer before committing.
+
+- [ ] A.0 Search scoring and speed with Tantivy 0.27 (not part of the Thai PRD; follows from the upgrade)
+
+  **Spec:**
+  - **Why before the Thai work:** A.1 changes how results from several index folders are ranked against each other (`th` + `th.thai_tipitaka`, `pli` + `pli.thai_tipitaka`). The S-1 measurement in 5.0 checks the ranking, so it must run on the final scoring.
+  - **A.1 Filters must not score.** `search_single_index()` (`backend/src/search/searcher.rs`) adds the filters of `add_sutta_filters()`, `add_dict_filters()`, `add_library_filters()` and `add_uid_filters()` as `Occur::Must` `TermQuery` / `RegexQuery`. A scored `TermQuery` adds a BM25 amount that depends on the term's frequency in that index, and `search_indexes()` merges the folders by raw score, so a filter can lift one folder's hits above another's. Wrap every filter clause in `ConstScoreQuery::new(q, 0.0)` (0.27 then skips the inner scoring, #3059). `Occur::MustNot` clauses are not scored and stay as they are. The content clauses (`content` Must, `content_exact` Should ×2) are unchanged.
+  - **A.2 Count once per search.** Every page request runs `TopDocs` with `Count` (`with_count = true` in all `search_*_with_count()` calls), which blocks 0.27's top-K pruning. The GUI already stores each search's total in `RESULTS_PAGE_CACHE` (`bridges/src/sutta_bridge.rs`, keyed by query, area and params). Page 0 keeps counting; a later page, including the background prefetch, passes the cached total down and searches without `Count`. The localhost API and the CLI keep counting on every request (each call is independent and returns `hits`).
+  - **A.3 Lenient parsing, decided after measuring.** `parse_query_lenient()` drops the unparseable parts of a query instead of failing it; 0.27 fixed its panics and endless loop on malformed input (#3099). Today `normalize_fulltext_query()` works around syntax errors by stripping characters. Compare both on a list of awkward queries before changing anything; the user must still be able to use `+`, `-` and `"…"`.
+  - Depends on: 0.0.
+
+  - [ ] A.1.1 Test first: two small temp-dir indexes with different filter-term frequencies, one query, and the same content in each; today the merged order is decided by the filter, show it in a test that fails.
+  - [ ] A.1.2 Wrap the filter clauses in `ConstScoreQuery(…, 0.0)` in one helper (`fn filter_clause(q) -> (Occur, Box<dyn Query>)`) used by all four `add_*_filters()` functions. The A.1.1 test passes.
+  - [ ] A.1.3 Check that every filter still filters: the existing searcher tests for source, nikaya, uid prefix/suffix, the Pāli edition options, `include_siam_mula` and the commentary options pass unchanged (`backend/tests/test_thai_search_options.rs` and the `searcher.rs` tests).
+  - [ ] A.1.4 Ranking check on the dist indexes: run the 0.0.7 query list before and after, with the language filter off and on; the result sets must be equal, and only the order may change. Show the maintainer the queries whose top 10 changed.
+  - [ ] A.2.1 Add `known_total: Option<usize>` to the search path: `SearchQueryTask` → `fulltext_suttas()` / `fulltext_dict()` / `fulltext_library()` → `search_*_with_count()` → `search_indexes()`, which runs without `Count` when it is `Some` and returns it as the total.
+  - [ ] A.2.2 In `sutta_bridge.rs`, pass the cached `total_hits` when the cache key matches and the page is not 0 (also in the prefetch thread). Never overwrite the cached total with a value from a page that did not count.
+  - [ ] A.2.3 The cache key holds no index generation. Find where `RESULTS_PAGE_CACHE` is cleared, and make sure it is cleared when `reinit_fulltext_searcher()` runs (an index rebuild, a dictionary or book import), so a reused total never outlives its index.
+  - [ ] A.2.4 Tests: page 2 of a cached search shows the same total as page 0 and the same results as a counted page 2 (in `backend`, through `search_indexes()` with and without `known_total`).
+  - [ ] A.2.5 Measure page 1+ latency before and after on a frequent query (`dhamma`, `ภิกษุ`) on the dist indexes; record it in the commit message.
+  - [ ] A.3.1 Write a list of awkward typed queries (unbalanced `"`, `(`, `[`, a lone `+` or `-`, `:` inside a word, `/x/`, `AND`/`OR` alone, apostrophes in Pāli, Thai with `ฯ`). Run each through today's path and through `parse_query_lenient()`; record which fail, which change meaning, and which work.
+  - [ ] A.3.2 Show the table to the maintainer; change the parsing only if they choose to. If they do, keep `normalize_fulltext_query()`'s Pāli rules (iti sandhi, apostrophes inside compounds) and log the dropped parts at debug level.
+  - [ ] A.4 `make rust-test` (capped), `make build -B`; update `docs/search-snippet-highlight-pipeline.md` or the fulltext doc for the filter scoring and the count reuse (current behaviour only). Ask the maintainer before committing.
+
+- [ ] 1.0 Settle the version names (PRD Open Question 1)
+
+  **Spec:** §8.3 of `docs/thai-tipitaka-bundle.md`: a name never changes behaviour. `th_seg1_*` / `pli_thai1_*` were added on 2026-11-30 (`fe669c45`) and are in no release tag (latest `v1.3.2`).
+
+  - [ ] 1.1 Ask the maintainer whether any build with `th_seg1` was distributed (Android beta package, AppImage, CLI npm). Record the answer in the PRD's Open Question 1.
+  - [ ] 1.2 Write the decision at the top of this file. **Default if a build went out:** add `th_seg2_*` / `pli_thai2_*`, keep v1 registered unchanged. **If none went out:** the maintainer may choose to replace v1 in place; then every task below that says "v2 name" means the v1 name, and the v1 code is removed rather than kept.
+
+- [ ] 2.0 Character fold pre-pass with an offset map (FR-2, FR-6.1)
+
+  **Spec:**
+  - New `pub fn thai_fold(text: &str, opts: FoldOptions) -> FoldedText` in `backend/src/search/thai_segmenter.rs` (or a new `thai_fold.rs` beside it, then add it to `search/mod.rs`).
+  - `FoldedText { text: String, to_original: Vec<usize> }`: `to_original[i]` is the byte offset in the original text of folded byte `i`, plus one final entry for the end. A token `[a, b)` in the folded text maps to `[to_original[a], to_original[b])`.
+  - `FoldOptions { strip_phinthu: bool, fold_sara_am: bool }`: phinthu removal only for `content` analyzers; `ํา` → `ำ` only for the Thai analyzers (FR-2.1).
+  - Folds, in this order: private-use glyphs (a fixed table, U+F700 → U+0E10 first; list only the variants with one standard character, e.g. U+F70F → ญ, U+F700 → ฐ; check each against the Thai PUA convention before adding it); `ํา` → `ำ`; Thai digits → ASCII digits; tone mark (U+0E48–U+0E4B) before an upper vowel (U+0E31, U+0E34–U+0E37, U+0E47) or a lower vowel (U+0E38, U+0E39) swapped; a combining mark repeated directly → once; phinthu removed.
+  - Depends on: nothing. Nothing calls it yet, so the app is unchanged after this task.
+
+  - [ ] 2.1 Write `thai_fold()` and `FoldedText` with the offset map. Keep the fold table a `const` slice so it can be pinned with the analyzer.
+  - [ ] 2.2 Unit tests, each as a pair (variant → standard, standard unchanged): `ป\u{F700}ม` → `ปฐม`; `กําหนด` → `กำหนด`; `อริยสัจ ๔` → `อริยสัจ 4`; `ที่` typed tone-first → `ที่`; doubled `ิิ` → `ิ`; `ปฏิจฺจ` → `ปฏิจจ` only with `strip_phinthu`.
+  - [ ] 2.3 Offset tests: for text `กําหนด ๑๒ ปฐม`, every folded token range maps back to a char-boundary range of the original whose original text is the variant spelling. Include a fold at the very start and at the very end.
+  - [ ] 2.4 Test that a text with no foldable character comes back unchanged with an identity map (the common case must stay cheap: skip the copy when nothing folds, if the profiler shows it matters).
+  - [ ] 2.5 `cd backend && cargo test thai_fold` passes.
+
+- [ ] 3.0 Pāli-word detection and the compound-splitting candidates (FR-6.2, FR-1)
+
+  **Spec:**
+  - `fn is_thai_script_pali_word(word: &str) -> bool`: true when the whitespace-separated word holds U+0E3A, or U+0E4D not followed by U+0E32 (FR-6.2). Test it on the folded text *before* phinthu removal.
+  - `fn split_compound(token: &str, rule: SplitRule) -> Vec<(usize, usize)>`: byte ranges of the parts inside the token, or the whole token when it is not fully covered by dictionary words. Depends only on the token (FR-1.2).
+  - `enum SplitRule { Plain, MinPartChars(usize), NeverSplit(&'static [&'static str]) }`, or one struct combining them: the S-1 candidates. Only one survives into task 6.
+  - The dictionary is the same word set as `seg1_word_list()` (the newmm trie's words); build a `HashSet<String>` (or reuse the trie) lazily, like `SEG1`.
+  - "Fewest parts" tiling by dynamic programming; the whole token itself is never a candidate tiling; a part must not start with a combining mark.
+  - Depends on: nothing (2.0 is not needed to unit-test these). Nothing calls them yet.
+
+  - [ ] 3.1 Write `is_thai_script_pali_word()` with tests: `ภิกฺขเว`, `เอวํ` → true; `กำหนด`, `ทำ`, `กําหนด` → false; a Thai word with a stray phinthu is true (accepted: Royal has 16).
+  - [ ] 3.2 Write `split_compound()` with tests from the review: `มีสติ` → มี·สติ, `เป็นทุกข์` → เป็น·ทุกข์, `ปรินิพพาน` → ปริ·นิพพาน, `ตาม` / `เมตตา` / `อนัตตา` whole; part offsets are sub-ranges of the token.
+  - [ ] 3.3 Test that `split_compound()` of a token gives the same parts whether the token is alone or was cut out of a sentence by newmm (context independence, FR-1.2).
+  - [ ] 3.4 `cd backend && cargo test thai_segmenter` passes.
+
+- [ ] 4.0 Siam Rath candidates A / B / C (FR-5, spike S-2)
+
+  **Spec:**
+  - Three functions `pali_thai_token_a/b/c(token: &str) -> Option<String>`, each returning the index term for one Siam Rath token, or `None` to drop it.
+  - **A:** `thai_pali_to_roman()` → the same steps as `pli_stem` (lowercase, `NiggahitaNormalizer`, ASCII folding, Pāli snowball stemmer). **B:** strip phinthu, then A. **C:** A, then a fold of the romanized stem applied the same way to every token (start with: a vowel `a` between two identical consonants removed, `ṁ`/`ṅ` before a consonant unified); define it precisely in code comments.
+  - Every candidate returns `None` for a token that holds a Latin letter, checked before romanization (FR-5.3: Roman-script queries never match Siam Rath). Digits are kept, so `4` finds `๔`. A Roman-only query then parses to `EmptyQuery` for `content` and matches nothing (verified in Tantivy 0.25 `trim_ast()` / `convert_to_query()`).
+  - Reuse the existing filters from `tokenizer.rs` by running a small `TextAnalyzer` over the romanized string, so the stemmer is the one `pli_stem` uses.
+  - Depends on: 2.0 (fold before romanizing). Nothing calls them yet.
+
+  - [ ] 4.1 Write the three candidates.
+  - [ ] 4.2 Unit tests per candidate: `ปฏิจฺจสมุปฺปาโท`, `ปฏิจฺจสมุปฺปาทํ`, `ปฏิจฺจสมุปฺปาท` give one term; `paticcasamuppada` gives `None`; `4` and `๔` give the same term; for B and C, `ปฏิจจสมุปปาท` (no phinthu) gives the same term as with phinthu; a short list of different words must give different terms (`ภิกฺขุ` / `ภิกฺขเว` the same; `ธมฺม` / `ธาม` different).
+  - [ ] 4.3 `cd backend && cargo test` for the new tests passes.
+
+- [ ] 5.0 Measurement harness; spikes S-1 and S-2; maintainer's choice
+
+  **Spec:**
+  - `backend/examples/thai_analyzer_bench.rs`, run with `cargo run --release --example thai_analyzer_bench -- <appdata.sqlite3> <out-dir>`. Reads the dist database read-only (`?mode=ro`). Writes a Markdown table and a TSV per spike into `<out-dir>` (use the scratchpad, not the repo).
+  - **S-1 (Thai):** for Royal, MCU, Mahamakut and SuttaCentral `siam_rath`, tokenize `content_plain` with fold → newmm → each `SplitRule`. For the §8.1 query list plus `สติ ทุกข์ ธรรม นิพพาน ฌาน สมาธิ ศีล กาม รูป จิต ตา`, count per rule: occurrences and documents found (query tokens as a consecutive run of text tokens), against substring containment (Contains); "aligned, different tokens" (must be 0); wrong hits from a hand list (`wrong_hits.tsv`: query, containing word, e.g. `ธรรม ธรรมดา`, `ตา อัตตา`, `ตา ตาม`). Also: for every query with phinthu in Mahamakut, the documents found with and without phinthu must be equal (FR-6.4), and the Thai words that phinthu removal merges with another word.
+  - **Costs, per rule against v1** (PRD "Performance"): index build time and index size for Royal (build real Tantivy indexes in a temp dir for this); query latency of the 10 slowest queries on the full `th` + `th.thai_tipitaka` folders; the count of `content_exact` tokens over 150 bytes; the count of whitespace chunks that join a Pāli word to Thai words (FR-6.3).
+  - **S-2 (Siam Rath):** for each candidate A/B/C: documents found against Contains for the §8.1 list in Siam Rath spelling and in a phinthu-less spelling of each; a sample of 200 token pairs merged into one term (seeded random), written out for hand review; check that no Roman query term matches.
+  - Memory: the dist database is large; stream the rows. Run under `systemd-run --user --scope -p MemoryMax=…` with `RAYON_NUM_THREADS` capped.
+
+  - [ ] 5.1 Write the harness and `wrong_hits.tsv` (in `backend/examples/`, small and committed with the harness).
+  - [ ] 5.2 Run S-1. Record the table in this file's notes for the maintainer.
+  - [ ] 5.3 Run S-2. Hand-review the 200 merged pairs with the maintainer.
+  - [ ] 5.4 Ask the maintainer to choose the split rule (FR-1.4) and the Siam Rath candidate (FR-5.5; phinthu insensitivity wins over stemming, FR-5.2). Record both choices and their numbers in the PRD (Open Question 2 → settled).
+
+- [ ] 6.0 Register the v2 analyzers and use them for the sutta indexes (FR-1, FR-5, FR-6, FR-7.1–7.3)
+
+  **Spec:**
+  - New tokenizers in `thai_segmenter.rs`:
+    - `ThaiSeg2ContentTokenizer`: fold (`strip_phinthu: true`, `fold_sara_am: true`) → newmm → keep word-like segments → the chosen split → tokens with offsets mapped to the original text. Parts are consecutive positions (no stacking).
+    - `ThaiSeg2ExactTokenizer`: fold (`strip_phinthu: false`) → for each whitespace-separated word, `is_thai_script_pali_word()` ? one whole token : newmm word-like segments. No splitting.
+    - `PaliThai2ContentTokenizer`: whitespace split → fold → the chosen Siam Rath candidate (drop `None`).
+    - `PaliThai2ExactTokenizer`: whitespace split → fold (phinthu kept) → token; Thai punctuation letters removed as in v1.
+  - Register in `register_versioned_analyzers()`: `th_seg2_stem` (content + `RemoveLongFilter(150)` + `LowerCaser`), `th_seg2_normalize` (exact + same filters), `th_seg2_fold` (content tokenizer + `LowerCaser` + `AsciiFoldingFilter`, no length limit, like `th_seg1_fold`), `pli_thai2_stem`, `pli_thai2_normalize`.
+  - `analyzer_set_for_target()` returns v2 for `th`, `th.thai_tipitaka`, `pli.thai_tipitaka`. The Siam Rath title stays `simple_fold`.
+  - v1 names stay registered and unchanged (FR-7.2).
+  - Reuse the existing `SEG1` newmm tokenizer (same word lists) and one lazily built word set for splitting; never build a second trie. `RemoveLongFilter(150)` runs after splitting.
+  - Depends on: 2.0, 3.0, 4.0, 5.0 (the choices).
+
+  - [ ] 6.1 Remove the losing candidates from 3.0 / 4.0 (keep only the chosen rule; the bench keeps its own copies if needed).
+  - [ ] 6.2 If S-1 kept a never-split list, put it in `backend/src/search/thai_words/never_split_th.txt`, document it in the README, and add its sha256 to `test_thai_word_lists_are_pinned`. Pin the PUA fold table the same way (a test with the table's hash).
+  - [ ] 6.3 Write the four tokenizers and register the five names.
+  - [ ] 6.4 Switch `analyzer_set_for_target()`; update `test_analyzer_set_for_target` and `test_every_index_registers_the_versioned_and_legacy_names` (v2, v1 and legacy names).
+  - [ ] 6.5 Analyzer tests through the registered names: `สติ` matches a text with `มีสติ` (content), not `content_exact`; `กำหนดรู้` matches `กําหนดรู้`; `อริยสัจ 4` matches `อริยสัจ ๔`; `ปฐม` matches `ป\u{F700}ม`; `ปฏิจจสมุปปาท` and `ปฏิจฺจสมุปฺปาท` give the same `th_seg2_stem` tokens; `paticcasamuppada` gives no `pli_thai2_stem` token.
+  - [ ] 6.6 Snippet test in `backend/tests/test_thai_fulltext.rs`: a hit on a compound part highlights the part only, and a hit after a `ํา` or a Thai digit highlights the right characters (offset map).
+  - [ ] 6.7 Ranking test: two in-memory documents, one with `สติ` alone and one with `มีสติ`; the query `สติ` ranks the first above the second.
+  - [ ] 6.8 Test that a `th/` folder built with `th_seg1` is replaced when rebuilt with v2 (extend `test_building_over_a_legacy_th_index_replaces_it`), and that a v1 index still opens and searches (its names stay registered).
+  - [ ] 6.9 Check `normalize_fulltext_query()` on Thai input: it must pass every Thai character through unchanged (add a test with `ปฏิจฺจ`, `ํ`, `ฯ`, Thai digits).
+  - [ ] 6.10 `cd backend && cargo test` (capped, debug info off) and `cd api && cargo test` pass.
+
+- [ ] 7.0 Thai dictionary and library indexes on v2; `INDEX_VERSION` (FR-4, FR-7.4)
+
+  **Spec:**
+  - `build_dict_schema(lang)` and `build_library_schema(lang)` take an analyzer set like the sutta schema: a new `analyzer_set_for_dict_or_library(lang)` returning v2 for `th` and `{lang}_stem` / `{lang}_normalize` otherwise. Only `content` / `content_exact` change; `word`, `synonyms`, `title`, `book_title`, `author` stay `simple_fold` (FR-4.4).
+  - **When this matters:** a release upgrade deletes the whole `index/` folder (`check_delete_files_for_upgrade()` in `backend/src/lib.rs`), and the reconciliation pass re-indexes the restored dictionaries into the new folder, so that path needs no code. The mismatch handling below is for an install that kept an old `th` dictionary or library folder (beta / pre-release builds). Today `build_library_index()` on such a folder fails with a Tantivy schema error, so a Thai book import would fail to index.
+  - **Every write path that opens a dictionary or library index with `open_or_create_index()`** must handle an index built with another schema the way `build_sutta_index_cancellable()` does (Tantivy `SchemaError` → empty the folder → build from empty). Call sites: `build_dict_index_cancellable()` (indexer.rs ~262), `append_dict_label_to_dict_index()` (~362), `append_bold_definitions_cancellable()` (~475), `build_library_index_cancellable()` (~586), `index_dict_words_into_dict_index()` (~1159), `delete_bold_definitions_from_dict_index()` (~1235), and the two functions at ~1266 / ~1316 that rebuild the schema by hand.
+  - **The incremental paths cannot just empty the folder** (it holds other dictionaries): on a schema mismatch they must fail with a clear error that makes the app run a full rebuild of that language's dictionary index, or trigger it themselves. Decide which with the maintainer after reading how the startup reconciliation pass calls them.
+  - The read path (`open_single_index()`) opens with the stored schema, so an old index keeps working until rebuilt (its names stay registered).
+  - Bump `INDEX_VERSION` (`"1.1"` → `"1.2"`) in the same commit as the schema change, after asking the maintainer.
+  - Depends on: 6.0.
+
+  - [ ] 7.1 Write `analyzer_set_for_dict_or_library()` and use it in both schema builders.
+  - [ ] 7.2 Add the schema-mismatch handling to the full-build paths (dictionary, library), with tests that build a `th` index with `th_stem`, then rebuild, and assert the new field analyzers via `field_tokenizer_name()`.
+  - [ ] 7.3 Read the reconciliation pass and the import paths that call the incremental functions; agree with the maintainer on the mismatch behaviour; implement it with a test.
+  - [ ] 7.4 Test that a Thai phrase query finds a document in a `th` dictionary index and in a `th` library index (in-memory or temp-dir indexes; no dist writes).
+  - [ ] 7.4a Check, without changing it, whether books restored by `import_user_books()` after an upgrade get a library index (no `build_library_index()` call was found on that path). If they do not, report it to the maintainer as a separate, pre-existing issue.
+  - [ ] 7.5 Check `storage_diagnostics.rs` (opens indexes, registers tokenizers) still reports correctly for a v2 index.
+  - [ ] 7.6 Bump `INDEX_VERSION`; update `docs/fulltext-index-storage-and-file-locking.md` (which version came with which schema change).
+  - [ ] 7.7 `cd backend && cargo test`, `cd backend_cli && cargo test` pass.
+
+- [ ] 8.0 Debug report (FR-8)
+
+  **Spec:** `FulltextSearcher::debug_query()` (searcher.rs ~309). For a folder whose analyzers are `th_seg2_*` or `pli_thai2_*`, add a line "Folded text:" with the query after the fold (content and exact options), before the token lines. The token lines already read the names from the schema. The "Stemming effect" line becomes "content differs from content_exact" for these folders (wording only).
+
+  - [ ] 8.1 Add the folded-text line and adjust the wording.
+  - [ ] 8.2 Test: the debug text for `มีสติ` on a v2 index shows `มี, สติ` for content and `มีสติ` for content_exact.
+
+- [ ] 9.0 thai-tipitaka-parser: private-use glyphs (FR-3)
+
+  **Spec:** in `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (own git repo, own tests). The mapping is an encoding normalization, applied in the same layer as the layout normalization (find where the parser joins line-broken words, likely `src/layout.rs`). The report lists each mapped character with counts per edition and volume in the source-issues section. Use the same mapping table as the analyzer fold (2.1); since the parser includes `thai_pali.rs` by `#[path]`, put the table in a std-only file it can include the same way, or copy it with a test in each repo that pins the same hash.
+
+  - [ ] 9.1 Find all private-use characters in all four dumps (all volumes, not only DN/MN), list them with counts; confirm each mapping with the maintainer.
+  - [ ] 9.2 Implement the mapping and the report section; the parser's tests pass; its `docs/` describe the rule.
+  - [ ] 9.3 Re-run `align`: only the mapped characters and `meta.tool_version` change (diff the aligned database tables and the report).
+  - [ ] 9.4 Draft the upstream issue for kit119/D-tipitaka (characters, counts, volumes, examples) for the maintainer to send.
+  - [ ] 9.5 Update `docs/thai-tipitaka-bundle.md` §1 (the source rules: glyph encoding mapped, not repaired; reported upstream).
+
+- [ ] 10.0 Real-data tests, re-bootstrap, metrics, docs
+
+  **Spec:** the success metrics of the PRD §8. The re-bootstrap is the maintainer's long job: tell them the memory cap and parallelism before it starts.
+
+  - [ ] 10.1 Ignored real-data test in `backend/tests/test_thai_fulltext.rs` against the dist indexes (read-only): the compound-part queries reach the S-1 numbers; `ปฐมฌาน`, `ทิฏฐิ`, `ฐาน` find every Mahamakut document Contains finds; `ปฏิจฺจสมุปฺปาท` in Siam Rath Fulltext ≥ Contains; each Pāli query gives the same documents with and without phinthu; a Roman query returns no `siam` result.
+  - [ ] 10.2 Ask the maintainer to re-bootstrap `--only-bundles thai_tipitaka --only-languages th` (doc §1.2 step 3), with the cap and parallelism stated; then run 10.1 and the existing Thai tests (`test_thai_search_options`, `test_thai_tipitaka_real_commentary`).
+  - [ ] 10.3 Re-run the bench (5.0) on the rebuilt data and check the PRD success metrics; write the numbers into the doc.
+  - [ ] 10.4 `docs/thai-tipitaka-bundle.md` §8: the v2 analyzers table, the fold, phinthu handling, compound splitting, the measured results; §7: Roman queries never match Siam Rath. Describe current behaviour only (no history).
+  - [ ] 10.5 `PROJECT_MAP.md` (new files), `docs/README.md` / `CLAUDE.md` only if a rule changed.
+  - [ ] 10.6 `make test` passes (QML and Rust); `make build -B` builds.
+  - [ ] 10.7 Ask the maintainer to try a few Thai searches in the app by hand (list them: `สติ`, `ปฐมฌาน`, `กำหนดรู้`, `อริยสัจ 4`, `ปฏิจจสมุปปาท` in Siam Rath).

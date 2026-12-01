@@ -43,17 +43,21 @@ actually used.** If a future feature depends on a filesystem capability, probe
 *that* capability. `storage_probe.rs` now also records the `flock` verdict for
 exactly this reason (see §6).
 
-## 2. The two Tantivy lock sites, and why their failures look different
+## 2. The two Tantivy locks, and why their failures look different
 
-Verified against tantivy 0.25.0. These are the **only two** lock sites in the
-crate:
+Verified against tantivy 0.27.0. Tantivy has two locks, taken at three
+places in the crate, all through `Directory::acquire_lock` (so all three reach
+the wrapper of §3):
 
 | Site | Lock | Blocking? | What a failure looks like |
 |---|---|---|---|
-| `reader/mod.rs:194` — `IndexReader` build and every reload | `META_LOCK` | **yes** | `LockError::IoError(…)` — **the real errno survives** |
-| `index/index.rs:545` — `Index::writer()` | `INDEX_WRITER_LOCK` | no | `LockError::LockBusy` — `try_lock_exclusive().map_err(\|_\| LockBusy)` **discards the errno** |
+| `reader/mod.rs:204` — `IndexReader` build and every reload | `META_LOCK` | **yes** | `LockError::IoError(…)` — **the real errno survives** |
+| `index/index.rs:685` — `Index::writer()` | `INDEX_WRITER_LOCK` | no | `LockError::LockBusy` — `try_lock_exclusive().map_err(\|_\| LockBusy)` (in `directory/mmap_directory/mod.rs`) **discards the errno** |
+| `directory/managed_directory.rs:138` — garbage collection after every commit and merge | `META_LOCK` | **yes** | logged as `Failed to acquire lock for GC`; the commit ignores the error (`let _ = garbage_collect_files(…)`), so it still succeeds and the unused segment files stay until a later collection |
 
-Two consequences, both load-bearing:
+The garbage collector's lock is why the wrapper's fallback must be a real
+mutual exclusion (§3). The two consequences that matter for failures come from
+the first two rows:
 
 - **The read path is what broke.** `META_LOCK` is taken *unconditionally* when a
   reader is built, so `index.reader()` failed for every index — for **reading**,

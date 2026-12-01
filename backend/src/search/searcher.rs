@@ -688,9 +688,9 @@ impl FulltextSearcher {
         let combined_query = BooleanQuery::new(subqueries);
 
         let (top_docs, count) = if with_count {
-            searcher.search(&combined_query, &(TopDocs::with_limit(page_len), Count))?
+            searcher.search(&combined_query, &(TopDocs::with_limit(page_len).order_by_score(), Count))?
         } else {
-            let top_docs = searcher.search(&combined_query, &TopDocs::with_limit(page_len))?;
+            let top_docs = searcher.search(&combined_query, &TopDocs::with_limit(page_len).order_by_score())?;
             (top_docs, 0)
         };
 
@@ -1295,7 +1295,7 @@ mod tests {
         let mut snippet_gen = tantivy::snippet::SnippetGenerator::create(&searcher, &parsed, content_field).unwrap();
         snippet_gen.set_max_num_chars(200);
 
-        let top = searcher.search(&parsed, &TopDocs::with_limit(1)).unwrap();
+        let top = searcher.search(&parsed, &TopDocs::with_limit(1).order_by_score()).unwrap();
         assert_eq!(top.len(), 1, "expected the doc to match query 'pajahati'");
         let doc: tantivy::TantivyDocument = searcher.doc(top[0].1).unwrap();
 
@@ -1406,6 +1406,83 @@ mod tests {
         let result = FulltextSearcher::tokenize_to_string(&index, "nonexistent", "test");
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("not registered"));
+    }
+
+    /// Words with inner slashes, and a lone slash between spaces, are plain
+    /// text to the query parser.
+    #[test]
+    fn test_query_parser_inner_slashes_are_text() {
+        let (index, _reader) = create_test_index("pli");
+        let content_field = index.schema().get_field("content").unwrap();
+        let parser = QueryParser::for_index(&index, vec![content_field]);
+        for query in ["mn1/pli/ms", "a / b", "and/or"] {
+            assert!(parser.parse_query(query).is_ok(), "{query} should parse as text");
+        }
+    }
+
+    /// Tantivy's grammar reads a word written `/…/` (then a space, `)`, `^`
+    /// or the end) as a regex, which the parser rejects unless regexes are
+    /// allowed. The pattern may contain spaces, so `a / b / c` is one too.
+    #[test]
+    fn test_query_parser_enclosing_slashes_are_a_regex() {
+        let (index, _reader) = create_test_index("pli");
+        let content_field = index.schema().get_field("content").unwrap();
+        let parser = QueryParser::for_index(&index, vec![content_field]);
+        for query in ["/dhamma/", "sati /dhamma/", "a / b / c"] {
+            let err = parser.parse_query(query).err().unwrap_or_else(|| panic!("{query} should fail"));
+            assert!(err.to_string().contains("Regex queries are not allowed"), "{query}: {err}");
+        }
+    }
+
+    /// `normalize_fulltext_query()` removes the slashes the grammar would read
+    /// as a regex, so these queries search their words as before.
+    #[test]
+    fn test_normalized_slash_queries_parse() {
+        let (index, _reader) = create_test_index("pli");
+        let content_field = index.schema().get_field("content").unwrap();
+        let parser = QueryParser::for_index(&index, vec![content_field]);
+        for query in ["/dhamma/", "sati /dhamma/", "a / b / c", "(/dhamma/)", "+/dhamma/ -/sati/", "\"/evaṁ me/\""] {
+            let normalized = crate::helpers::normalize_fulltext_query(query);
+            assert!(parser.parse_query(&normalized).is_ok(), "{query} → {normalized} should parse");
+        }
+    }
+
+    /// The parser removes a repeated word from the query (`a a` = `a`); the
+    /// documents found stay the same.
+    #[test]
+    fn test_query_parser_repeated_word_finds_the_same_documents() {
+        let schema = build_sutta_schema("pli");
+        let index = Index::create_in_ram(schema.clone());
+        register_tokenizers(&index, "pli");
+        let uid = schema.get_field("uid").unwrap();
+        let content = schema.get_field("content").unwrap();
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for (doc_uid, text) in [
+            ("dummy-1", "dhammo desito"),
+            ("dummy-2", "dhammaṁ dhammaṁ deseti"),
+            ("dummy-3", "bhikkhave"),
+        ] {
+            writer.add_document(doc!(uid => doc_uid, content => text)).unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let parser = QueryParser::for_index(&index, vec![content]);
+
+        let found = |query: &str| -> Vec<String> {
+            let parsed = parser.parse_query(query).unwrap();
+            let top = searcher.search(&parsed, &TopDocs::with_limit(10).order_by_score()).unwrap();
+            let mut uids: Vec<String> = top
+                .iter()
+                .map(|(_, addr)| {
+                    let doc: tantivy::TantivyDocument = searcher.doc(*addr).unwrap();
+                    doc.get_first(uid).and_then(|v| v.as_str()).unwrap().to_string()
+                })
+                .collect();
+            uids.sort();
+            uids
+        };
+        assert_eq!(found("dhamma"), vec!["dummy-1", "dummy-2"]);
+        assert_eq!(found("dhamma dhamma"), found("dhamma"));
     }
 
     #[test]
@@ -1918,7 +1995,7 @@ mod tests {
         let query = BooleanQuery::new(subqueries);
 
         let searcher = index.reader().unwrap().searcher();
-        let top_docs = searcher.search(&query, &TopDocs::with_limit(docs.len())).unwrap();
+        let top_docs = searcher.search(&query, &TopDocs::with_limit(docs.len()).order_by_score()).unwrap();
         let mut uids: Vec<String> = top_docs
             .into_iter()
             .map(|(_score, address)| {

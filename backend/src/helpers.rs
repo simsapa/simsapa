@@ -1476,6 +1476,9 @@ pub fn split_possessive_apostrophe(text: &str) -> String {
 /// `manopubbaṅ'gamā`), and dropping them keeps mid-word Pāli compounds joined
 /// (`manopubbaṅ'gamā` → `manopubbaṅgamā`), matching the stored text.
 ///
+/// A slash at the edge of a word is removed (see `remove_edge_slashes()`), so
+/// tantivy never reads `/dhamma/` as a regex.
+///
 /// Kept as one function so the live search path and the query-syntax debug view
 /// (`FulltextSearcher::debug_query`) parse the *identical* string.
 pub fn normalize_fulltext_query(text: &str) -> String {
@@ -1485,7 +1488,37 @@ pub fn normalize_fulltext_query(text: &str) -> String {
         .chars()
         .filter(|c| !matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '\u{02BC}' | '`'))
         .collect();
+    let text = remove_edge_slashes(&text);
     RE_SPACES.replace_all(&text, " ").trim().to_string()
+}
+
+/// Remove every `/` that is not between two word characters.
+///
+/// Tantivy's query grammar reads `/…/` as a regex when the closing slash is
+/// followed by a space, `)`, `^` or the end, and the pattern may hold spaces
+/// (`a / b / c`). The parser rejects regexes, so such a query would fail. The
+/// analyzers drop a slash at a word's edge anyway, so the query finds the same
+/// words without it. Such a slash has a space, a query operator or the edge on
+/// one side, so removing it never joins two words, and keeps `+`, `-` and `"`
+/// on their word (`+/dhamma/` → `+dhamma`). A slash inside a word
+/// (`mn1/pli/ms`, `and/or`) is kept: it cannot open a regex.
+fn remove_edge_slashes(text: &str) -> String {
+    if !text.contains('/') {
+        return text.to_string();
+    }
+    let is_word_char = |c: Option<&char>| match c {
+        Some(c) => !c.is_whitespace() && !matches!(c, '(' | ')' | '"' | '^' | '+' | '-' | '/'),
+        None => false,
+    };
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter(|&(i, &c)| {
+            c != '/' || (is_word_char(i.checked_sub(1).and_then(|j| chars.get(j))) && is_word_char(chars.get(i + 1)))
+        })
+        .map(|(_, &c)| c)
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -6907,6 +6940,21 @@ mod tests {
         assert_eq!(normalize_fulltext_query("manopubbaṅ'gamā"), "manopubbaṅgamā");
         // Tantivy's phrase double-quote is preserved.
         assert_eq!(normalize_fulltext_query("\"day's abiding\""), "\"day s abiding\"");
+    }
+
+    #[test]
+    fn test_normalize_fulltext_query_edge_slashes() {
+        // A slash at a word's edge is removed, so tantivy cannot read a regex.
+        assert_eq!(normalize_fulltext_query("/dhamma/"), "dhamma");
+        assert_eq!(normalize_fulltext_query("sati /dhamma/"), "sati dhamma");
+        assert_eq!(normalize_fulltext_query("a / b / c"), "a b c");
+        assert_eq!(normalize_fulltext_query("(/dhamma/)"), "(dhamma)");
+        assert_eq!(normalize_fulltext_query("+/dhamma/ -/sati/"), "+dhamma -sati");
+        assert_eq!(normalize_fulltext_query("\"/evaṁ me/\""), "\"evaṁ me\"");
+        // A slash inside a word is kept.
+        assert_eq!(normalize_fulltext_query("mn1/pli/ms"), "mn1/pli/ms");
+        assert_eq!(normalize_fulltext_query("and/or"), "and/or");
+        assert_eq!(normalize_fulltext_query("ที่/ทำ"), "ที่/ทำ");
     }
 
     #[test]

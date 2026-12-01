@@ -154,7 +154,7 @@ normalizer, so the split reaches:
 |---|---|---|
 | stored text | `compact_rich_text` → `compact_plain_text` | `content_plain` of suttas, dictionary definitions, imported books (bootstrap and import time) |
 | Contains / Title / Headword / DPD queries | `normalize_query_text` → `compact_plain_text` | `SearchQueryTask::new` for every mode except UidMatch and FulltextMatch |
-| Fulltext queries | `normalize_fulltext_query` | keeps tantivy's `"`, `+`, `-` operators |
+| Fulltext queries | `normalize_fulltext_query` | keeps tantivy's `"`, `+`, `-` operators; removes a `/` at a word's edge, which tantivy would read as a regex (`/dhamma/`), and keeps one inside a word (`mn1/pli/ms`) |
 | gloss word extraction | `preprocess_text_for_word_extraction` | the words the Gloss tab looks up |
 | gloss context hash | `normalize_gloss_context` | the AI word-selection cache key |
 | DPD lookups | `normalize_dpd_query_text` | rejoins the split again (§4) |
