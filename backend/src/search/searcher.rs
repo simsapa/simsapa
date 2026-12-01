@@ -308,7 +308,9 @@ impl FulltextSearcher {
     /// For each relevant language index (respecting `filters.lang`) the report
     /// includes:
     /// - tokenization results with the analyzers of its `content` and `content_exact` fields
-    /// - whether stemming changed any tokens
+    /// - for the Thai analyzers, the query after their character fold
+    /// - whether stemming (or, for the Thai analyzers, compound splitting,
+    ///   phinthu removal, romanization) changed any tokens
     /// - parsed query ASTs for `content` and `content_exact` fields
     /// - total document count
     ///
@@ -354,11 +356,30 @@ impl FulltextSearcher {
             let norm_tokens = Self::tokenize_to_string(index, &norm_name, query_text)
                 .unwrap_or_else(|e| format!("(error: {})", e));
 
+            // The Thai analyzers fold characters before they segment: show the
+            // text each one segments (`ํา` → `ำ`, Thai digits, phinthu removed
+            // in `content`).
+            let stem_fold = super::tokenizer::fold_options_for_analyzer(&stem_name);
+            let norm_fold = super::tokenizer::fold_options_for_analyzer(&norm_name);
+            if let Some(opts) = stem_fold {
+                writeln!(out, "Folded text ({}):      {}", stem_name, super::thai_fold::thai_fold(query_text, opts).text)?;
+            }
+            if let Some(opts) = norm_fold {
+                writeln!(out, "Folded text ({}): {}", norm_name, super::thai_fold::thai_fold(query_text, opts).text)?;
+            }
+
             writeln!(out, "Tokens ({}):      {}", stem_name, stem_tokens)?;
             writeln!(out, "Tokens ({}): {}", norm_name, norm_tokens)?;
 
-            // Stemming effect analysis
-            if stem_tokens != norm_tokens {
+            if stem_fold.is_some() || norm_fold.is_some() {
+                // `content` differs from `content_exact` by more than a
+                // stemmer here: compound parts, phinthu, romanization.
+                if stem_tokens != norm_tokens {
+                    writeln!(out, "content differs from content_exact")?;
+                } else {
+                    writeln!(out, "content and content_exact give the same tokens")?;
+                }
+            } else if stem_tokens != norm_tokens {
                 writeln!(out, "Stemming effect: stemmed differs from exact")?;
             } else {
                 writeln!(out, "Stemming effect: no change (stemmed == exact)")?;

@@ -529,8 +529,13 @@ Character variants (occurrences / documents):
 - S-1's chosen rule: documents found for the compound-part queries are within
   5 % of Contains (excluding the wrong hits), with the top 10 results of each
   query led by whole-word matches. Wrong hits are listed in the doc.
-- `ปฐมฌาน`, `ทิฏฐิ`, `ฐาน` find every Mahamakut document Contains finds for
-  the standard spelling after FR-3.
+- No private-use glyph is left in the Mahamakut text after FR-3, and
+  `ปฐมฌาน`, `ทิฏฐิ` find every Mahamakut document Contains finds for the
+  standard spelling. `ฐาน` finds every Mahamakut document where it is a word
+  or a compound part the split rule cuts out (138 of the 229 Contains finds,
+  measured 2026-12-01); Contains also finds it inside other words (`ฐานะ`,
+  `สติปัฏฐาน`, `อธิษฐาน`, `หลักฐาน`, `สัณฐาน`), which Fulltext does not
+  (reworded by the maintainer, 2026-12-01).
 - Siam Rath: `ปฏิจฺจสมุปฺปาท` Fulltext ≥ Contains (today 0 / 4), and its
   phinthu-less spelling returns the same documents.
 - For every query in the S-1 / S-2 lists written in Pāli spelling, the

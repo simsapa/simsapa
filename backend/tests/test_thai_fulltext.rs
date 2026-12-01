@@ -596,3 +596,32 @@ fn test_restored_books_are_added_to_the_library_index() {
     let (_, results) = searcher.search_library_with_count("ได้สดับ", &lang_filter("th"), 20, 0).expect("search");
     assert_eq!(results.into_iter().map(|r| r.uid).collect::<Vec<_>>(), vec!["dummy-th-book.0"]);
 }
+
+/// The query debug report on a `th_seg2` folder shows the folded query and
+/// the tokens of both fields: `มีสติ` is split in `content` and whole in
+/// `content_exact`. A `pli_thai2` folder shows the phinthu removed in
+/// `content` only. A Roman-script folder keeps the stemming line.
+#[test]
+fn test_debug_query_shows_the_fold_and_both_fields_on_thai_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    bundle_layout(&suttas_dir);
+    let searcher = open_searcher(&suttas_dir);
+
+    let th = searcher.debug_query("มีสติ", &lang_filter("th")).expect("debug").debug_text;
+    assert!(th.contains("Tokens (th_seg2_stem):      มี, สติ"), "{th}");
+    assert!(th.contains("Tokens (th_seg2_normalize): มีสติ"), "{th}");
+    assert!(th.contains("Folded text (th_seg2_stem):      มีสติ"), "{th}");
+    assert!(th.contains("content differs from content_exact"), "{th}");
+    assert!(!th.contains("Stemming effect"), "{th}");
+
+    let variant = searcher.debug_query("กําหนด ๔", &lang_filter("th")).expect("debug").debug_text;
+    assert!(variant.contains("Folded text (th_seg2_stem):      กำหนด 4"), "{variant}");
+    assert!(variant.contains("Folded text (th_seg2_normalize): กำหนด 4"), "{variant}");
+
+    let siam = searcher.debug_query("ปฏิจฺจ", &lang_filter("pli")).expect("debug").debug_text;
+    assert!(siam.contains("Folded text (pli_thai2_stem):      ปฏิจจ"), "{siam}");
+    assert!(siam.contains("Folded text (pli_thai2_normalize): ปฏิจฺจ"), "{siam}");
+    // The `pli` folder has no fold.
+    assert!(siam.contains("Stemming effect"), "{siam}");
+}

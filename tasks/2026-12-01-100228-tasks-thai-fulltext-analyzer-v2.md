@@ -10,6 +10,28 @@ v1 dist indexes keep searching correctly until the re-bootstrap, the
 schema-mismatch rebuild sees a different schema, and the bench can compare
 the two versions.
 
+## Where to continue (handoff, 2026-12-01)
+
+**State.** Tasks 0.0 (except the deferred 0.8 / 0.9), A.0, B.0 and 1.0–7.0 are done and committed (7.0 is `a773ac1b`). Task 8.0 (debug report) and 10.1 (real-data test) are done and committed in the commit after `a773ac1b`. Open: 9.4, 10.2–10.7.
+
+**What the maintainer does next:** a bootstrap with `--only-languages="hu,th"` (it builds `suttas_lang_th` and the Thai bundle, `thai_tipitaka`, from the same run), then imports `th` into the dist data. The run of 2026-12-01 must be redone because its `index.tar.bz2` holds `VERSION` 1.1 and the code now has `INDEX_VERSION` 1.2 (7.6); its Thai folders were already v2. The archives land in `../releases/<date>-dev/databases/`; the bootstrap removes the Thai index folders from `dist/…/index/suttas/` after packing them.
+
+**Retest after the bootstrap and the import** (all capped: `systemd-run --user --scope --quiet -p MemoryMax=14G -p MemorySwapMax=2G -- env CARGO_BUILD_JOBS=6 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 …`; first kill any `rust-analyzer` whose parent is `claude`):
+
+1. **The archives.** `tar -xjOf …/databases/index.tar.bz2 index/VERSION` prints `1.2`. The `meta.json` of `index/suttas/th`, `th.thai_tipitaka` (in `suttas_lang_th.tar.bz2` / `suttas_bundle_thai_tipitaka.tar.bz2`) name `th_seg2_stem` / `th_seg2_normalize` / `th_seg2_fold`, and `pli.thai_tipitaka` names `pli_thai2_stem` / `pli_thai2_normalize` (title `simple_fold`). The alignment report (`thai-tipitaka-alignment-report.md`) has the private-use glyph section (U+F700 → `ฐ`, mbu, per volume).
+2. **The real-data test (10.1)**, on the new archives; expect the numbers recorded under 10.1 (they are its floors):
+   `cd backend && THAI_RELEASE_DIR=/home/gambhiro/prods/apps/simsapa-ng-project/releases/<date>-dev cargo test --test test_thai_fulltext_real_data -- --ignored --nocapture` (~6.5 min).
+3. **The real commentary test:** `cd backend && THAI_TIPITAKA_BUNDLE_DIR=/home/gambhiro/prods/apps/simsapa-ng-project/releases/<date>-dev cargo test --test test_thai_tipitaka_real_commentary -- --ignored`.
+4. **The five tests that need the bundle in the dist `appdata.sqlite3`** (they failed on 2026-12-01 only because the bootstrap ships the bundle in its own database; they should pass once `th` and the bundle are imported into the dist data): `cargo test --test test_pali_edition_uid_match --test test_search_normalization --test test_thai_pali_romanize_display` (`test_bare_reference_follows_the_preference`, `contains_match_finds_thai_and_siam_rath_records`, `a_romanized_page_is_rendered_with_the_romanizing_message`, `a_siam_rath_page_read_alone_is_romanized`, `only_the_siam_rath_column_is_romanized`). If one still fails, look at what the import put in the dist appdata before touching the test.
+5. **The Thai tests that build their own indexes:** `cargo test --test test_thai_fulltext --test test_thai_search_options` (15 + existing).
+6. **Everything:** `make rust-test` (capped, debug info off). Timing-assertion failures are known drift.
+
+**Then continue with:** 10.2 (mark done when 1–5 pass), 10.3 (re-run `backend/examples/thai_analyzer_bench.rs` as in its header, write the PRD §8 metrics into the doc), 10.4 (`docs/thai-tipitaka-bundle.md` §8 and §7; include the debug report's folded-text line), 10.5 (`PROJECT_MAP.md`: `test_thai_fulltext_real_data.rs`, `thai_fold.rs`, `siam_rath_terms.rs`, the `thai_words/` lists if not listed), 10.6 (`make test`, `make build -B`), 10.7 (the maintainer's hand checks), and 9.4 (draft the kit119/D-tipitaka issue; the counts are in the alignment report).
+
+**Also for the maintainer's hand checks (10.7):** the new reconcile stage "Rebuilding the th dictionary index: n/m words" shows only on an install with an old `th` dictionary folder; the debug report (Query syntax debug) for `มีสติ` and `กําหนด ๔` on `th`.
+
+**Noted, not changed:** sutta Contains ignores the `source` filter parameter (only `uid_prefix` / `uid_suffix` filter it); the GUI never sends `source` for suttas, a CLI or API caller would get unfiltered Contains results.
+
 ## Relevant Files
 
 - `backend/Cargo.toml` - `tantivy = "0.25"` → `"0.27"` (task 0.0; only `backend` names it directly).
@@ -42,6 +64,7 @@ the two versions.
 - `backend/src/search/thai_segmenter.rs` (task 6.0) - `split_compound_recursive()`, `th_seg2_split_rule()`, `th_seg2_content_ranges()`, `th_seg2_exact_ranges()`, `ThaiSeg2ContentTokenizer`, `ThaiSeg2ExactTokenizer`; `SplitRule::never_split` removed. Tests for the rule, the ranges and the original-text offsets.
 - `backend/src/search/siam_rath_terms.rs` (task 6.0) - Only candidate E is left, as `pali_thai_term()`; `pali_thai_exact_token()`, `siam_rath_word_runs()`, `PaliThai2ContentTokenizer`, `PaliThai2ExactTokenizer` (a dropped run leaves a position hole, as `ฯ` did in v1).
 - `backend/src/search/thai_fold.rs` (task 6.2) - `test_thai_pua_fold_table_is_pinned`.
+- `backend/src/search/tokenizer.rs` (task 8.0) - `fold_options_for_analyzer()`.
 - `backend/src/search/tokenizer.rs` (task 7.0) - `analyzer_set_for_dict_or_library()` (`th_seg2_*` for `th`, `{lang}_*` otherwise) and its test.
 - `backend/src/dict_index_reconcile.rs` (task 7.3) - Phase 0b rebuilds dict folders built with another schema; `ReconcileProgress::RebuildingLanguage`; `reconcile_needed()` counts such a folder.
 - `bridges/src/dictionary_manager.rs`, `backend_cli/src/startup.rs` (task 7.3) - Progress text for `RebuildingLanguage`.
@@ -49,7 +72,10 @@ the two versions.
 - `docs/fulltext-index-storage-and-file-locking.md` (task 7.0) - `INDEX_VERSION` 1.2 and what changed with it; how full builds and the reconcile pass handle a folder built with another schema.
 - `backend/src/app_data.rs` (task 7.4a) - `import_user_books()` returns the restored books' library languages; `import_user_data_from_assets()` indexes them.
 - `PROJECT_MAP.md` (task 7.4a) - The upgrade import step names the library index rebuild.
+- `backend/tests/test_thai_fulltext_real_data.rs` (task 10.1) - Ignored real-data test on the release archives: compound-part floors, the Mahamakut glyph and `ฐ` words, Siam Rath stemming, phinthu-insensitivity, Roman queries.
+- `backend/src/search/searcher.rs` (task 8.0) - `debug_query()` shows the folded query for the Thai analyzers and words the content / content_exact comparison for them.
 - `backend/src/storage_diagnostics.rs` (task 7.0) - Test: the wrapper-open probe reads a `th_seg2` dictionary and library index; a comment names `th_seg2_stem`.
+- `backend/tests/test_thai_fulltext.rs` (task 8.0) - The debug report test.
 - `backend/tests/test_thai_fulltext.rs` (task 7.0) - A `th` dictionary and a `th` library folder built with `th_stem` are replaced by the full build with `th_seg2_*`; a Thai phrase and a compound part find the record.
 - `backend/src/search/tokenizer.rs` (task 6.0) - `TH_SEG2_*`, `PLI_THAI2_*` registered on every index; `analyzer_set_for_target()` returns them; tests through the registered names.
 - `backend/tests/test_thai_fulltext.rs` (task 6.0) - v2 folder analyzers; compound parts, folds and phinthu through a real index; Siam Rath stemming, phinthu and Roman queries; whole word ranked above a compound part; snippet offsets after `ํา` / Thai digits; v1 indexes still search; a `th_stem` or `th_seg1` folder is replaced by the v2 build.
@@ -379,12 +405,12 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 7.7 `cd backend && cargo test`, `cd backend_cli && cargo test` pass.
     - Run 2026-12-01 (capped, debug info off): `backend` 1 902 passed, 5 failed, 32 ignored; `backend_cli` 231 passed; `make build -B` builds. The 5 failures need the Thai bundle's records in the dist `appdata.sqlite3`, which the new bootstrap ships only in `suttas_bundle_thai_tipitaka.sqlite3`: `test_bare_reference_follows_the_preference` (`uid:mn1/pli/siam` returns a broad `mn1` list when the record is absent), `contains_match_finds_thai_and_siam_rath_records`, and the three `test_thai_pali_romanize_display` tests ("fixture record"). Not caused by 7.0.
 
-- [ ] 8.0 Debug report (FR-8)
+- [x] 8.0 Debug report (FR-8)
 
   **Spec:** `FulltextSearcher::debug_query()` (searcher.rs ~309). For a folder whose analyzers are `th_seg2_*` or `pli_thai2_*`, add a line "Folded text:" with the query after the fold (content and exact options), before the token lines. The token lines already read the names from the schema. The "Stemming effect" line becomes "content differs from content_exact" for these folders (wording only).
 
-  - [ ] 8.1 Add the folded-text line and adjust the wording.
-  - [ ] 8.2 Test: the debug text for `มีสติ` on a v2 index shows `มี, สติ` for content and `มีสติ` for content_exact.
+  - [x] 8.1 Add the folded-text line and adjust the wording. (`fold_options_for_analyzer()` in `tokenizer.rs` gives each Thai analyzer's fold; for those folders the stemming line reads "content differs from content_exact" / "content and content_exact give the same tokens".)
+  - [x] 8.2 Test (`test_debug_query_shows_the_fold_and_both_fields_on_thai_folders`): the debug text for `มีสติ` on a v2 index shows `มี, สติ` for content and `มีสติ` for content_exact.
 
 - [ ] 9.0 thai-tipitaka-parser: private-use glyphs (FR-3)
 
@@ -400,7 +426,9 @@ Update the file after completing each sub-task, not just after completing an ent
 
   **Spec:** the success metrics of the PRD §8. The re-bootstrap is the maintainer's long job: tell them the memory cap and parallelism before it starts.
 
-  - [ ] 10.1 Ignored real-data test in `backend/tests/test_thai_fulltext.rs` against the dist indexes (read-only): the compound-part queries reach the S-1 numbers; `ปฐมฌาน`, `ทิฏฐิ`, `ฐาน` find every Mahamakut document Contains finds; `ปฏิจฺจสมุปฺปาท` in Siam Rath Fulltext ≥ Contains; each Pāli query gives the same documents with and without phinthu; a Roman query returns no `siam` result.
+  - [x] 10.1 Ignored real-data test (written as `backend/tests/test_thai_fulltext_real_data.rs`, on the release archives, see below): the compound-part queries reach the S-1 numbers; no private-use glyph left in Mahamakut, `ปฐมฌาน`, `ทิฏฐิ` find every Mahamakut document Contains finds, `ฐาน` reaches its floor (PRD §8, reworded); `ปฏิจฺจสมุปฺปาท` in Siam Rath Fulltext ≥ Contains; each Pāli query gives the same documents with and without phinthu; a Roman query returns no `siam` result.
+    - Written as its own binary, `backend/tests/test_thai_fulltext_real_data.rs` (it initializes the global app data), on the release archives instead of the dist folder: `suttas_lang_th` and `suttas_bundle_thai_tipitaka` imported into an empty appdata in a temp `SIMSAPA_DIR`, as the app installs them (`THAI_RELEASE_DIR=…/releases/<date>-dev`). Sources are filtered by uid suffix: sutta Contains does not apply `source` (the GUI never sends it).
+    - Run 2026-12-01 on `releases/2026-12-01-dev` (passes, 6.5 min debug build). Compound parts, docs in royal + mcu + mbu + siam_rath, Fulltext / Contains: `สติ` 835 / 899, `ทุกข์` 1 274 / 1 274, `ธรรม` 2 527 / 2 700, `นิพพาน` 588 / 588, `ฌาน` 507 / 510, `สมาธิ` 788 / 788, `ศีล` 693 / 701, `กาม` 798 / 845, `รูป` 1 459 / 1 476, `จิต` 1 171 / 1 244, `ตา` 521 / 1 866 (= the S-1 numbers; they are the floors). Mahamakut: 0 records with a private-use glyph; `ปฐมฌาน` 98 / 98, `ทิฏฐิ` 151 ⊇ 149; `ฐาน` 138 against Contains 229, the 91 others hold `ฐาน` only inside another word (`ฐานะ`, `สติปัฏฐาน`, `อธิษฐาน`, `หลักฐาน`, `สัณฐาน`), so `ฐาน` has a floor, not ⊇. Siam Rath `ปฏิจฺจสมุปฺปาท` 4 / 4. With and without phinthu: 52 / 52 in Siam Rath and in Mahamakut. Roman queries: no Siam Rath record; `ภิกฺขเว dhamma` finds them.
   - [ ] 10.2 Ask the maintainer to re-bootstrap `--only-bundles thai_tipitaka --only-languages th` (doc §1.2 step 3), with the cap and parallelism stated; then run 10.1 and the existing Thai tests (`test_thai_search_options`, `test_thai_tipitaka_real_commentary`).
   - [ ] 10.3 Re-run the bench (5.0) on the rebuilt data and check the PRD success metrics; write the numbers into the doc.
   - [ ] 10.4 `docs/thai-tipitaka-bundle.md` §8: the v2 analyzers table, the fold, phinthu handling, compound splitting, the measured results; §7: Roman queries never match Siam Rath. Describe current behaviour only (no history).

@@ -282,6 +282,21 @@ pub fn analyzer_set_for_dict_or_library(language: &str) -> AnalyzerSet {
     }
 }
 
+/// The character fold (`thai_fold()`) an analyzer applies before it
+/// segments, or `None` for an analyzer without one. The query debug report
+/// shows the folded query with it.
+pub fn fold_options_for_analyzer(name: &str) -> Option<crate::search::thai_fold::FoldOptions> {
+    use crate::search::siam_rath_terms::{SIAM_RATH_CONTENT_FOLD, SIAM_RATH_EXACT_FOLD};
+    use crate::search::thai_segmenter::{TH_SEG2_CONTENT_FOLD, TH_SEG2_EXACT_FOLD};
+    match name {
+        TH_SEG2_STEM | TH_SEG2_FOLD => Some(TH_SEG2_CONTENT_FOLD),
+        TH_SEG2_NORMALIZE => Some(TH_SEG2_EXACT_FOLD),
+        PLI_THAI2_STEM => Some(SIAM_RATH_CONTENT_FOLD),
+        PLI_THAI2_NORMALIZE => Some(SIAM_RATH_EXACT_FOLD),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
