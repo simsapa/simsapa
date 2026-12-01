@@ -56,6 +56,19 @@ thread_local! {
             .filter(AsciiFoldingFilter)
             .build(),
     );
+    /// Lowercase and niggahita only: the romanization with its diacritics,
+    /// for `skeleton_fold_diacritics()`.
+    static PRE_FOLD: RefCell<TextAnalyzer> = RefCell::new(
+        TextAnalyzer::builder(RawTokenizer::default())
+            .filter(LowerCaser)
+            .filter(NiggahitaNormalizer)
+            .build(),
+    );
+    static ASCII: RefCell<TextAnalyzer> = RefCell::new(
+        TextAnalyzer::builder(RawTokenizer::default())
+            .filter(AsciiFoldingFilter)
+            .build(),
+    );
     static STEM: RefCell<TextAnalyzer> = RefCell::new(
         TextAnalyzer::builder(RawTokenizer::default())
             .filter(StemmerFilter::new(Algorithm::Pali))
@@ -88,6 +101,20 @@ fn romanized(token: &str, strip_phinthu: bool) -> Option<String> {
     let roman = thai_pali_to_roman(&folded);
     let pre = run(&PRE_STEM, &roman);
     (!pre.is_empty()).then_some(pre)
+}
+
+/// The folded and romanized token, lowercase, with its diacritics kept, or
+/// `None` as for `romanized()`.
+fn romanized_with_diacritics(token: &str, strip_phinthu: bool) -> Option<String> {
+    if token.chars().any(is_latin_letter) {
+        return None;
+    }
+    let folded = thai_fold(token, FoldOptions { strip_phinthu, fold_sara_am: false }).text;
+    if !folded.chars().any(|c| c.is_alphanumeric() && !is_thai_punctuation_letter(c)) {
+        return None;
+    }
+    let roman = run(&PRE_FOLD, &thai_pali_to_roman(&folded));
+    (!roman.is_empty()).then_some(roman)
 }
 
 fn stem(ascii: &str) -> String {
@@ -146,6 +173,63 @@ pub fn skeleton_fold(ascii: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| ascii.to_string())
 }
 
+/// `skeleton_fold()` on the romanization before ASCII folding, so that it
+/// sees what the Thai letters wrote:
+///
+/// - Only a short `a` is dropped: the inherent vowel that a missing phinthu
+///   leaves, never a written `ā` (`pajānāti` stays apart from `pajāti`).
+/// - A geminate is the same letter on both sides (`ñañ` → `ññ`, but `nañ`
+///   keeps its `a`), and an aspirate counts as its stop (`kakh` → `kkh`).
+/// - A nasal cluster is a nasal before a stop of its own class: `ṅ` before
+///   `k g`, `ñ` before `c j`, `ṇ` before `ṭ ḍ`, `n` before `t d`, `m` before
+///   `p b`.
+/// - `ṁ` before a stop becomes the nasal of the stop's class, so `saṁgha`
+///   and `saṅgha` meet.
+pub fn skeleton_fold_diacritics(roman: &str) -> String {
+    const STOPS: &[char] = &['k', 'g', 'c', 'j', 'ṭ', 'ḍ', 't', 'd', 'p', 'b'];
+    const VOWELS: &[char] = &['a', 'ā', 'i', 'ī', 'u', 'ū', 'e', 'o'];
+    let c: Vec<char> = roman.chars().collect();
+    let is_consonant = |x: char| x.is_alphabetic() && !VOWELS.contains(&x);
+    let class_nasal = |stop: char| match stop {
+        'k' | 'g' => Some('ṅ'),
+        'c' | 'j' => Some('ñ'),
+        'ṭ' | 'ḍ' => Some('ṇ'),
+        't' | 'd' => Some('n'),
+        'p' | 'b' => Some('m'),
+        _ => None,
+    };
+    // The plain consonant of the unit that ends at index i (`kh` → `k`).
+    let unit_ending_at = |i: usize| -> (char, bool) {
+        if c[i] == 'h' && i > 0 && STOPS.contains(&c[i - 1]) { (c[i - 1], true) } else { (c[i], false) }
+    };
+
+    let mut out = String::with_capacity(roman.len());
+    let mut i = 0;
+    while i < c.len() {
+        let x = c[i];
+        if x == 'a' && i > 0 && i + 1 < c.len() && is_consonant(c[i - 1]) && is_consonant(c[i + 1]) {
+            let (prev, aspirate) = unit_ending_at(i - 1);
+            let next = c[i + 1];
+            let geminate = !aspirate && prev == next && next != 'h';
+            let nasal_cluster = class_nasal(next) == Some(prev);
+            if geminate || nasal_cluster {
+                i += 1;
+                continue;
+            }
+        }
+        if x == 'ṁ' && i + 1 < c.len() {
+            if let Some(n) = class_nasal(c[i + 1]) {
+                out.push(n);
+                i += 1;
+                continue;
+            }
+        }
+        out.push(x);
+        i += 1;
+    }
+    out
+}
+
 /// Candidate A: keep phinthu, romanize, stem.
 pub fn pali_thai_token_a(token: &str) -> Option<String> {
     romanized(token, false).map(|r| stem(&r))
@@ -166,13 +250,24 @@ pub fn pali_thai_token_d(token: &str) -> Option<String> {
     romanized(token, true).map(|r| stem(&skeleton_fold(&r)))
 }
 
+/// Candidate E: remove phinthu, romanize, `skeleton_fold_diacritics()`,
+/// ASCII folding, stem. D with the fold before ASCII folding.
+pub fn pali_thai_token_e(token: &str) -> Option<String> {
+    romanized_with_diacritics(token, true).map(|r| stem(&run(&ASCII, &skeleton_fold_diacritics(&r))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     type Candidate = fn(&str) -> Option<String>;
-    const ALL: [(&str, Candidate); 4] =
-        [("A", pali_thai_token_a), ("B", pali_thai_token_b), ("C", pali_thai_token_c), ("D", pali_thai_token_d)];
+    const ALL: [(&str, Candidate); 5] = [
+        ("A", pali_thai_token_a),
+        ("B", pali_thai_token_b),
+        ("C", pali_thai_token_c),
+        ("D", pali_thai_token_d),
+        ("E", pali_thai_token_e),
+    ];
 
     #[test]
     fn test_inflected_forms_give_one_term() {
@@ -208,8 +303,8 @@ mod tests {
 
     #[test]
     fn test_phinthu_insensitive_candidates() {
-        // B and D remove phinthu before anything else: equal by construction.
-        for (name, f) in [("B", pali_thai_token_b as Candidate), ("D", pali_thai_token_d)] {
+        // B, D and E remove phinthu before anything else: equal by construction.
+        for (name, f) in [("B", pali_thai_token_b as Candidate), ("D", pali_thai_token_d), ("E", pali_thai_token_e)] {
             for (with, without) in [
                 ("ปฏิจฺจสมุปฺปาท", "ปฏิจจสมุปปาท"),
                 ("ภิกฺขุ", "ภิกขุ"),
@@ -232,6 +327,33 @@ mod tests {
         assert_eq!(pali_thai_token_d("ภิกฺขุสฺส"), pali_thai_token_d("ภิกฺขุ"));
         assert_eq!(pali_thai_token_d("ธมฺมสฺส"), pali_thai_token_d("ธมฺโม"));
         assert_eq!(pali_thai_token_d("ธมฺมสฺส"), pali_thai_token_d("ธมมสส"));
+        for (with, base) in [("ภิกฺขุสฺส", "ภิกฺขุ"), ("ธมฺมสฺส", "ธมฺโม"), ("ธมมสส", "ธมฺโม")] {
+            assert_eq!(pali_thai_token_e(with), pali_thai_token_e(base), "{}", with);
+        }
+    }
+
+    #[test]
+    fn test_e_keeps_written_long_vowels_and_nasal_classes_apart() {
+        // D drops the ASCII-folded `ā` and joins these; E keeps them apart.
+        for (x, y) in [("ปชานาติ", "ปชาติ"), ("วนานิ", "วณฺณิยํ"), ("อนนฺตํ", "อญฺญาตํ"), ("ปญฺญาย", "ปานานํ")] {
+            assert_ne!(pali_thai_token_e(x), pali_thai_token_e(y), "{} {}", x, y);
+        }
+        // What the fold is for still meets.
+        for (x, y) in [("สํขารา", "สงฺขารา"), ("อุปปชฺชติ", "อุปฺปชฺชติ"), ("ภิกขุ", "ภิกฺขุ"), ("สํฆสฺส", "สงฺเฆ")] {
+            assert_eq!(pali_thai_token_e(x), pali_thai_token_e(y), "{} {}", x, y);
+        }
+    }
+
+    #[test]
+    fn test_skeleton_fold_diacritics() {
+        assert_eq!(skeleton_fold_diacritics("paṭicacasamupapāda"), "paṭiccasamuppāda");
+        assert_eq!(skeleton_fold_diacritics("bhikakhusasa"), "bhikkhussa");
+        assert_eq!(skeleton_fold_diacritics("saṁgha"), "saṅgha");
+        assert_eq!(skeleton_fold_diacritics("saṁkhāra"), "saṅkhāra");
+        assert_eq!(skeleton_fold_diacritics("pajānāti"), "pajānāti");
+        assert_eq!(skeleton_fold_diacritics("sañañā"), "saññā");
+        assert_eq!(skeleton_fold_diacritics("sanañā"), "sanañā");
+        assert_eq!(skeleton_fold_diacritics("khak"), "khak");
     }
 
     #[test]

@@ -12,7 +12,7 @@
 //! folders, and Royal alone) for the build time, the index size, the query
 //! latency and the order of the top 10 results (whole-word matches first?).
 //!
-//! **S-2 (Siam Rath, `pli_thai2_*`):** the index-term candidates A–D of
+//! **S-2 (Siam Rath, `pli_thai2_*`):** the index-term candidates A–E of
 //! `siam_rath_terms.rs` and the v1 analyzer, over the Siam Rath records:
 //! documents found against containment for a Pāli query list with and
 //! without phinthu, the different words each candidate merges (a seeded
@@ -24,8 +24,17 @@
 //!     cd backend && cargo run --release --example thai_analyzer_bench -- \
 //!         <appdata.sqlite3> <out-dir> [--s1] [--s2] [--no-index] [--threads <n>]
 //!
-//! With neither `--s1` nor `--s2`, both run. `--no-index` skips the Tantivy
-//! indexes (S-1 costs and ranking).
+//! **Mahamakut routing (`--mbu`):** the Pāli quotes of the Mahamakut
+//! commentary. A whitespace chunk that holds Thai-script Pāli gives Siam Rath
+//! terms (candidate E) besides its Thai-path tokens; a chunk that joins Pāli
+//! to Thai words without a space has its Pāli run cut out at the newmm word
+//! boundaries. Measures the documents found for the Pāli query list by the
+//! Thai tokens alone and by the Thai tokens OR the Pāli terms (a separate
+//! field, since Tantivy requires every token of a query word, stacked ones
+//! included), with and without phinthu, and lists the runs cut out.
+//!
+//! With none of `--s1`, `--s2`, `--mbu`, all run. `--no-index` skips the
+//! Tantivy indexes (S-1 costs and ranking).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -43,7 +52,9 @@ use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, Toke
 use tantivy::{doc, Index, TantivyDocument};
 
 use simsapa_backend::logger;
-use simsapa_backend::search::siam_rath_terms::{pali_thai_token_a, pali_thai_token_b, pali_thai_token_c, pali_thai_token_d};
+use simsapa_backend::search::siam_rath_terms::{
+    pali_thai_token_a, pali_thai_token_b, pali_thai_token_c, pali_thai_token_d, pali_thai_token_e,
+};
 use simsapa_backend::search::thai_fold::{thai_fold, FoldOptions};
 use simsapa_backend::search::thai_segmenter::{is_thai_script_pali_word, seg1_word_ranges, split_compound, SplitRule};
 use simsapa_backend::search::tokenizer::register_tokenizers;
@@ -108,19 +119,21 @@ struct Args {
     out_dir: PathBuf,
     s1: bool,
     s2: bool,
+    mbu: bool,
     index: bool,
     threads: usize,
 }
 
 fn parse_args() -> AnyResult<Args> {
-    let usage = "Usage: thai_analyzer_bench <appdata.sqlite3> <out-dir> [--s1] [--s2] [--no-index] [--threads <n>]";
+    let usage = "Usage: thai_analyzer_bench <appdata.sqlite3> <out-dir> [--s1] [--s2] [--mbu] [--no-index] [--threads <n>]";
     let mut pos = Vec::new();
-    let (mut s1, mut s2, mut index, mut threads) = (false, false, true, 4usize);
+    let (mut s1, mut s2, mut mbu, mut index, mut threads) = (false, false, false, true, 4usize);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--s1" => s1 = true,
             "--s2" => s2 = true,
+            "--mbu" => mbu = true,
             "--no-index" => index = false,
             "--threads" => threads = it.next().ok_or(usage)?.parse()?,
             "-h" | "--help" => return Err(usage.into()),
@@ -130,11 +143,12 @@ fn parse_args() -> AnyResult<Args> {
     if pos.len() != 2 {
         return Err(usage.into());
     }
-    if !s1 && !s2 {
+    if !s1 && !s2 && !mbu {
         s1 = true;
         s2 = true;
+        mbu = true;
     }
-    Ok(Args { db: PathBuf::from(&pos[0]), out_dir: PathBuf::from(&pos[1]), s1, s2, index, threads: threads.max(1) })
+    Ok(Args { db: PathBuf::from(&pos[0]), out_dir: PathBuf::from(&pos[1]), s1, s2, mbu, index, threads: threads.max(1) })
 }
 
 // ===== Database =====
@@ -252,8 +266,13 @@ fn split_word(word: &str, split: Split) -> Vec<(usize, usize)> {
     }
 }
 
+/// Draft of the `min3-rec` lists (for the maintainer's review): dictionary
+/// words that are never a part, and words under 3 chars that may be one.
+const DRAFT_NEVER_PART: &[&str] = &["ประ", "เกีย", "อันต", "เณร"];
+const DRAFT_SHORT_PARTS: &[&str] = &["มี", "ผล", "บท", "ภพ"];
+
 fn candidates(never_split: &'static [&'static str]) -> Vec<Candidate> {
-    let rule = |min: usize, never: &'static [&'static str]| SplitRule { min_part_chars: min, never_split: never };
+    let rule = |min: usize, never: &'static [&'static str]| SplitRule { min_part_chars: min, never_split: never, ..SplitRule::PLAIN };
     vec![
         Candidate { name: "v1", v1: true, split: Split::Whole },
         Candidate { name: "v2-whole", v1: false, split: Split::Whole },
@@ -265,6 +284,16 @@ fn candidates(never_split: &'static [&'static str]) -> Vec<Candidate> {
         Candidate { name: "never-rec", v1: false, split: Split::Recursive(rule(1, never_split)) },
         Candidate { name: "min3-rec", v1: false, split: Split::Recursive(rule(3, &[])) },
         Candidate { name: "min4-rec", v1: false, split: Split::Recursive(rule(4, &[])) },
+        Candidate {
+            name: "min3-rec-lists",
+            v1: false,
+            split: Split::Recursive(SplitRule {
+                min_part_chars: 3,
+                never_split: &[],
+                never_part: DRAFT_NEVER_PART,
+                short_parts: DRAFT_SHORT_PARTS,
+            }),
+        },
     ]
 }
 
@@ -937,8 +966,13 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         }
     }
     let mut split_summary = String::from("| Rule | Distinct words split | Occurrences split |\n|---|---|---|\n");
-    for (name, min) in [("plain-rec", 1usize), ("min3-rec", 3), ("min4-rec", 4)] {
-        let rule = SplitRule { min_part_chars: min, never_split: &[] };
+    let lists = SplitRule { min_part_chars: 3, never_split: &[], never_part: DRAFT_NEVER_PART, short_parts: DRAFT_SHORT_PARTS };
+    for (name, rule) in [
+        ("plain-rec", SplitRule::PLAIN),
+        ("min3-rec", SplitRule { min_part_chars: 3, ..SplitRule::PLAIN }),
+        ("min4-rec", SplitRule { min_part_chars: 4, ..SplitRule::PLAIN }),
+        ("min3-rec-lists", lists),
+    ] {
         let mut rows: Vec<(usize, &str, String)> = word_freq
             .iter()
             .map(|(&w, &n)| (n, w, split_word(w, Split::Recursive(rule))))
@@ -948,12 +982,52 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         let occ: usize = rows.iter().map(|r| r.0).sum();
         let _ = writeln!(split_summary, "| {} | {} | {} |", name, rows.len(), occ);
-        let mut t = String::from("freq\tword\tparts\n");
+        let mut t = String::from("freq\tword\tparts\tpart_freqs\n");
         for (n, w, p) in &rows {
-            let _ = writeln!(t, "{}\t{}\t{}", n, w, p);
+            let fs: Vec<String> = p.split('·').map(|x| word_freq.get(x).copied().unwrap_or(0).to_string()).collect();
+            let _ = writeln!(t, "{}\t{}\t{}\t{}", n, w, p, fs.join("·"));
         }
         write_file(&args.out_dir, &format!("s1_split_words_{}.tsv", name), &t)?;
     }
+    // Candidates for the short-parts list: frequent free words under 3 chars,
+    // with every word whose min3-rec split changes when one is allowed.
+    {
+        let min3 = SplitRule { min_part_chars: 3, ..SplitRule::PLAIN };
+        let mut cands: Vec<(&str, usize)> = word_freq
+            .iter()
+            .filter(|(w, n)| w.chars().count() < 3 && **n >= 200 && w.chars().any(|c| ('\u{0E01}'..='\u{0E2E}').contains(&c)))
+            .map(|(w, n)| (*w, *n))
+            .collect();
+        cands.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let mut t = String::from("short_word\tfree_freq\twords_changed\toccurrences_changed\texamples\n");
+        for (x, xf) in cands {
+            let allowed: &'static [&'static str] = Box::leak(vec![&*Box::leak(x.to_string().into_boxed_str())].into_boxed_slice());
+            let with = SplitRule { short_parts: allowed, ..min3 };
+            let mut changed: Vec<(usize, &str, String)> = Vec::new();
+            for (&w, &n) in &word_freq {
+                if w == x || !w.contains(x) {
+                    continue;
+                }
+                let a = split_word(w, Split::Recursive(min3));
+                let b = split_word(w, Split::Recursive(with));
+                if a != b {
+                    changed.push((n, w, b.iter().map(|&(p, q)| &w[p..q]).collect::<Vec<_>>().join("·")));
+                }
+            }
+            changed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+            let occ: usize = changed.iter().map(|c| c.0).sum();
+            let ex: Vec<String> = changed.iter().take(40).map(|(n, _, p)| format!("{} {}", p, n)).collect();
+            let _ = writeln!(t, "{}\t{}\t{}\t{}\t{}", x, xf, changed.len(), occ, ex.join(", "));
+        }
+        write_file(&args.out_dir, "s1_short_part_candidates.tsv", &t)?;
+    }
+    let mut freq_rows: Vec<(&&str, &usize)> = word_freq.iter().collect();
+    freq_rows.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let mut freq_tsv = String::from("freq\tword\n");
+    for (w, n) in freq_rows {
+        let _ = writeln!(freq_tsv, "{}\t{}", n, w);
+    }
+    write_file(&args.out_dir, "s1_word_freq.tsv", &freq_tsv)?;
     let mut split_rows: Vec<(usize, &str, Vec<(usize, usize)>)> = word_freq
         .iter()
         .map(|(&w, &n)| (n, w, split_word(w, Split::Recursive(SplitRule::PLAIN))))
@@ -1126,12 +1200,204 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
     Ok(())
 }
 
+// ===== Mahamakut routing =====
+
+/// `text` without phinthu, and for each of its bytes (plus the end) the byte
+/// offset in `text`.
+fn strip_phinthu_with_map(text: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut map = Vec::with_capacity(text.len() + 1);
+    for (i, c) in text.char_indices() {
+        if c == PHINTHU {
+            continue;
+        }
+        for k in 0..c.len_utf8() {
+            map.push(i + k);
+        }
+        out.push(c);
+    }
+    map.push(text.len());
+    (out, map)
+}
+
+/// The Pāli runs of one whitespace chunk (byte ranges in the phinthu-kept
+/// text), given the newmm words inside it (ranges in the same text). A chunk
+/// with no Thai-only letter is one run; otherwise a run is a maximal sequence
+/// of words that use only the Pāli alphabet and hold at least one Pāli mark.
+/// Also returns the number of words with a Pāli mark that hold Thai-only
+/// letters (newmm glued Thai and Pāli; left to the Thai path).
+fn pali_runs(text: &str, chunk: (usize, usize), words: &[(usize, usize)]) -> (Vec<(usize, usize)>, usize) {
+    let w = &text[chunk.0..chunk.1];
+    if !w.chars().any(is_thai_only_char) {
+        return (vec![chunk], 0);
+    }
+    let mut runs = Vec::new();
+    let mut impure_seeds = 0;
+    let mut cur: Option<(usize, usize, bool)> = None;
+    for &(a, b) in words {
+        let t = &text[a..b];
+        let seed = is_thai_script_pali_word(t);
+        let pure = !t.chars().any(is_thai_only_char);
+        if seed && !pure {
+            impure_seeds += 1;
+        }
+        if pure {
+            cur = Some(match cur {
+                Some((s, _, has)) => (s, b, has || seed),
+                None => (a, b, seed),
+            });
+        } else if let Some((s, e, has)) = cur.take() {
+            if has {
+                runs.push((s, e));
+            }
+        }
+    }
+    if let Some((s, e, true)) = cur {
+        runs.push((s, e));
+    }
+    (runs, impure_seeds)
+}
+
+fn pali_terms(run: &str) -> Vec<String> {
+    word_runs(run).into_iter().filter_map(pali_thai_token_e).collect()
+}
+
+fn run_mbu(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
+    out!("Mahamakut routing: loading the mbu records");
+    let rows = load_rows(conn, "language = 'th' AND source_uid = 'mbu'")?;
+    let cand = Candidate { name: "min3-rec", v1: false, split: Split::Recursive(SplitRule { min_part_chars: 3, ..SplitRule::PLAIN }) };
+
+    let mut docs: Vec<ThaiDoc> = Vec::with_capacity(rows.len());
+    let mut exact_texts: Vec<String> = Vec::with_capacity(rows.len());
+    let mut doc_terms: Vec<HashSet<String>> = Vec::with_capacity(rows.len());
+    let (mut pali_chunks, mut joined_chunks, mut runs_cut, mut joined_no_run, mut impure_total) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut samples: BTreeMap<String, (usize, String)> = BTreeMap::new();
+
+    for r in rows {
+        let raw = r.content_plain.unwrap_or_default();
+        let exact = thai_fold(&raw, EXACT_FOLD).text;
+        let (stripped, map) = strip_phinthu_with_map(&exact);
+        let words = seg1_word_ranges(&stripped);
+        // newmm words in the phinthu-kept text.
+        let words_e: Vec<(usize, usize)> = words.iter().map(|&(a, b)| (map[a], map[b])).collect();
+        let mut terms = HashSet::new();
+        for c in whitespace_chunks(&exact) {
+            let Some(chunk) = trim_to_word(&exact, c) else { continue };
+            if !is_thai_script_pali_word(&exact[chunk.0..chunk.1]) {
+                continue;
+            }
+            pali_chunks += 1;
+            let lo = words_e.partition_point(|w| w.0 < chunk.0);
+            let hi = words_e.partition_point(|w| w.1 <= chunk.1);
+            let inside = &words_e[lo..hi.max(lo)];
+            let (runs, impure) = pali_runs(&exact, chunk, inside);
+            impure_total += impure;
+            let joined = runs.len() != 1 || runs[0] != chunk;
+            if joined {
+                joined_chunks += 1;
+                runs_cut += runs.len();
+                if runs.is_empty() {
+                    joined_no_run += 1;
+                }
+                let key = exact[chunk.0..chunk.1].to_string();
+                let shown: Vec<&str> = runs.iter().map(|&(a, b)| &exact[a..b]).collect();
+                let segs: Vec<&str> = inside.iter().map(|&(a, b)| &exact[a..b]).collect();
+                let e = samples.entry(key).or_insert((0, format!("{} ⟶ [{}]", segs.join("·"), shown.join(", "))));
+                e.0 += 1;
+            }
+            for (a, b) in runs {
+                terms.extend(pali_terms(&exact[a..b]));
+            }
+        }
+        doc_terms.push(terms);
+        docs.push(ThaiDoc { uid: r.uid, source: r.source_uid, raw, folded: stripped, v1_words: Vec::new(), v2_words: words });
+        exact_texts.push(exact);
+    }
+    out!("  {} records, {} Pāli chunks, {} joined", docs.len(), pali_chunks, joined_chunks);
+    let corpus = Corpus::build(&docs, &cand);
+
+    let mut md = String::from("# Mahamakut: Pāli quotes, Thai tokens and Siam Rath terms\n\n");
+    let _ = writeln!(md, "{} `mbu` records. Thai path = fold, phinthu removed, newmm, `min3-rec` (no lists). \
+        Pāli terms = candidate E of each Pāli run, in a field of their own. A query word with phinthu is Pāli: it gives its \
+        E term too; a query word without phinthu gives Thai tokens only. Found = a consecutive run of Thai tokens, or \
+        (Thai + Pāli) the E term. Contains = the query, phinthu kept, in the folded text.\n", docs.len());
+    let _ = writeln!(md, "| Query | Thai only | Thai + Pāli | Without phinthu | Contains | Missed (Thai only) | Missed (Thai + Pāli) |");
+    let _ = writeln!(md, "|---|---|---|---|---|---|---|");
+    let mut tsv = String::from("query\tthai_only\tthai_or_pali\twithout_phinthu\tcontains\tmissed_thai\tmissed_union\tterm\n");
+    let (mut s_thai, mut s_union, mut s_without, mut s_contains, mut s_mt, mut s_mu, mut s_same) = (0, 0, 0, 0, 0, 0, 0);
+    for &q in PALI_QUERIES {
+        let without: String = q.chars().filter(|&c| c != PHINTHU).collect();
+        let thai = corpus.docs_with_run(&query_tokens(q, &cand).1);
+        let qterms = if is_thai_script_pali_word(q) { pali_terms(q) } else { Vec::new() };
+        let mut union = thai.clone();
+        if !qterms.is_empty() {
+            for (d, t) in doc_terms.iter().enumerate() {
+                if qterms.iter().all(|x| t.contains(x)) {
+                    union.insert(d as u32);
+                }
+            }
+        }
+        let without_docs = corpus.docs_with_run(&query_tokens(&without, &cand).1);
+        let fq = thai_fold(q, EXACT_FOLD).text;
+        let contains: HashSet<u32> =
+            exact_texts.iter().enumerate().filter(|(_, t)| t.contains(&fq)).map(|(d, _)| d as u32).collect();
+        let mt = contains.difference(&thai).count();
+        let mu = contains.difference(&union).count();
+        s_same += (without_docs == thai) as usize;
+        s_thai += thai.len();
+        s_union += union.len();
+        s_without += without_docs.len();
+        s_contains += contains.len();
+        s_mt += mt;
+        s_mu += mu;
+        let _ = writeln!(md, "| {} | {} | {} | {} | {} | {} | {} |", q, thai.len(), union.len(), without_docs.len(), contains.len(), mt, mu);
+        let _ = writeln!(tsv, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", q, thai.len(), union.len(), without_docs.len(), contains.len(), mt, mu, qterms.join(" "));
+    }
+    let _ = writeln!(md, "| **Sum** | {} | {} | {} | {} | {} | {} |", s_thai, s_union, s_without, s_contains, s_mt, s_mu);
+    let _ = writeln!(md, "\nWithout phinthu = Thai only: {} / {} queries.\n", s_same, PALI_QUERIES.len());
+
+    let _ = writeln!(md, "## Chunks that join Pāli to Thai words\n");
+    let _ = writeln!(md, "Pāli chunks {}; joined {}; Pāli runs cut out {}; joined chunks with no run {}; newmm words with a Pāli mark \
+        and Thai-only letters (left to the Thai path) {}.\n", pali_chunks, joined_chunks, runs_cut, joined_no_run, impure_total);
+    let mut sample: Vec<(&String, &(usize, String))> = samples.iter().collect();
+    sample.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    let mut runs_tsv = String::from("count\tchunk\twords_and_runs\n");
+    for (k, (n, v)) in &sample {
+        let _ = writeln!(runs_tsv, "{}\t{}\t{}", n, k, v);
+    }
+    let mut rng = SplitMix(42);
+    let mut picked: Vec<usize> = (0..sample.len()).collect();
+    for i in (1..picked.len()).rev() {
+        let j = (rng.next() % (i as u64 + 1)) as usize;
+        picked.swap(i, j);
+    }
+    let _ = writeln!(md, "Most frequent:\n");
+    for (k, (n, v)) in sample.iter().take(15) {
+        let _ = writeln!(md, "- `{}` × {}: {}", k, n, v);
+    }
+    let _ = writeln!(md, "\nRandom sample (seed 42):\n");
+    for &i in picked.iter().take(25) {
+        let (k, (n, v)) = sample[i];
+        let _ = writeln!(md, "- `{}` × {}: {}", k, n, v);
+    }
+    write_file(&args.out_dir, "mbu.md", &md)?;
+    write_file(&args.out_dir, "mbu_queries.tsv", &tsv)?;
+    write_file(&args.out_dir, "mbu_joined_runs.tsv", &runs_tsv)?;
+    Ok(())
+}
+
 // ===== S-2 =====
 
 type TermFn = fn(&str) -> Option<String>;
 
 fn s2_candidates() -> Vec<(&'static str, TermFn)> {
-    vec![("A", pali_thai_token_a), ("B", pali_thai_token_b), ("C", pali_thai_token_c), ("D", pali_thai_token_d)]
+    vec![
+        ("A", pali_thai_token_a),
+        ("B", pali_thai_token_b),
+        ("C", pali_thai_token_c),
+        ("D", pali_thai_token_d),
+        ("E", pali_thai_token_e),
+    ]
 }
 
 struct SplitMix(u64);
@@ -1241,7 +1507,7 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         .map(|q| texts.iter().enumerate().filter(|(_, t)| t.contains(q)).map(|(i, _)| i as u32).collect())
         .collect();
 
-    // v1 first, then A–D.
+    // v1 first, then A–E.
     let mut all: Vec<(String, TermCorpus, Box<dyn Fn(&str) -> Vec<String>>)> = Vec::new();
     {
         let seqs: Vec<Vec<String>> = texts.iter().map(|t| v1_terms(t)).collect();
@@ -1314,19 +1580,9 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
     // Merges beyond A: different A-terms that B / C / D join, and A-terms they split.
     let a_map = &terms_by_cand[0].1;
     let freq: HashMap<&str, usize> = surface_list.iter().map(|(w, n)| (w.as_str(), *n)).collect();
-    // A-term → its most frequent surface token.
-    let mut a_rep: HashMap<&str, (&str, usize)> = HashMap::new();
-    for (w, n) in &surface_list {
-        if let Some(Some(t)) = a_map.get(w) {
-            let e = a_rep.entry(t.as_str()).or_insert((w.as_str(), 0));
-            if *n > e.1 {
-                *e = (w.as_str(), *n);
-            }
-        }
-    }
     let _ = writeln!(md, "\n## Different words merged\n");
     let _ = writeln!(md, "A's merges are the Pāli stemmer's (as `pli_stem` on Roman text). For B, C, D: the A-terms they join \
-        into one term (pairs of A-terms, each shown by its most frequent token), and the A-terms whose tokens they split \
+        into one term (pairs of A-terms, each shown by its most frequent token that has the joined term), and the A-terms whose tokens they split \
         over two or more terms. A sample of 200 joined pairs per candidate (seed 42) is in `s2_merged_pairs.tsv` for hand review.\n");
     let _ = writeln!(md, "| Candidate | Terms | A-terms joined (pairs) | A-terms split |");
     let _ = writeln!(md, "|---|---|---|---|");
@@ -1336,10 +1592,18 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
     for (name, map) in terms_by_cand.iter().skip(1) {
         let mut groups: HashMap<&str, HashSet<&str>> = HashMap::new();
         let mut a_to_x: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for (w, _) in &surface_list {
+        // (term, A-term) → the most frequent token with both: the tokens that
+        // really meet in this term (an A-term's most frequent token may go to
+        // another term when the candidate splits it).
+        let mut ax_rep: HashMap<(&str, &str), (&str, usize)> = HashMap::new();
+        for (w, n) in &surface_list {
             if let (Some(Some(a)), Some(Some(x))) = (a_map.get(w), map.get(w)) {
                 groups.entry(x.as_str()).or_default().insert(a.as_str());
                 a_to_x.entry(a.as_str()).or_default().insert(x.as_str());
+                let e = ax_rep.entry((x.as_str(), a.as_str())).or_insert((w.as_str(), 0));
+                if *n > e.1 {
+                    *e = (w.as_str(), *n);
+                }
             }
         }
         let terms: HashSet<&String> = map.values().flatten().collect();
@@ -1367,8 +1631,8 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
             pairs.swap(i, j);
         }
         for (x, a1, a2) in pairs.iter().take(200) {
-            let (t1, _) = a_rep[a1];
-            let (t2, _) = a_rep[a2];
+            let (t1, _) = ax_rep[&(*x, *a1)];
+            let (t2, _) = ax_rep[&(*x, *a2)];
             let _ = writeln!(
                 pairs_tsv,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
@@ -1417,6 +1681,9 @@ fn main() {
         }
         if args.s2 {
             run_s2(&mut conn, &args)?;
+        }
+        if args.mbu {
+            run_mbu(&mut conn, &args)?;
         }
         Ok(())
     })();

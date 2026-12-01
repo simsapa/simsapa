@@ -123,11 +123,22 @@ pub struct SplitRule {
     pub min_part_chars: usize,
     /// Tokens that are never split.
     pub never_split: &'static [&'static str],
+    /// Dictionary words that are never a part (a bound prefix such as `ประ`,
+    /// so `ประการ` is not split into `ประ·การ`).
+    pub never_part: &'static [&'static str],
+    /// Dictionary words shorter than `min_part_chars` that may still be a
+    /// part (`มี`, so `มีสติ` splits into `มี·สติ`).
+    pub short_parts: &'static [&'static str],
 }
 
 impl SplitRule {
     /// Every dictionary word may be a part; nothing is exempt.
-    pub const PLAIN: SplitRule = SplitRule { min_part_chars: 1, never_split: &[] };
+    pub const PLAIN: SplitRule = SplitRule { min_part_chars: 1, never_split: &[], never_part: &[], short_parts: &[] };
+
+    /// May `part` (a dictionary word) be a part of a split?
+    fn allows_part(&self, part: &str, chars: usize) -> bool {
+        !self.never_part.contains(&part) && (chars >= self.min_part_chars || self.short_parts.contains(&part))
+    }
 }
 
 /// The byte ranges of the parts of `token` (relative to `token`), or one
@@ -161,12 +172,13 @@ pub fn split_compound(token: &str, rule: SplitRule) -> Vec<(usize, usize)> {
         if !can_cut(i) {
             continue;
         }
-        for j in ((i + rule.min_part_chars.max(1))..=n).rev() {
+        for j in ((i + 1)..=n).rev() {
             if !can_cut(j) || (i == 0 && j == n) {
                 continue;
             }
             let Some((rest, _)) = best[j] else { continue };
-            if !SEG1_WORD_SET.contains(&token[byte_at(i)..byte_at(j)]) {
+            let part = &token[byte_at(i)..byte_at(j)];
+            if !SEG1_WORD_SET.contains(part) || !rule.allows_part(part, j - i) {
                 continue;
             }
             let parts = rest + 1;
@@ -330,14 +342,20 @@ mod tests {
     fn test_split_compound_rule_options() {
         // The candidates S-1 measures.
         assert_eq!(parts("ธรรมดา", SplitRule::PLAIN), vec!["ธรรม", "ดา"]);
-        let never = SplitRule { min_part_chars: 1, never_split: &["ธรรมดา", "อัตตา"] };
+        let never = SplitRule { never_split: &["ธรรมดา", "อัตตา"], ..SplitRule::PLAIN };
         assert_eq!(parts("ธรรมดา", never), vec!["ธรรมดา"]);
         assert_eq!(parts("อัตตา", never), vec!["อัตตา"]);
         assert_eq!(parts("มีสติ", never), vec!["มี", "สติ"]);
         // มี is 2 chars: a 3-char minimum keeps มีสติ whole.
-        let min3 = SplitRule { min_part_chars: 3, never_split: &[] };
+        let min3 = SplitRule { min_part_chars: 3, ..SplitRule::PLAIN };
         assert_eq!(parts("มีสติ", min3), vec!["มีสติ"]);
         assert_eq!(parts("ปรินิพพาน", min3), vec!["ปริ", "นิพพาน"]);
+        // An allowed short part, and a word that is never a part.
+        let lists = SplitRule { min_part_chars: 3, never_split: &[], never_part: &["ประ"], short_parts: &["มี"] };
+        assert_eq!(parts("มีสติ", lists), vec!["มี", "สติ"]);
+        assert_eq!(parts("ประการ", min3), vec!["ประ", "การ"]);
+        assert_eq!(parts("ประการ", lists), vec!["ประการ"]);
+        assert_eq!(parts("ประกอบด้วย", lists), vec!["ประกอบ", "ด้วย"]);
     }
 
     #[test]

@@ -78,12 +78,33 @@ changes behaviour; query and index use the same analyzer).
 1.3. The `content_exact` analyzer (`th_seg2_normalize`) must keep newmm's
      whole words (no compound splitting), so the existing ×2 boost on
      `content_exact` ranks whole-word matches above compound-part matches.
-1.4. The exact splitting rule is chosen by measurement (Technical
-     Considerations, spike S-1). The candidates: plain splitting into the
-     fewest dictionary words; the same with a minimum part length; the same
-     with a versioned list of words that are never split (`ธรรมดา`,
-     `อัตตา`, …). The chosen rule and its measured numbers go into
-     `docs/thai-tipitaka-bundle.md` §8.
+1.4. The splitting rule (chosen by spike S-1, settled 2026-12-01):
+     **`min3-rec` with two lists.** A newmm word is split into the fewest
+     dictionary words of at least 3 chars (code points, marks included),
+     and each part is split again the same way until no part splits. The
+     recursion makes the split context-independent (FR-1.2): every rule
+     without it had "aligned, different" tokens (fewest parts 11 207,
+     min. 3 chars 8), because a word typed alone was split while the same
+     word inside a compound was not split again (`ธรรม` alone → `ธร·รม`,
+     inside `ธรรมวินัย` → `ธรรม·วินัย`).
+     - **Never a part:** `ประ`, `เกีย`, `อันต`, `เณร` (a bound prefix or
+       syllable: `ประการ` stays whole, so `การ` does not find it; `รติ`
+       does not find `เกียรติ`).
+     - **Allowed short parts:** `มี`, `ผล`, `บท`, `ภพ` (`มีสติ` →
+       `มี·สติ`, `อรหัตผล`, `สิกขาบท`, `กามภพ`). A short part is listed
+       only when allowing it splits nothing else: the fewest-parts tiling
+       re-tiles other words too (`มา` would give `อุป·มา`, `ทำ` `ทำ·ลาย`,
+       `ตา` `อัต·ตา`).
+     Measured (Royal, MCU, Mahamakut, SuttaCentral `siam_rath`; 59
+     queries): 7 450 distinct words split; 0 aligned, different; 0 wrong
+     hits of the hand list; docs found 34 201 (v1 31 761, Contains 39 709);
+     `สติ` 835 / 899 docs (v1 517), `ทุกข์`, `นิพพาน`, `สมาธิ` = Contains;
+     top 10 of all 11 compound-part queries led by whole words. Not taken:
+     splitting to the fewest dictionary words of any length, which cuts
+     10 560 words, mostly simple words into syllable entries of
+     `words_th.txt` (`เหตุ` → `เห·ตุ`, `อานนท์` → `อา·นนท์`); a 4-char
+     minimum, which leaves `สติ`, `นิพพาน` at v1 recall. The rule and its
+     numbers go into `docs/thai-tipitaka-bundle.md` §8.
 1.5. The title analyzer (`th_seg2_fold`) uses the same rule as `content`.
 
 ### FR-2 Character variant folding (Thai and Siam Rath)
@@ -102,7 +123,7 @@ changes behaviour; query and index use the same analyzer).
        the vowel first, then the tone mark;
      - the same combining mark written twice in a row → once;
      - phinthu (U+0E3A) removed, in the `content` analyzers only
-       (`th_seg2_stem`, and `pli_thai2_stem` as S-2 decides); the
+       (`th_seg2_stem`, and `pli_thai2_stem` as FR-5.5 does); the
        `content_exact` analyzers keep it (FR-5.4, FR-6.2).
 2.2. Folding must never change the stored text, the displayed text, or
      `content_plain`. Snippet and highlight offsets must point into the
@@ -163,7 +184,28 @@ changes behaviour; query and index use the same analyzer).
 5.4. The `content_exact` analyzer (`pli_thai2_normalize`) keeps the Thai
      tokens exactly as written (with phinthu), after FR-2 folding, so exact
      forms rank first.
-5.5. The mechanism is chosen by measurement (spike S-2).
+5.5. The mechanism (chosen by spike S-2, settled 2026-12-01): **candidate
+     E.** Phinthu removed → `thai_pali_to_roman()` → lowercase, niggahita
+     normalized → a skeleton fold of the romanization → ASCII folding → the
+     Pāli Snowball stemmer. The skeleton fold undoes the inherent `a` that a
+     missing phinthu leaves inside a cluster, as far as the letters show it:
+     a short `a` between a consonant and the same consonant (or its
+     aspirate) is dropped, and between a nasal and a stop of its own class;
+     `ṁ` before a stop becomes that class's nasal (`saṁkhāra` = `saṅkhāra`).
+     It runs before ASCII folding, so a written `ā` is never dropped and
+     `n ñ ṇ ṅ` stay apart. Measured on the 52-word Pāli list (186 Siam Rath
+     records): docs found 2 591 (v1 783; phinthu kept, no fold 2 625),
+     Contains 2 986; the phinthu-less spelling finds the same docs for
+     52 / 52; `ปฏิจฺจสมุปฺปาท` 4 / 4 (v1 0). It joins 178 pairs of words
+     that the stemmer alone keeps apart (116 right, 62 wrong, all
+     hand-marked): the wrong ones are words whose phinthu-less spelling is
+     another word (`อุปปชฺชติ` "is reborn" / `อุปฺปชฺชติ` "arises",
+     `เทวา` / `เทฺว`), accepted by FR-5.2. Not taken: phinthu kept
+     (18 / 52 the same without phinthu), phinthu removed without the fold
+     (the stemmer reads `-ssa` as `-sasa`: `อนาถปิณฺฑิก` 2 / 76), the fold
+     after the stemmer (fails on inflected forms typed without phinthu),
+     and the same fold after ASCII folding (225 joins, about 45 % wrong:
+     `ปชานาติ` = `ปชาติ`).
 5.6. Thai orthography of Pāli words (`ปฏิจจสมุปบาท`, `ธรรม` for `ธมฺม`) is
      not matched to Pāli orthography (Non-Goals).
 
@@ -187,9 +229,11 @@ script. A search must find the expected words either way.
 6.3. The Thai words around a Pāli word are segmented as before. A
      whitespace-separated chunk that joins a Pāli word to Thai words without a
      space (`คำว่าภิกฺขเว`) is one whole token in `content_exact`, so its Thai
-     words are found only through `content`. S-1 counts such chunks; if they
-     are common, the Pāli run is cut out of the chunk at the newmm segment
-     boundaries instead.
+     words are found only through `content` (settled 2026-12-01: Mahamakut
+     has 1 725 such chunks; cutting the Pāli run out at newmm boundaries was
+     measured and is not needed, since `content` has no Pāli term for it).
+     A chunk over 150 bytes is dropped from `content_exact` (37, all of this
+     kind); its words stay in `content`.
 6.4. Spike S-1 also measures, for the Pāli quotes in Mahamakut, that a
      phinthu-less query finds the same documents as the query with phinthu,
      and lists any Thai word that removing the phinthu merges with another
@@ -197,6 +241,15 @@ script. A search must find the expected words either way.
 6.5. Stemming of the Pāli quotes inside Thai text is not required. `content`
      treats them as Thai after the phinthu is removed, so an inflected form
      (`ปฏิจฺจสมุปฺปาโท`) is found by its own spelling, not by its stem.
+     Settled 2026-12-01, after two alternatives were measured. A Siam Rath
+     term stacked on the Thai tokens in `content` cannot work: Tantivy's
+     query parser requires every token of a query word, stacked ones
+     included (`generate_literals_for_str()`), so the query would find no
+     other inflection and no text written without phinthu. The terms in a
+     field of their own, OR-ed with `content`, would find more (Mahamakut,
+     52 Pāli queries: docs found 2 731 → 2 994, missed against Contains
+     467 → 404) at the cost of a schema, searcher, highlighting and debug
+     report change; not taken.
 
 ### FR-7 Versioning and rollout
 
@@ -207,8 +260,8 @@ script. A search must find the expected words either way.
      and `pli.thai_tipitaka`.
 7.2. The `th_seg1_*`, `pli_thai1_*`, `th_stem` and `th_normalize` names stay
      registered on every index.
-7.3. The decompounding data (a never-split list, if S-1 keeps one) is pinned
-     the same way as the word lists (`test_thai_word_lists_are_pinned`).
+7.3. The decompounding data (the two lists of FR-1.4) is pinned the same
+     way as the word lists (`test_thai_word_lists_are_pinned`).
 7.4. Bump `INDEX_VERSION` in `backend/src/search/indexer.rs` in the same
      commit as the schema change (rule in
      `docs/fulltext-index-storage-and-file-locking.md`): the app then offers a
@@ -387,7 +440,7 @@ stacked at one position), so Tantivy phrase queries keep working unchanged. A
 query word that is itself a compound splits the same way, so a phrase query
 for `มีสติ` matches both `มีสติ` and `มี สติ`.
 
-### Spike S-1: choosing the split rule (planned, not yet run)
+### Spike S-1: choosing the split rule (run 2026-12-01; result in FR-1.4)
 
 Index Royal, MCU, Mahamakut and SuttaCentral `siam_rath` with each candidate
 of FR-1.4. Run the §8.1 query list plus the compound parts found in the
@@ -400,7 +453,7 @@ review (`สติ`, `ทุกข์`, `ธรรม`, `นิพพาน`, `�
 - "aligned, different tokens" (must be 0);
 - whether the top 10 results for each query start with whole-word matches.
 
-### Spike S-2: Siam Rath stemming and phinthu (planned, not yet run)
+### Spike S-2: Siam Rath stemming and phinthu (run 2026-12-01; result in FR-5.5)
 
 Candidates for FR-5:
 - **A.** Romanize the token (`thai_pali_to_roman()`) → the Pāli normalizer
@@ -410,6 +463,10 @@ Candidates for FR-5:
   stemmer still finds endings (`-ssa` becomes `-sasa` without phinthu).
 - **C.** A, then a skeleton fold of the romanized stem (drop the vowel `a`
   between two identical consonants, …), applied to both sides.
+- **D.** B with the skeleton fold before the stemmer (added during the
+  spike).
+- **E.** D with the fold before ASCII folding (added after the review of
+  D's joins; chosen).
 
 For each, measure on Siam Rath: documents found against Contains for the
 §8.1 list in Siam Rath spelling and for a phinthu-less spelling of each, and
@@ -502,6 +559,8 @@ Character variants (occurrences / documents):
    (FR-7.1 / FR-7.2 as written).
 2. S-1 and S-2 results decide FR-1.4 and FR-5.5; the maintainer reviews the
    numbers before the rule is fixed.
+   **Settled (maintainer, 2026-12-01):** FR-1.4 `min3-rec` with the two
+   lists; FR-5.5 candidate E; FR-6.3 no cut-out; FR-6.5 unchanged.
 3. Which other private-use glyph variants (U+F701–U+F71A) does the parser find
    when SN, AN, KN, the Vinaya and the Abhidhamma are aligned? The mapping
    table should cover them before those collections join the bundle.
