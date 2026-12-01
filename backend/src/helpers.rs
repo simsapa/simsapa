@@ -8951,6 +8951,8 @@ mod tests {
         assert_eq!(query_text_to_uid_field_query("SN 30.7-16", &suttas), "uid:sn30.7-16");
         assert_eq!(query_text_to_uid_field_query("AN 1.1-10", &suttas), "uid:an1.1-10");
         assert_eq!(query_text_to_uid_field_query("SN 56:11", &suttas), "uid:sn56.11");
+        assert_eq!(query_text_to_uid_field_query("sn12:2", &suttas), "uid:sn12.2");
+        assert_eq!(query_text_to_uid_field_query("SN12:2", &suttas), "uid:sn12.2");
         assert_eq!(query_text_to_uid_field_query("AN 5:114", &suttas), "uid:an5.114");
         assert_eq!(query_text_to_uid_field_query("DN 1.", &suttas), "uid:dn1");
     }

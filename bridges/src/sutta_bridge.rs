@@ -2785,10 +2785,15 @@ impl qobject::SuttaBridge {
         //
         // PRD §6.6: the distinct `|combined` suffix prevents any chance of
         // colliding with `RESULTS_PAGE_CACHE` keys.
+        //
+        // The searcher generation changes whenever the fulltext indexes are
+        // reopened (a rebuild, a dictionary or book import), so no cached page
+        // or total outlives the indexes it came from.
+        let searcher_gen = simsapa_backend::fulltext_searcher_generation();
         let cache_key = if is_combined_dict {
-            format!("{}|{}|{}|combined", query_text, search_area_text, params_json_text)
+            format!("{}|{}|{}|{}|combined", query_text, search_area_text, params_json_text, searcher_gen)
         } else {
-            format!("{}|{}|{}", query_text, search_area_text, params_json_text)
+            format!("{}|{}|{}|{}", query_text, search_area_text, params_json_text, searcher_gen)
         };
 
         // Reset the cache here, on the Qt thread, and not in the spawned

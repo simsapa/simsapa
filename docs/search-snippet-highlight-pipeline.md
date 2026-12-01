@@ -60,7 +60,7 @@ snippets.
                                                    ▼
                               bridges/src/sutta_bridge.rs
                               fetch_and_cache_page(cache_key, …)
-                                 │   (cache_key = query | area | params_json)
+                                 │   (cache_key = query | area | params_json | searcher generation)
                                  │   RESULTS_PAGE_CACHE: page_num → Vec<SearchResult>
                                  ▼
                        backend QueryTask::results_page(page_num)
@@ -201,30 +201,60 @@ the producer only wraps literal ranges.
 `fulltext_suttas()` / `fulltext_library()` → `search/searcher.rs`:
 
 1. **Build the dual-field query** in `search_single_index()`: `content` (stemmed,
-   `Must`) + `content_exact` (`Should`, boosted) + filter term-queries.
+   `Must`) + `content_exact` (`Should`, boosted) + the filters.
    *Purpose:* the stemmer surfaces inflections (`pajahati` → `pajahitvā`) while
    the exact field boosts literal hits.
-2. **Per-language gather + cross-language merge** in `search_indexes()`: fetch
-   `limit = (page_num+1)*page_len` per language index, collect `(score, …)`,
-   sort by score, then `skip(page_num*page_len).take(page_len)`.
-   *Purpose:* a single ranked page across all language indexes.
-3. **Record-level slice is mandatory.** The slice must operate on **one entry per
-   record** so a page always holds `page_len` records. Snippet expansion happens
-   **after** the slice.
+   **The typed query is parsed leniently** (`parse_lenient()`): a part the
+   grammar cannot read (an unbalanced `"` or `(`, a trailing `+` / `-`, an
+   unknown `field:`) is dropped and the rest is searched; the strict parser
+   failed the whole query, and every folder returned nothing. A query the
+   strict parser reads is still parsed strictly, so a valid query is exactly
+   what it was; only a failed one goes to Tantivy's `parse_query_lenient()`,
+   which builds its query by another path (no AST simplification). It only ever sees the query after
+   `normalize_fulltext_query()`, whose Pāli rules it does not know (on the raw
+   query `dhammā'ti` finds 580 records instead of 16 651). `+`, `-` and `"…"`
+   keep their meaning, and a query of excluded words only (`-dhamma`) matches
+   every record without them. The dropped parts are logged at debug level,
+   and `debug_query()` returns the first one as its error ("Part of the query
+   was ignored: …"), which the Query tab and the search button's warning icon
+   show while the results are listed. A whole query that is a sutta
+   reference (`sn12:2`, `SN 56:11`) never gets here: the Sutta Search window
+   turns it into a Uid Match first (`query_text_to_uid_field_query()`).
+   **Filters never score.** Every required filter clause goes through
+   `filter_clause()`, which wraps it in `ConstScoreQuery(…, 0.0)`; `MustNot`
+   clauses are never scored. A scored filter term would add a BM25 amount that
+   depends on its frequency in that folder (and per record, on which
+   dictionary it belongs to), so it would reorder hits within a folder and
+   across folders. The score is the content match only: a filtered search
+   lists its records in the same order as the unfiltered one.
+2. **Per-folder gather + cross-folder merge** in `search_indexes()`: each index
+   folder returns its hit count (Tantivy `Count`) and only the `(score,
+   DocAddress)` of its top `limit = (page_num+1)*page_len` hits, with the
+   `Searcher` they belong to (a `DocAddress` is valid only with it). The hits
+   are merged, sorted by score, then `skip(page_num*page_len).take(page_len)`.
+   *Purpose:* a single ranked page across all folders.
+3. **Slice first, then load.** Only the page's records are loaded
+   (`load_result()`: stored document + snippet, one `SnippetGenerator` per
+   folder on the page). The search and the count take well under a
+   millisecond; loading a record and building its snippet is what a page
+   costs, so loading every gathered hit made page *n* cost *n*+1 pages in
+   every folder. The slice is **one entry per record**, so a page always holds
+   `page_len` records; snippet expansion happens **after** the slice.
 
    ```
-   gather (per lang)      merge+sort         slice (records)     expand (page only)
-   ┌─────────────┐        ┌──────────┐       ┌────────────┐      ┌──────────────────┐
-   │ docs×limit  │  ───►  │ by score │  ───► │ page_len   │ ───► │ N snippets/record│
-   │ (+DocAddr)  │        └──────────┘       │ records    │      │ (is_snippet=true)│
-   └─────────────┘                           └────────────┘      └──────────────────┘
+   gather (per folder)    merge+sort         slice (records)     load + expand (page only)
+   ┌──────────────┐       ┌──────────┐       ┌────────────┐      ┌──────────────────┐
+   │ (score,      │  ───► │ by score │  ───► │ page_len   │ ───► │ doc + snippet;   │
+   │  DocAddress) │       └──────────┘       │ records    │      │ N snippets/record│
+   │ + count      │                          └────────────┘      │ (is_snippet=true)│
+   └──────────────┘                                              └──────────────────┘
    ```
 
-   To expand post-slice, each scored result carries a `(lang_key, DocAddress)`
-   handle so it can be re-associated with its own `(index, reader)` to re-fetch
-   the stored `content`. *Purpose:* correctness (record-based pages) **and** a
-   bounded cost — only `page_len` records get the heavy per-occurrence work,
-   regardless of page depth or number of language indexes.
+   Each sliced entry carries its folder key, so it is loaded (and, for
+   per-occurrence expansion, re-read) with its own index and `Searcher`.
+   *Purpose:* correctness (record-based pages) **and** a bounded cost — only
+   `page_len` records are loaded, regardless of page depth or the number of
+   folders.
 4. **Snippet production (producer-owned highlight) in `render_snippet`:**
    - **Single-snippet:** take Tantivy `Snippet::fragment()` +
      `Snippet::highlighted()` (stemmed ranges) **∪** `literal_ranges(fragment,
@@ -325,10 +355,16 @@ Two behaviours make the jump robust:
 ## 8. Caching & invalidation
 
 `RESULTS_PAGE_CACHE` (in `sutta_bridge.rs`) stores highlighted pages keyed by
-`query | area | params_json`. Because `show_all_snippets` and `snippet_exclude`
+`query | area | params_json | searcher generation`. Because `show_all_snippets` and `snippet_exclude`
 live inside `SearchParams` (hence inside `params_json`), toggling either one
 changes the key and **invalidates cached pages automatically** — no extra
 plumbing. Prev/next navigation re-serves cached pages without recomputation.
+
+The searcher generation (`fulltext_searcher_generation()`, `backend/src/lib.rs`)
+changes whenever the fulltext searcher is opened or closed: a rebuild, a
+dictionary or book import, any `reinit_fulltext_searcher()`. Both
+`RESULTS_PAGE_CACHE` and `COMBINED_CACHE` keys hold it, so no cached page or
+total outlives the indexes it came from.
 
 ---
 

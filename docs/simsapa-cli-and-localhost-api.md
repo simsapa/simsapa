@@ -480,6 +480,14 @@ prefix makes a term required or excluded:
   not all are found.
 - **santam padam +abhisamecca**: `abhisamecca` must be included.
 - **santam padam -abhisamecca**: `abhisamecca` must not be included.
+- **-abhisamecca** alone finds every text without `abhisamecca`.
+
+A part of the query the syntax cannot read is ignored and the rest is
+searched: a `"` with no closing one reads to the end of the query
+(**"evaṁ me sutaṁ** finds the phrase, as **"evaṁ me sutaṁ"** does), and a stray
+closing `"` or `)`, or a lone `+` or `-`, is dropped. A word followed by a colon
+is read as a field name (`title:dhamma` searches the titles), so **10:30** finds
+nothing.
 
 It does not match partial words: **upasan** finds nothing (not a valid
 declension stem) until the word is complete, **upasankama**. For an exact

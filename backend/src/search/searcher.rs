@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use tantivy::collector::{Count, TopDocs};
-use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery, TermQuery};
+use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, QueryParser, RegexQuery, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Index, IndexReader, Term};
 
-use crate::logger::{info, warn};
+use crate::logger::{debug, info, warn};
 use crate::types::SearchResult;
 use crate::highlight::{literal_ranges, wrap_ranges};
 use crate::helpers::normalize_plain_text;
@@ -311,8 +311,9 @@ impl FulltextSearcher {
     /// - parsed query ASTs for `content` and `content_exact` fields
     /// - total document count
     ///
-    /// Parse errors are captured but do **not** short-circuit: partial results
-    /// (tokens, doc count) are still included.
+    /// The queries are parsed leniently, as the search parses them. The parts
+    /// the parser dropped are listed, and the first one is returned as
+    /// `parse_error`, so the user sees why part of the query was ignored.
     pub fn debug_query(&self, query_text: &str, filters: &SearchFilters) -> Result<DebugQueryResult> {
         let mut out = String::new();
         let mut first_parse_error: Option<String> = None;
@@ -366,32 +367,28 @@ impl FulltextSearcher {
             // --- Parsed queries ---
             let schema = index.schema();
             if let Ok(content_field) = schema.get_field("content") {
-                let parser = QueryParser::for_index(index, vec![content_field]);
-                match parser.parse_query(query_text) {
-                    Ok(q) => writeln!(out, "Parsed query (content):\n{:#?}", q)?,
-                    Err(e) => {
-                        let err_msg = format!("{}", e);
-                        writeln!(out, "Parsed query (content): ERROR: {}", err_msg)?;
-                        if first_parse_error.is_none() {
-                            first_parse_error = Some(err_msg);
-                        }
+                let (q, errors) = Self::parse_strict_or_lenient(index, content_field, query_text);
+                for e in &errors {
+                    let err_msg = format!("Part of the query was ignored: {}", e);
+                    writeln!(out, "Parsed query (content): {}", err_msg)?;
+                    if first_parse_error.is_none() {
+                        first_parse_error = Some(err_msg);
                     }
                 }
+                writeln!(out, "Parsed query (content):\n{:#?}", q)?;
                 writeln!(out)?;
             }
 
             if let Ok(content_exact_field) = schema.get_field("content_exact") {
-                let parser = QueryParser::for_index(index, vec![content_exact_field]);
-                match parser.parse_query(query_text) {
-                    Ok(q) => writeln!(out, "Parsed query (content_exact):\n{:#?}", q)?,
-                    Err(e) => {
-                        let err_msg = format!("{}", e);
-                        writeln!(out, "Parsed query (content_exact): ERROR: {}", err_msg)?;
-                        if first_parse_error.is_none() {
-                            first_parse_error = Some(err_msg);
-                        }
+                let (q, errors) = Self::parse_strict_or_lenient(index, content_exact_field, query_text);
+                for e in &errors {
+                    let err_msg = format!("Part of the query was ignored: {}", e);
+                    writeln!(out, "Parsed query (content_exact): {}", err_msg)?;
+                    if first_parse_error.is_none() {
+                        first_parse_error = Some(err_msg);
                     }
                 }
+                writeln!(out, "Parsed query (content_exact):\n{:#?}", q)?;
                 writeln!(out)?;
             }
 
@@ -426,7 +423,7 @@ impl FulltextSearcher {
         page_len: usize,
         page_num: usize,
     ) -> Result<(usize, Vec<SearchResult>)> {
-        self.search_indexes(query_text, filters, page_len, page_num, &self.sutta_indexes, IndexType::Sutta, true)
+        self.search_indexes(query_text, filters, page_len, page_num, &self.sutta_indexes, IndexType::Sutta)
     }
 
     /// Search dict_word indexes, returning (total_hits, results).
@@ -437,7 +434,7 @@ impl FulltextSearcher {
         page_len: usize,
         page_num: usize,
     ) -> Result<(usize, Vec<SearchResult>)> {
-        self.search_indexes(query_text, filters, page_len, page_num, &self.dict_indexes, IndexType::Dict, true)
+        self.search_indexes(query_text, filters, page_len, page_num, &self.dict_indexes, IndexType::Dict)
     }
 
     /// Search library indexes, returning (total_hits, results).
@@ -448,7 +445,7 @@ impl FulltextSearcher {
         page_len: usize,
         page_num: usize,
     ) -> Result<(usize, Vec<SearchResult>)> {
-        self.search_indexes(query_text, filters, page_len, page_num, &self.library_indexes, IndexType::Library, true)
+        self.search_indexes(query_text, filters, page_len, page_num, &self.library_indexes, IndexType::Library)
     }
 
     /// Check if any library indexes are available.
@@ -470,7 +467,16 @@ impl FulltextSearcher {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Search one area's index folders for one page, returning (total_hits,
+    /// results).
+    ///
+    /// Slice first, then load: each folder returns only the scores and
+    /// addresses of its top `(page_num + 1) * page_len` hits and its hit
+    /// count; the hits of all folders are merged by score and the page is cut
+    /// out; only the page's records are then loaded and given snippets. The
+    /// search itself takes well under a millisecond, while loading a record
+    /// and building its snippet is what a page costs, so a later page costs
+    /// about what the first one does.
     fn search_indexes(
         &self,
         query_text: &str,
@@ -479,7 +485,6 @@ impl FulltextSearcher {
         page_num: usize,
         indexes: &HashMap<String, (Index, IndexReader)>,
         index_type: IndexType,
-        with_count: bool,
     ) -> Result<(usize, Vec<SearchResult>)> {
         if indexes.is_empty() {
             return Ok((0, Vec::new()));
@@ -488,24 +493,25 @@ impl FulltextSearcher {
         // Determine which index folders to search
         let langs_to_search: Vec<&String> = Self::folders_to_search(indexes, filters);
 
-        // Fetch enough results from each index to cover all pages up to the requested one
+        // Fetch enough hits from each index to cover all pages up to the requested one
         let limit = (page_num + 1) * page_len;
 
-        // Collect results from all matching languages with scores. Each scored
-        // entry carries its source language key + tantivy DocAddress so a sliced
-        // record can be re-associated with its own (index, reader) to re-fetch
-        // the stored content for per-occurrence expansion (Show All Snippets).
-        let mut all_scored: Vec<(f32, String, tantivy::DocAddress, SearchResult)> = Vec::new();
+        // The hits of all folders, each with its folder key. A DocAddress is
+        // only valid with the Searcher that produced it, so each folder's
+        // Searcher is kept for loading the page's records.
+        let mut all_scored: Vec<(f32, String, tantivy::DocAddress)> = Vec::new();
+        let mut searchers: HashMap<String, tantivy::Searcher> = HashMap::new();
         let mut total_hits: usize = 0;
 
         for lang in langs_to_search {
             if let Some((index, reader)) = indexes.get(lang) {
-                match self.search_single_index(query_text, filters, limit, index, reader, index_type, with_count) {
-                    Ok((count, scored_results)) => {
+                match Self::search_single_index(query_text, filters, limit, index, reader, index_type) {
+                    Ok((count, searcher, hits)) => {
                         total_hits += count;
-                        for (score, addr, r) in scored_results {
-                            all_scored.push((score, lang.clone(), addr, r));
+                        for (score, addr) in hits {
+                            all_scored.push((score, lang.clone(), addr));
                         }
+                        searchers.insert(lang.clone(), searcher);
                     }
                     Err(e) => {
                         warn(&format!("Fulltext search error for index folder {}: {}", lang, e));
@@ -519,11 +525,37 @@ impl FulltextSearcher {
 
         // Slice the requested page at the **record** level so a page always
         // holds at most `page_len` records, regardless of snippet expansion.
-        let sliced: Vec<(f32, String, tantivy::DocAddress, SearchResult)> = all_scored
+        let sliced: Vec<(f32, String, tantivy::DocAddress)> = all_scored
             .into_iter()
             .skip(page_num * page_len)
             .take(page_len)
             .collect();
+
+        // Load the page's records. One SnippetGenerator per folder that has a
+        // record on the page, reused for all of that folder's records.
+        let mut snippet_gens: HashMap<String, tantivy::snippet::SnippetGenerator> = HashMap::new();
+        let mut page: Vec<(String, tantivy::DocAddress, SearchResult)> = Vec::with_capacity(sliced.len());
+        for (score, lang, addr) in sliced {
+            let (Some((index, _)), Some(searcher)) = (indexes.get(&lang), searchers.get(&lang)) else {
+                continue;
+            };
+            if !snippet_gens.contains_key(&lang) {
+                match Self::snippet_generator(index, searcher, query_text) {
+                    Ok(g) => {
+                        snippet_gens.insert(lang.clone(), g);
+                    }
+                    Err(e) => {
+                        warn(&format!("Snippet generator error for index folder {}: {}", lang, e));
+                        continue;
+                    }
+                }
+            }
+            let snippet_gen = &snippet_gens[&lang];
+            match self.load_result(index, searcher, snippet_gen, addr, score, index_type, query_text) {
+                Ok(r) => page.push((lang, addr, r)),
+                Err(e) => warn(&format!("Fulltext result load error for index folder {}: {}", lang, e)),
+            }
+        }
 
         // Per-occurrence expansion happens **after** the slice so its cost is
         // bounded to `page_len` records. Only Suttas + Library honour it; the
@@ -536,11 +568,11 @@ impl FulltextSearcher {
             None => (30, 200),
         };
         let results: Vec<SearchResult> = if expand {
-            let mut out: Vec<SearchResult> = Vec::with_capacity(sliced.len());
-            for (_score, lang, addr, base) in sliced {
-                match indexes.get(&lang) {
-                    Some((index, reader)) => {
-                        match Self::expand_doc_occurrences(query_text, index, reader, addr, &base, all_chars_before, all_chars_after) {
+            let mut out: Vec<SearchResult> = Vec::with_capacity(page.len());
+            for (lang, addr, base) in page {
+                match (indexes.get(&lang), searchers.get(&lang)) {
+                    (Some((index, _)), Some(searcher)) => {
+                        match Self::expand_doc_occurrences(query_text, index, searcher, addr, &base, all_chars_before, all_chars_after) {
                             Ok(mut rows) => out.append(&mut rows),
                             Err(e) => {
                                 warn(&format!("Snippet expansion error for index folder {}: {}", lang, e));
@@ -548,12 +580,12 @@ impl FulltextSearcher {
                             }
                         }
                     }
-                    None => out.push(base),
+                    _ => out.push(base),
                 }
             }
             out
         } else {
-            sliced.into_iter().map(|(_, _, _, r)| r).collect()
+            page.into_iter().map(|(_, _, r)| r).collect()
         };
 
         Ok((total_hits, results))
@@ -614,13 +646,12 @@ impl FulltextSearcher {
     fn expand_doc_occurrences(
         query_text: &str,
         index: &Index,
-        reader: &IndexReader,
+        searcher: &tantivy::Searcher,
         doc_address: tantivy::DocAddress,
         base: &SearchResult,
         all_chars_before: usize,
         all_chars_after: usize,
     ) -> Result<Vec<SearchResult>> {
-        let searcher = reader.searcher();
         let schema = index.schema();
         let doc: tantivy::TantivyDocument = searcher.doc(doc_address)?;
         let content = Self::get_text_field(&doc, &schema, "content");
@@ -644,17 +675,16 @@ impl FulltextSearcher {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Search one index folder: its hit count, the Searcher the hits belong
+    /// to, and the (score, address) of its top `limit` hits.
     fn search_single_index(
-        &self,
         query_text: &str,
         filters: &SearchFilters,
-        page_len: usize,
+        limit: usize,
         index: &Index,
         reader: &IndexReader,
         index_type: IndexType,
-        with_count: bool,
-    ) -> Result<(usize, Vec<(f32, tantivy::DocAddress, SearchResult)>)> {
+    ) -> Result<(usize, tantivy::Searcher, Vec<(f32, tantivy::DocAddress)>)> {
         let searcher = reader.searcher();
         let schema = index.schema();
 
@@ -662,11 +692,8 @@ impl FulltextSearcher {
         let content_exact_field = schema.get_field("content_exact")?;
 
         // Build dual-field query: content (Must) + content_exact (Should, boosted)
-        let content_parser = QueryParser::for_index(index, vec![content_field]);
-        let content_exact_parser = QueryParser::for_index(index, vec![content_exact_field]);
-
-        let content_query = content_parser.parse_query(query_text)?;
-        let content_exact_query = content_exact_parser.parse_query(query_text)?;
+        let content_query = Self::parse_lenient(index, content_field, query_text);
+        let content_exact_query = Self::parse_lenient(index, content_exact_field, query_text);
 
         let boosted_exact = tantivy::query::BoostQuery::new(
             Box::new(content_exact_query),
@@ -687,56 +714,97 @@ impl FulltextSearcher {
 
         let combined_query = BooleanQuery::new(subqueries);
 
-        let (top_docs, count) = if with_count {
-            searcher.search(&combined_query, &(TopDocs::with_limit(page_len).order_by_score(), Count))?
-        } else {
-            let top_docs = searcher.search(&combined_query, &TopDocs::with_limit(page_len).order_by_score())?;
-            (top_docs, 0)
-        };
+        let (top_docs, count) = searcher.search(&combined_query, &(TopDocs::with_limit(limit).order_by_score(), Count))?;
 
-        // Build a single SnippetGenerator and reuse across all docs in this
-        // call. Previously we constructed one per doc, which dominated runtime
-        // for queries with hundreds-to-thousands of hits (e.g. fulltext +
-        // suffix-filter where every candidate must be materialized for the
-        // Rust-side post-filter).
-        let snippet_gen = {
-            let parser = QueryParser::for_index(index, vec![content_field]);
-            let parsed = parser.parse_query(query_text)?;
-            let mut g = tantivy::snippet::SnippetGenerator::create(&searcher, &parsed, content_field)?;
-            g.set_max_num_chars(200);
-            g
-        };
+        Ok((count, searcher, top_docs))
+    }
 
-        let mut results = Vec::with_capacity(top_docs.len());
-
-        for (score, doc_address) in top_docs {
-            let doc: tantivy::TantivyDocument = searcher.doc(doc_address)?;
-
-            let result = match index_type {
-                IndexType::Sutta => self.sutta_doc_to_result(&doc, &schema, score, &snippet_gen, query_text)?,
-                IndexType::Dict => {
-                    // Dict index unifies dict_words + bold-definition rows;
-                    // dispatch per-doc so bold rows render via their own
-                    // projection (group path, ref_code, etc.).
-                    let is_bold = schema
-                        .get_field("is_bold_definition")
-                        .ok()
-                        .and_then(|f| doc.get_first(f))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    if is_bold {
-                        self.bold_definition_doc_to_result(&doc, &schema, score, &snippet_gen, query_text)?
-                    } else {
-                        self.dict_doc_to_result(&doc, &schema, score, &snippet_gen, query_text)?
-                    }
-                }
-                IndexType::Library => self.library_doc_to_result(&doc, &schema, score, &snippet_gen, query_text)?,
-            };
-
-            results.push((score, doc_address, result));
+    /// Parse a typed query for one field, leniently: a part the grammar cannot
+    /// read (an unbalanced `"` or `(`, a trailing `+` or `-`, an unknown
+    /// `field:`) is dropped and the rest is searched, where the strict parser
+    /// failed the whole query. The query has already been through
+    /// `normalize_fulltext_query()`, whose Pāli rules (apostrophes, iti
+    /// sandhi, edge slashes) the lenient parser does not know. `+`, `-` and
+    /// `"…"` keep their meaning: a query of excluded words only (`-dhamma`)
+    /// matches every record without them. The dropped parts are logged at
+    /// debug level and listed by `debug_query()`.
+    ///
+    /// A query the strict parser reads is parsed strictly, so a valid query
+    /// is exactly what it was: the lenient parser builds its query by another
+    /// path (its own grammar entry, no AST simplification).
+    fn parse_lenient(index: &Index, field: tantivy::schema::Field, query_text: &str) -> Box<dyn tantivy::query::Query> {
+        let (query, errors) = Self::parse_strict_or_lenient(index, field, query_text);
+        if !errors.is_empty() {
+            let dropped: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+            debug(&format!("Fulltext query '{}': parts ignored: {}", query_text, dropped.join("; ")));
         }
+        query
+    }
 
-        Ok((count, results))
+    /// The strict parse of `query_text`, or, when it fails, the lenient parse
+    /// and the parts it dropped.
+    fn parse_strict_or_lenient(
+        index: &Index,
+        field: tantivy::schema::Field,
+        query_text: &str,
+    ) -> (Box<dyn tantivy::query::Query>, Vec<tantivy::query::QueryParserError>) {
+        let parser = QueryParser::for_index(index, vec![field]);
+        match parser.parse_query(query_text) {
+            Ok(query) => (query, Vec::new()),
+            Err(_) => parser.parse_query_lenient(query_text),
+        }
+    }
+
+    /// The snippet generator of one folder's `content` field for this query.
+    fn snippet_generator(
+        index: &Index,
+        searcher: &tantivy::Searcher,
+        query_text: &str,
+    ) -> Result<tantivy::snippet::SnippetGenerator> {
+        let content_field = index.schema().get_field("content")?;
+        let parsed = Self::parse_lenient(index, content_field, query_text);
+        let mut g = tantivy::snippet::SnippetGenerator::create(searcher, &parsed, content_field)?;
+        g.set_max_num_chars(200);
+        Ok(g)
+    }
+
+    /// Load one hit's stored document and turn it into a `SearchResult` with
+    /// its snippet.
+    #[allow(clippy::too_many_arguments)]
+    fn load_result(
+        &self,
+        index: &Index,
+        searcher: &tantivy::Searcher,
+        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        doc_address: tantivy::DocAddress,
+        score: f32,
+        index_type: IndexType,
+        query_text: &str,
+    ) -> Result<SearchResult> {
+        let schema = index.schema();
+        let doc: tantivy::TantivyDocument = searcher.doc(doc_address)?;
+
+        let result = match index_type {
+            IndexType::Sutta => self.sutta_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?,
+            IndexType::Dict => {
+                // Dict index unifies dict_words + bold-definition rows;
+                // dispatch per-doc so bold rows render via their own
+                // projection (group path, ref_code, etc.).
+                let is_bold = schema
+                    .get_field("is_bold_definition")
+                    .ok()
+                    .and_then(|f| doc.get_first(f))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if is_bold {
+                    self.bold_definition_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?
+                } else {
+                    self.dict_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?
+                }
+            }
+            IndexType::Library => self.library_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?,
+        };
+        Ok(result)
     }
 
     /// Push down uid prefix and suffix filters as exact regex queries against
@@ -745,6 +813,16 @@ impl FulltextSearcher {
     /// O(log N) on number of unique terms — no full-corpus scan, no
     /// over-match. Stored uids are lowercase by invariant; we lowercase the
     /// user input to match.
+    /// A required filter clause that never adds to the score. A scored filter
+    /// term adds a BM25 amount that depends on its frequency in that index
+    /// folder, and `search_indexes()` merges the folders by raw score, so it
+    /// would reorder the hits of different folders. Tantivy skips the inner
+    /// scoring of a `ConstScoreQuery`. A `MustNot` clause is never scored and
+    /// needs no wrapper.
+    fn filter_clause(query: Box<dyn tantivy::query::Query>) -> (Occur, Box<dyn tantivy::query::Query>) {
+        (Occur::Must, Box::new(ConstScoreQuery::new(query, 0.0)))
+    }
+
     fn add_uid_filters(
         subqueries: &mut Vec<(Occur, Box<dyn tantivy::query::Query>)>,
         filters: &SearchFilters,
@@ -757,7 +835,7 @@ impl FulltextSearcher {
         {
             let field = schema.get_field(uid_field_name)?;
             let pattern = format!("{}.*", regex::escape(&uid_prefix.to_lowercase()));
-            subqueries.push((Occur::Must, Box::new(RegexQuery::from_pattern(&pattern, field)?)));
+            subqueries.push(Self::filter_clause(Box::new(RegexQuery::from_pattern(&pattern, field)?)));
         }
 
         if let Some(ref uid_suffix) = filters.uid_suffix
@@ -766,7 +844,7 @@ impl FulltextSearcher {
             let field = schema.get_field(uid_rev_field_name)?;
             let reversed: String = uid_suffix.to_lowercase().chars().rev().collect();
             let pattern = format!("{}.*", regex::escape(&reversed));
-            subqueries.push((Occur::Must, Box::new(RegexQuery::from_pattern(&pattern, field)?)));
+            subqueries.push(Self::filter_clause(Box::new(RegexQuery::from_pattern(&pattern, field)?)));
         }
 
         Ok(())
@@ -782,7 +860,7 @@ impl FulltextSearcher {
         {
             let field = schema.get_field("source_uid")?;
             let term = Term::from_field_text(field, source);
-            subqueries.push((Occur::Must, Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
+            subqueries.push(Self::filter_clause(Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
         }
 
         if let Some(ref nikaya) = filters.nikaya_prefix
@@ -791,7 +869,7 @@ impl FulltextSearcher {
             let field = schema.get_field("nikaya")?;
             let pattern = format!("{}.*", regex::escape(&nikaya.to_lowercase()));
             let regex_query = RegexQuery::from_pattern(&pattern, field)?;
-            subqueries.push((Occur::Must, Box::new(regex_query)));
+            subqueries.push(Self::filter_clause(Box::new(regex_query)));
         }
 
         Self::add_uid_filters(subqueries, filters, schema, "uid", "uid_rev")?;
@@ -801,7 +879,7 @@ impl FulltextSearcher {
         {
             let field = schema.get_field("sutta_ref")?;
             let term = Term::from_field_text(field, sutta_ref);
-            subqueries.push((Occur::Must, Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
+            subqueries.push(Self::filter_clause(Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
         }
 
         // CST mula/commentary filtering: only exclude CST-sourced texts, not all sources.
@@ -881,7 +959,7 @@ impl FulltextSearcher {
         {
             let field = schema.get_field("source_uid")?;
             let term = Term::from_field_text(field, source);
-            subqueries.push((Occur::Must, Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
+            subqueries.push(Self::filter_clause(Box::new(TermQuery::new(term, IndexRecordOption::Basic))));
         }
 
         Self::add_uid_filters(subqueries, filters, schema, "uid", "uid_rev")?;
@@ -953,10 +1031,10 @@ impl FulltextSearcher {
                     let term = Term::from_field_bool(is_bold_field, true);
                     let must_bold = TermQuery::new(term.clone(), IndexRecordOption::Basic);
                     let must_not_bold = TermQuery::new(term, IndexRecordOption::Basic);
-                    subqueries.push((Occur::Must, Box::new(must_bold)));
+                    subqueries.push(Self::filter_clause(Box::new(must_bold)));
                     subqueries.push((Occur::MustNot, Box::new(must_not_bold)));
                 } else {
-                    subqueries.push((Occur::Must, Box::new(BooleanQuery::new(shoulds))));
+                    subqueries.push(Self::filter_clause(Box::new(BooleanQuery::new(shoulds))));
                 }
             }
         }
@@ -1485,6 +1563,225 @@ mod tests {
         assert_eq!(found("dhamma dhamma"), found("dhamma"));
     }
 
+    /// An in-RAM `pli` sutta index of 20 documents: `target_uid` with
+    /// `target_text`, and 19 fillers of the same length. Only the target has
+    /// source `ms` when `fillers_source` differs from it.
+    fn create_filter_scoring_index(target_uid: &str, target_text: &str, fillers_source: &str) -> (Index, IndexReader) {
+        let schema = build_sutta_schema("pli");
+        let index = Index::create_in_ram(schema.clone());
+        register_tokenizers(&index, "pli");
+        let uid = schema.get_field("uid").unwrap();
+        let source_uid = schema.get_field("source_uid").unwrap();
+        let content = schema.get_field("content").unwrap();
+        let content_exact = schema.get_field("content_exact").unwrap();
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        writer
+            .add_document(doc!(uid => target_uid, source_uid => "ms", content => target_text, content_exact => target_text))
+            .unwrap();
+        for i in 0..19 {
+            let filler = "rūpaṁ vedanā saññā";
+            writer
+                .add_document(doc!(uid => format!("dummy-filler-{i}"), source_uid => fillers_source, content => filler, content_exact => filler))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        let reader = index.reader().unwrap();
+        (index, reader)
+    }
+
+    /// The merged order of several index folders is decided by the content
+    /// match only. A filter term (`source_uid`) is frequent in one folder and
+    /// rare in the other; scored, its BM25 amount would lift the rare
+    /// folder's hit above a better content match in the other.
+    #[test]
+    fn test_filters_do_not_change_the_merged_order() {
+        let mut sutta_indexes = HashMap::new();
+        // Better content match (the word twice), filter term in every doc.
+        sutta_indexes.insert("pli".to_string(), create_filter_scoring_index("dummy-better", "dhammo dhammo saññā", "ms"));
+        // Weaker content match, filter term in one doc of twenty.
+        sutta_indexes.insert("pli.other".to_string(), create_filter_scoring_index("dummy-weaker", "dhammo vedanā saññā", "cst"));
+        let searcher = FulltextSearcher {
+            sutta_indexes,
+            dict_indexes: HashMap::new(),
+            library_indexes: HashMap::new(),
+            counts: FulltextIndexCounts::default(),
+        };
+
+        let uids = |filters: &SearchFilters| -> Vec<String> {
+            let (_, results) = searcher.search_suttas_with_count("dhamma", filters, 10, 0).unwrap();
+            results.into_iter().map(|r| r.uid).collect()
+        };
+
+        let unfiltered = uids(&SearchFilters::default());
+        assert_eq!(unfiltered, vec!["dummy-better", "dummy-weaker"]);
+
+        let by_source = SearchFilters {
+            source_uid: Some("ms".to_string()),
+            source_include: true,
+            ..SearchFilters::default()
+        };
+        assert_eq!(uids(&by_source), unfiltered, "the source filter changed the order");
+
+        let by_source_and_uid = SearchFilters {
+            uid_prefix: Some("dummy-".to_string()),
+            ..by_source.clone()
+        };
+        assert_eq!(uids(&by_source_and_uid), unfiltered, "the uid filter changed the order");
+    }
+
+    /// A page is cut from the merged hits before its records are loaded: the
+    /// pages of 10 records, put together, are the first 30 records of one
+    /// page of 30 (same records, order, scores and snippets), every page
+    /// reports the whole total of both folders, merged by score. With every
+    /// snippet shown, each record of a page expands as on
+    /// the single page.
+    #[test]
+    fn test_pages_are_cut_before_the_records_are_loaded() {
+        let build = |prefix: &str, n: usize| -> (Index, IndexReader) {
+            let schema = build_sutta_schema("pli");
+            let index = Index::create_in_ram(schema.clone());
+            register_tokenizers(&index, "pli");
+            let uid = schema.get_field("uid").unwrap();
+            let content = schema.get_field("content").unwrap();
+            let content_exact = schema.get_field("content_exact").unwrap();
+            let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+            for i in 0..n {
+                // Different term frequencies and lengths, so the scores differ.
+                let text = format!("{} {}", "dhammo ".repeat(1 + i % 4), "rūpaṁ ".repeat(i % 7));
+                writer
+                    .add_document(doc!(uid => format!("dummy-{prefix}-{i}"), content => text.clone(), content_exact => text))
+                    .unwrap();
+            }
+            writer.add_document(doc!(uid => format!("dummy-{prefix}-other"), content => "vedanā", content_exact => "vedanā")).unwrap();
+            writer.commit().unwrap();
+            let reader = index.reader().unwrap();
+            (index, reader)
+        };
+        let mut sutta_indexes = HashMap::new();
+        sutta_indexes.insert("pli".to_string(), build("a", 17));
+        sutta_indexes.insert("pli.other".to_string(), build("b", 12));
+        let searcher = FulltextSearcher {
+            sutta_indexes,
+            dict_indexes: HashMap::new(),
+            library_indexes: HashMap::new(),
+            counts: FulltextIndexCounts::default(),
+        };
+        type Row = (String, String, Option<f32>, bool);
+        let page = |filters: &SearchFilters, page_len: usize, page_num: usize| -> (usize, Vec<Row>) {
+            let (total, results) = searcher.search_suttas_with_count("dhamma", filters, page_len, page_num).unwrap();
+            (total, results.into_iter().map(|r| (r.uid, r.snippet, r.score, r.is_snippet)).collect())
+        };
+
+        let one_snippet = SearchFilters::default();
+        let (total, single) = page(&one_snippet, 30, 0);
+        assert_eq!(total, 29);
+        assert_eq!(single.len(), 29);
+        assert!(single.iter().all(|r| r.1.contains("class='match'")), "every record has a highlighted snippet");
+        assert!(single.windows(2).all(|w| w[0].2 >= w[1].2), "ordered by score");
+        assert_eq!(single.iter().filter(|r| r.0.starts_with("dummy-a-")).count(), 17);
+        assert_eq!(single.iter().filter(|r| r.0.starts_with("dummy-b-")).count(), 12);
+
+        let mut paged: Vec<Row> = Vec::new();
+        for page_num in 0..3 {
+            let (page_total, rows) = page(&one_snippet, 10, page_num);
+            assert_eq!(page_total, 29, "page {page_num}");
+            paged.extend(rows);
+        }
+        assert_eq!(paged, single);
+        assert!(page(&one_snippet, 10, 3).1.is_empty(), "no page past the last");
+
+        let all_snippets = SearchFilters { show_all_snippets: true, ..SearchFilters::default() };
+        let (_, single_all) = page(&all_snippets, 30, 0);
+        let mut paged_all: Vec<Row> = Vec::new();
+        for page_num in 0..3 {
+            paged_all.extend(page(&all_snippets, 10, page_num).1);
+        }
+        assert_eq!(paged_all, single_all);
+        assert!(single_all.iter().all(|r| r.3), "expanded rows are flagged is_snippet");
+    }
+
+    /// A typed query is parsed leniently: the part the grammar cannot read is
+    /// dropped and the rest is searched (the strict parser failed the whole
+    /// query, and the folder returned nothing). `+`, `-` and `"…"` keep their
+    /// meaning. The queries go through `normalize_fulltext_query()` first, as
+    /// in `SearchQueryTask`.
+    #[test]
+    fn test_awkward_queries_are_parsed_leniently() {
+        let schema = build_sutta_schema("pli");
+        let index = Index::create_in_ram(schema.clone());
+        register_tokenizers(&index, "pli");
+        let uid = schema.get_field("uid").unwrap();
+        let content = schema.get_field("content").unwrap();
+        let content_exact = schema.get_field("content_exact").unwrap();
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for (doc_uid, text) in [
+            ("dummy-1", "evaṁ me sutaṁ dhammo"),
+            ("dummy-2", "sati bhikkhave"),
+            ("dummy-3", "dhammo sati"),
+            ("dummy-4", "rūpaṁ vedanā"),
+        ] {
+            writer.add_document(doc!(uid => doc_uid, content => text, content_exact => text)).unwrap();
+        }
+        writer.commit().unwrap();
+        let reader = index.reader().unwrap();
+        let mut sutta_indexes = HashMap::new();
+        sutta_indexes.insert("pli".to_string(), (index, reader));
+        let searcher = FulltextSearcher {
+            sutta_indexes,
+            dict_indexes: HashMap::new(),
+            library_indexes: HashMap::new(),
+            counts: FulltextIndexCounts::default(),
+        };
+        let found = |query: &str| -> Vec<String> {
+            let normalized = crate::helpers::normalize_fulltext_query(query);
+            let (total, results) = searcher.search_suttas_with_count(&normalized, &SearchFilters::default(), 10, 0).unwrap();
+            let mut uids: Vec<String> = results.into_iter().map(|r| r.uid).collect();
+            assert_eq!(total, uids.len(), "{query}");
+            uids.sort();
+            uids
+        };
+        for (query, expected) in [
+            // Strict-valid queries, unchanged.
+            ("dhamma sati", vec!["dummy-1", "dummy-2", "dummy-3"]),
+            ("+dhamma -sati", vec!["dummy-1"]),
+            ("\"evaṁ me sutaṁ\"", vec!["dummy-1"]),
+            ("-dhamma", vec!["dummy-2", "dummy-4"]),
+            // Syntax errors: the unreadable part is dropped.
+            ("\"evaṁ me sutaṁ", vec!["dummy-1"]),
+            ("evaṁ me sutaṁ\"", vec!["dummy-1"]),
+            ("(dhamma", vec!["dummy-1", "dummy-3"]),
+            ("dhamma)", vec!["dummy-1", "dummy-3"]),
+            ("dhamma +", vec!["dummy-1", "dummy-3"]),
+            ("+ dhamma", vec!["dummy-1", "dummy-3"]),
+            ("dhamma --sati", vec!["dummy-1"]),
+            ("dhamma\\", vec!["dummy-1", "dummy-3"]),
+            // A word read as an unknown field matches nothing, without an error.
+            ("sn12:2", vec![]),
+            ("+", vec![]),
+        ] {
+            assert_eq!(found(query), expected, "{query}");
+        }
+    }
+
+    /// The debug report parses as the search does and names the ignored part.
+    #[test]
+    fn test_debug_query_names_the_ignored_part() {
+        let (index, reader) = create_test_index("pli");
+        let mut sutta_indexes = HashMap::new();
+        sutta_indexes.insert("pli".to_string(), (index, reader));
+        let searcher = FulltextSearcher {
+            sutta_indexes,
+            dict_indexes: HashMap::new(),
+            library_indexes: HashMap::new(),
+            counts: FulltextIndexCounts::default(),
+        };
+        let result = searcher.debug_query("(jarāmaraṇaṁ", &SearchFilters::default()).unwrap();
+        let err = result.parse_error.expect("the ignored part is reported");
+        assert!(err.starts_with("Part of the query was ignored: "), "{err}");
+        assert!(result.debug_text.contains("Parsed query (content):\n"), "{}", result.debug_text);
+        assert!(searcher.debug_query("jarāmaraṇaṁ", &SearchFilters::default()).unwrap().parse_error.is_none());
+    }
+
     #[test]
     fn test_debug_query_basic() {
         let (index, reader) = create_test_index("pli");
@@ -1566,10 +1863,10 @@ mod tests {
             show_all_snippets: false,
         };
 
-        // Unbalanced quotes should cause a parse error but still return partial results
+        // An unbalanced quote is reported, and the rest of the report is still there
         let result = searcher.debug_query("\"unclosed quote", &filters).unwrap();
 
-        // Tokens should still be present even if query parsing fails
+        // Tokens should still be present even if part of the query is ignored
         assert!(result.debug_text.contains("Tokens (pli_stem):"));
         assert!(result.debug_text.contains("Total docs in index: 1"));
         // Parse error should be reported

@@ -292,7 +292,12 @@ substantially.
   literal), the "Show All Snippets" per-occurrence expansion (record-based
   pagination with post-slice expansion, `is_snippet`, focal-only highlight,
   `fragment_around_offset`), the `snippet_exclude` filter, and the `show_header`
-  / `find_query` QML render. Also covers the **snippet-aware find-bar jump**
+  / `find_query` QML render. Fulltext rules: **filters never score**
+  (`filter_clause()`, `ConstScoreQuery`), and a page is **sliced before its
+  records are loaded** (folders return scores, addresses and counts; only the
+  page's records get a document load and a snippet); the normalized query is
+  **parsed leniently** (an unreadable part is dropped and reported, never the
+  whole query); result-cache keys hold the searcher generation. Also covers the **snippet-aware find-bar jump**
   (clicking a snippet opens the sutta and jumps the find bar to *that* snippet's
   text — including the same-sutta "already open, no reload" immediate re-run, and
   the punctuation-tolerant inter-word matching in `src-ts/find.ts`
