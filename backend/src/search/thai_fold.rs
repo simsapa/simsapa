@@ -101,7 +101,9 @@ fn is_upper_or_lower_vowel(c: char) -> bool {
     matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E37}' | '\u{0E47}' | '\u{0E38}' | '\u{0E39}')
 }
 
-fn is_thai_combining_mark(c: char) -> bool {
+/// Thai combining marks: vowel signs above and below, tone marks and the
+/// other marks that draw on a consonant.
+pub(crate) fn is_thai_combining_mark(c: char) -> bool {
     matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')
 }
 

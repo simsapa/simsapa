@@ -11,6 +11,7 @@
 //! to either needs a new analyzer version (`th_seg2_*`); see
 //! `thai_words/README.md` and docs/thai-tipitaka-bundle.md §8.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use nlpo3::tokenizer::newmm::NewmmTokenizer;
@@ -18,6 +19,7 @@ use nlpo3::tokenizer::tokenizer_trait::Tokenizer as _;
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
 use crate::logger::warn;
+use crate::search::thai_fold::is_thai_combining_mark;
 
 /// PyThaiNLP's `words_th.txt`, unchanged.
 pub const UPSTREAM_WORDS_TH: &str = include_str!("thai_words/words_th.txt");
@@ -89,6 +91,98 @@ pub fn seg1_word_ranges(text: &str) -> Vec<(usize, usize)> {
             out.push((start, end));
         }
         pos = end;
+    }
+    out
+}
+
+/// True when a whitespace-separated word is Pāli in Thai script: it holds a
+/// phinthu (U+0E3A), or a niggahita (U+0E4D) that is not the first half of a
+/// decomposed `ำ` (U+0E4D U+0E32). Thai words use neither, apart from a rare
+/// stray phinthu. Apply it to the text before phinthu removal.
+pub fn is_thai_script_pali_word(word: &str) -> bool {
+    let mut chars = word.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{0E3A}' => return true,
+            '\u{0E4D}' if chars.peek() != Some(&'\u{0E32}') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The words of the `th_seg1` lists as a set, for splitting compounds. Built
+/// on first use from the same lists as `SEG1`, which keeps its own trie.
+static SEG1_WORD_SET: LazyLock<HashSet<String>> = LazyLock::new(|| seg1_word_list().into_iter().collect());
+
+/// How `split_compound()` splits a token into dictionary words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitRule {
+    /// The shortest part allowed, in chars (code points, combining marks
+    /// included). 1 allows every dictionary word.
+    pub min_part_chars: usize,
+    /// Tokens that are never split.
+    pub never_split: &'static [&'static str],
+}
+
+impl SplitRule {
+    /// Every dictionary word may be a part; nothing is exempt.
+    pub const PLAIN: SplitRule = SplitRule { min_part_chars: 1, never_split: &[] };
+}
+
+/// The byte ranges of the parts of `token` (relative to `token`), or one
+/// range for the whole token when it is not fully covered by two or more
+/// dictionary words of the `th_seg1` lists.
+///
+/// The parts are a tiling of the token with the fewest dictionary words; the
+/// whole token is never a candidate tiling, so a dictionary compound is split
+/// too. Ties are broken by the longest first part, then the longest second
+/// part, and so on. The result depends only on `token`, never on its context,
+/// so a query and a text always split a word the same way.
+pub fn split_compound(token: &str, rule: SplitRule) -> Vec<(usize, usize)> {
+    let whole = vec![(0, token.len())];
+    if token.is_empty() || rule.never_split.contains(&token) {
+        return whole;
+    }
+
+    // The char boundaries where a part may start or end: not before a
+    // combining mark.
+    let chars: Vec<(usize, char)> = token.char_indices().collect();
+    let n = chars.len();
+    let byte_at = |i: usize| if i == n { token.len() } else { chars[i].0 };
+    let can_cut = |i: usize| i == 0 || i == n || !is_thai_combining_mark(chars[i].1);
+
+    // best[i]: the fewest parts that tile chars[i..], and the end of the
+    // first part of the preferred tiling. Filled from the end, so for each
+    // start the longest first part is tried first and kept on a tie.
+    let mut best: Vec<Option<(usize, usize)>> = vec![None; n + 1];
+    best[n] = Some((0, n));
+    for i in (0..n).rev() {
+        if !can_cut(i) {
+            continue;
+        }
+        for j in ((i + rule.min_part_chars.max(1))..=n).rev() {
+            if !can_cut(j) || (i == 0 && j == n) {
+                continue;
+            }
+            let Some((rest, _)) = best[j] else { continue };
+            if !SEG1_WORD_SET.contains(&token[byte_at(i)..byte_at(j)]) {
+                continue;
+            }
+            let parts = rest + 1;
+            if best[i].is_none_or(|(p, _)| parts < p) {
+                best[i] = Some((parts, j));
+            }
+        }
+    }
+
+    let Some(_) = best[0] else { return whole };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let (_, j) = best[i].expect("a tiling continues from every cut it names");
+        out.push((byte_at(i), byte_at(j)));
+        i = j;
     }
     out
 }
@@ -192,6 +286,100 @@ mod tests {
         assert_eq!(words("ภิกษุ ฯ ภิกษุ ๆ"), vec!["ภิกษุ", "ภิกษุ"]);
         assert!(words("").is_empty());
         assert!(words("  \n ").is_empty());
+    }
+
+    #[test]
+    fn test_is_thai_script_pali_word() {
+        assert!(is_thai_script_pali_word("ภิกฺขเว"));
+        assert!(is_thai_script_pali_word("เอวํ"));
+        assert!(is_thai_script_pali_word("ปฏิจฺจสมุปฺปาโท"));
+        // A niggahita at the very end, and before another letter.
+        assert!(is_thai_script_pali_word("สํฆ"));
+        assert!(!is_thai_script_pali_word("กำหนด"));
+        assert!(!is_thai_script_pali_word("ทำ"));
+        // A decomposed ำ is not a niggahita.
+        assert!(!is_thai_script_pali_word("กําหนด"));
+        assert!(!is_thai_script_pali_word("ภิกษุ"));
+        assert!(!is_thai_script_pali_word(""));
+        // A Thai word with a stray phinthu counts as Pāli (Royal has 16).
+        assert!(is_thai_script_pali_word("ทุกขฺ"));
+    }
+
+    fn parts(token: &str, rule: SplitRule) -> Vec<&str> {
+        split_compound(token, rule).into_iter().map(|(a, b)| &token[a..b]).collect()
+    }
+
+    #[test]
+    fn test_split_compound_into_dictionary_words() {
+        let r = SplitRule::PLAIN;
+        assert_eq!(parts("มีสติ", r), vec!["มี", "สติ"]);
+        assert_eq!(parts("เป็นทุกข์", r), vec!["เป็น", "ทุกข์"]);
+        assert_eq!(parts("ปรินิพพาน", r), vec!["ปริ", "นิพพาน"]);
+        assert_eq!(parts("สัมมาสติ", r), vec!["สัมมา", "สติ"]);
+    }
+
+    #[test]
+    fn test_split_compound_keeps_uncovered_tokens_whole() {
+        let r = SplitRule::PLAIN;
+        for w in ["ตาม", "เมตตา", "อนัตตา", "สติ", "Sutta", "12", ""] {
+            assert_eq!(parts(w, r), if w.is_empty() { vec![""] } else { vec![w] }, "{:?}", w);
+        }
+    }
+
+    #[test]
+    fn test_split_compound_rule_options() {
+        // The candidates S-1 measures.
+        assert_eq!(parts("ธรรมดา", SplitRule::PLAIN), vec!["ธรรม", "ดา"]);
+        let never = SplitRule { min_part_chars: 1, never_split: &["ธรรมดา", "อัตตา"] };
+        assert_eq!(parts("ธรรมดา", never), vec!["ธรรมดา"]);
+        assert_eq!(parts("อัตตา", never), vec!["อัตตา"]);
+        assert_eq!(parts("มีสติ", never), vec!["มี", "สติ"]);
+        // มี is 2 chars: a 3-char minimum keeps มีสติ whole.
+        let min3 = SplitRule { min_part_chars: 3, never_split: &[] };
+        assert_eq!(parts("มีสติ", min3), vec!["มีสติ"]);
+        assert_eq!(parts("ปรินิพพาน", min3), vec!["ปริ", "นิพพาน"]);
+    }
+
+    #[test]
+    fn test_split_compound_parts_tile_the_token_on_char_boundaries() {
+        for w in ["มีสติ", "เป็นทุกข์", "ปรินิพพาน", "ข้าพเจ้าได้สดับ", "ธรรมวินัย", "ความทุกข์"] {
+            let ranges = split_compound(w, SplitRule::PLAIN);
+            assert_eq!(ranges.first().unwrap().0, 0);
+            assert_eq!(ranges.last().unwrap().1, w.len());
+            for pair in ranges.windows(2) {
+                assert_eq!(pair[0].1, pair[1].0, "{:?}", w);
+            }
+            for (a, b) in ranges {
+                assert!(a < b && w.is_char_boundary(a) && w.is_char_boundary(b));
+                assert!(!is_thai_combining_mark(w[a..].chars().next().unwrap()), "{:?}", w);
+            }
+        }
+    }
+
+    #[test]
+    fn test_split_compound_does_not_depend_on_the_context() {
+        let sentence = "ภิกษุมีสติเป็นทุกข์ในปรินิพพานแห่งพระผู้มีพระภาค";
+        for (a, b) in seg1_word_ranges(sentence) {
+            let token = &sentence[a..b];
+            let alone = token.to_string();
+            assert_eq!(
+                parts(token, SplitRule::PLAIN),
+                parts(&alone, SplitRule::PLAIN),
+                "{:?}",
+                token
+            );
+        }
+        // The same compound at the start, in the middle and at the end.
+        let mut seen = Vec::new();
+        for text in ["มีสติ ดี", "ภิกษุ มีสติ ดี", "ภิกษุ มีสติ"] {
+            for (a, b) in seg1_word_ranges(text) {
+                if &text[a..b] == "มีสติ" {
+                    seen.push(parts(&text[a..b], SplitRule::PLAIN));
+                }
+            }
+        }
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|p| p == &vec!["มี", "สติ"]));
     }
 
     #[test]

@@ -30,6 +30,8 @@ the two versions.
 - `backend/src/search/thai_fold.rs` - **New** (task 2.0). `thai_fold()`, `FoldedText` (folded text + `to_original` byte map), `FoldOptions`, the `THAI_PUA_FOLDS` table (U+F700–U+F71A, the legacy Windows Thai font layout; only U+F700 occurs in the dist data, Mahamakut 828). Not called yet. Unit tests in the same file.
 - `backend/src/search/mod.rs` - Declares `thai_fold` (task 2.0).
 - `PROJECT_MAP.md` (task 2.0) - `thai_fold.rs` listed.
+- `backend/src/search/thai_segmenter.rs` (task 3.0) - `is_thai_script_pali_word()`, `SplitRule` (`min_part_chars`, `never_split`; `SplitRule::PLAIN`), `split_compound()` (fewest dictionary words, the whole token never a tiling, no part starts with a combining mark, ties by the longest first part), `SEG1_WORD_SET` (a `HashSet` of the `th_seg1` lists, no second trie). Not called yet.
+- `backend/src/search/thai_fold.rs` (task 3.0) - `is_thai_combining_mark()` shared with the segmenter (`pub(crate)`).
 - `backend/src/search/thai_words/` - The pinned word lists and their README. A never-split list (if S-1 keeps one) goes here, pinned the same way.
 - `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
 - `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
@@ -178,7 +180,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 2.4 Test that a text with no foldable character comes back unchanged with an identity map (the common case must stay cheap: skip the copy when nothing folds, if the profiler shows it matters).
   - [x] 2.5 `cd backend && cargo test thai_fold` passes.
 
-- [ ] 3.0 Pāli-word detection and the compound-splitting candidates (FR-6.2, FR-1)
+- [x] 3.0 Pāli-word detection and the compound-splitting candidates (FR-6.2, FR-1)
 
   **Spec:**
   - `fn is_thai_script_pali_word(word: &str) -> bool`: true when the whitespace-separated word holds U+0E3A, or U+0E4D not followed by U+0E32 (FR-6.2). Test it on the folded text *before* phinthu removal.
@@ -188,10 +190,10 @@ Update the file after completing each sub-task, not just after completing an ent
   - "Fewest parts" tiling by dynamic programming; the whole token itself is never a candidate tiling; a part must not start with a combining mark.
   - Depends on: nothing (2.0 is not needed to unit-test these). Nothing calls them yet.
 
-  - [ ] 3.1 Write `is_thai_script_pali_word()` with tests: `ภิกฺขเว`, `เอวํ` → true; `กำหนด`, `ทำ`, `กําหนด` → false; a Thai word with a stray phinthu is true (accepted: Royal has 16).
-  - [ ] 3.2 Write `split_compound()` with tests from the review: `มีสติ` → มี·สติ, `เป็นทุกข์` → เป็น·ทุกข์, `ปรินิพพาน` → ปริ·นิพพาน, `ตาม` / `เมตตา` / `อนัตตา` whole; part offsets are sub-ranges of the token.
-  - [ ] 3.3 Test that `split_compound()` of a token gives the same parts whether the token is alone or was cut out of a sentence by newmm (context independence, FR-1.2).
-  - [ ] 3.4 `cd backend && cargo test thai_segmenter` passes.
+  - [x] 3.1 Write `is_thai_script_pali_word()` with tests: `ภิกฺขเว`, `เอวํ` → true; `กำหนด`, `ทำ`, `กําหนด` → false; a Thai word with a stray phinthu is true (accepted: Royal has 16).
+  - [x] 3.2 Write `split_compound()` with tests from the review: `มีสติ` → มี·สติ, `เป็นทุกข์` → เป็น·ทุกข์, `ปรินิพพาน` → ปริ·นิพพาน, `ตาม` / `เมตตา` / `อนัตตา` whole; part offsets are sub-ranges of the token.
+  - [x] 3.3 Test that `split_compound()` of a token gives the same parts whether the token is alone or was cut out of a sentence by newmm (context independence, FR-1.2).
+  - [x] 3.4 `cd backend && cargo test thai_segmenter` passes.
 
 - [ ] 4.0 Siam Rath candidates A / B / C (FR-5, spike S-2)
 
