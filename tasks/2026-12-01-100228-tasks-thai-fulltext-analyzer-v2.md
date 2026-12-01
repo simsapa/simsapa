@@ -2,6 +2,14 @@
 
 PRD: `tasks/2026-12-01-100228-prd---thai-fulltext-analyzer-v2.md`
 
+**Version names (decided, maintainer 2026-12-01):** v2 ships under new names,
+`th_seg2_*` / `pli_thai2_*`. The v1 names `th_seg1_*` / `pli_thai1_*` stay
+registered with their current behaviour. No published build had v1 (v1.3.4,
+`29e664c0`, predates `fe669c45`). The new names were still chosen so that the
+v1 dist indexes keep searching correctly until the re-bootstrap, the
+schema-mismatch rebuild sees a different schema, and the bench can compare
+the two versions.
+
 ## Relevant Files
 
 - `backend/Cargo.toml` - `tantivy = "0.25"` → `"0.27"` (task 0.0; only `backend` names it directly).
@@ -145,12 +153,12 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] B.7 Docs (Spec "Docs"); `PROJECT_MAP.md`. `make rust-test` (capped, debug info off), `make qml-test` (the `derive_find_query` tests), `make build -B`. Ask the maintainer before committing.
     - **Result (2026-12-01):** backend 1 858 passed (`--no-fail-fast`), bootstrap_cli 378, api 22, backend_cli 231, 0 failed; `make qml-test` 211 passed; `make build -B` builds. Docs: `search-snippet-highlight-pipeline.md` §3, §5 steps 3–4, §7, §10; `docs/README.md`; `PROJECT_MAP.md`.
 
-- [ ] 1.0 Settle the version names (PRD Open Question 1)
+- [x] 1.0 Settle the version names (PRD Open Question 1)
 
   **Spec:** §8.3 of `docs/thai-tipitaka-bundle.md`: a name never changes behaviour. `th_seg1_*` / `pli_thai1_*` were added on 2026-11-30 (`fe669c45`) and are in no release tag (latest `v1.3.2`).
 
-  - [ ] 1.1 Ask the maintainer whether any build with `th_seg1` was distributed (Android beta package, AppImage, CLI npm). Record the answer in the PRD's Open Question 1.
-  - [ ] 1.2 Write the decision at the top of this file. **Default if a build went out:** add `th_seg2_*` / `pli_thai2_*`, keep v1 registered unchanged. **If none went out:** the maintainer may choose to replace v1 in place; then every task below that says "v2 name" means the v1 name, and the v1 code is removed rather than kept.
+  - [x] 1.1 Ask the maintainer whether any build with `th_seg1` was distributed (Android beta package, AppImage, CLI npm). Record the answer in the PRD's Open Question 1.
+  - [x] 1.2 Write the decision at the top of this file. **Default if a build went out:** add `th_seg2_*` / `pli_thai2_*`, keep v1 registered unchanged. **If none went out:** the maintainer may choose to replace v1 in place; then every task below that says "v2 name" means the v1 name, and the v1 code is removed rather than kept.
 
 - [ ] 2.0 Character fold pre-pass with an offset map (FR-2, FR-6.1)
 

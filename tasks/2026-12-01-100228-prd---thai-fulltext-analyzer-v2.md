@@ -493,6 +493,13 @@ Character variants (occurrences / documents):
    index built with v1 can exist: the `INDEX_VERSION` bump offers a rebuild,
    but a user who declines it would keep a v1 index searched with v2 rules,
    and hits would be missed without any error.
+   **Answer (maintainer, 2026-12-01):** no. The last published release is
+   v1.3.4 (`29e664c0`), which does not contain `fe669c45`; `th_seg1` also
+   came after the `v1.4.0-alpha.1` version bump (`b5870f42`). Its Thai
+   indexes use `th_stem` / `th_normalize`. Only local development indexes
+   (the dist folder) were built with v1.
+   **Decided:** new names `th_seg2_*` / `pli_thai2_*`, v1 kept registered
+   (FR-7.1 / FR-7.2 as written).
 2. S-1 and S-2 results decide FR-1.4 and FR-5.5; the maintainer reviews the
    numbers before the rule is fixed.
 3. Which other private-use glyph variants (U+F701–U+F71A) does the parser find
