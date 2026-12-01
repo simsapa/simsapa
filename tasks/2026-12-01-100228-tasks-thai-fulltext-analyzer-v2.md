@@ -48,7 +48,8 @@ the two versions.
 - `docs/README.md`, `PROJECT_MAP.md` (task B) - Fulltext highlights by whole patterns; `phrase_highlight.rs` listed.
 - `backend/src/thai_pali.rs` - `thai_pali_to_roman()`, a candidate step of FR-5 (one copy shared with the parser by `#[path]`; std-only; never add a source correction).
 - `backend/src/helpers.rs` - `normalize_fulltext_query()`: check that nothing in it changes Thai text before the analyzer.
-- `backend/examples/thai_analyzer_bench.rs` - **New.** The S-1 / S-2 measurement harness (the §8.1 method of `docs/thai-tipitaka-bundle.md`, extended with wrong hits and phinthu-less queries), reading the dist database read-only.
+- `backend/examples/thai_analyzer_bench.rs` - **New** (task 5.1). The S-1 / S-2 measurement harness (the §8.1 method of `docs/thai-tipitaka-bundle.md`, extended with wrong hits, whole-word / compound-part matches and phinthu-less queries), reading the dist database read-only. S-1 candidates: `v1`, `v2-whole`, `plain`, `plain-rec` (each part split again), `min2`, `min3`, `never`, `never-rec`; real Tantivy indexes per candidate for build time, size, latency and the top-10 order. S-2: v1 and A–D, merged-pair sample (seed 42), Roman queries. Also `min3-rec`, `min4-rec`, and `s1_split_words*.tsv` (every word a recursive rule splits, by frequency).
+- `backend/examples/thai_analyzer_bench_wrong_hits.tsv` - **New** (task 5.1). The hand list of wrong hits (query, containing word); its containing words are also the never-split list of the `never*` candidates.
 - `backend/tests/test_thai_fulltext.rs` - Existing Thai fulltext tests (folders, legacy index replaced, snippet highlight). Extended for v2, the dictionary and library indexes, and Roman queries not matching Siam Rath.
 - `backend/tests/test_thai_search_options.rs` - Existing Siam Rath include-option tests; must still pass unchanged (FR-5.3).
 - `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (its own git repo) - FR-3: map the private-use glyph variants, report them (`src/layout.rs` / `src/parse.rs`, `src/report.rs`, its `docs/`).
@@ -220,18 +221,86 @@ Update the file after completing each sub-task, not just after completing an ent
   - **S-2 (Siam Rath):** for each candidate A/B/C: documents found against Contains for the §8.1 list in Siam Rath spelling and in a phinthu-less spelling of each; a sample of 200 token pairs merged into one term (seeded random), written out for hand review; check that no Roman query term matches.
   - Memory: the dist database is large; stream the rows. Run under `systemd-run --user --scope -p MemoryMax=…` with `RAYON_NUM_THREADS` capped.
 
-  - [ ] 5.1 Write the harness and `wrong_hits.tsv` (in `backend/examples/`, small and committed with the harness).
-  - [ ] 5.2 Run S-1. Record the table in this file's notes for the maintainer.
-  - [ ] 5.3 Run S-2. Hand-review the 200 merged pairs with the maintainer.
-  - [ ] 5.4 Ask the maintainer to choose the split rule (FR-1.4) and the Siam Rath candidate (FR-5.5; phinthu insensitivity wins over stemming, FR-5.2). Record both choices and their numbers in the PRD (Open Question 2 → settled).
+  - [x] 5.1 Write the harness and `wrong_hits.tsv` (in `backend/examples/`, small and committed with the harness).
+  - [x] 5.2 Run S-1. Record the table in this file's notes for the maintainer.
+    - **Result (2026-12-01)**, dist database, 3 790 `th` records; 59 queries (§8.1, compound parts, variants) over Royal, MCU, Mahamakut, SuttaCentral `siam_rath`; Contains = the folded query in the folded text. Full report and TSVs in the scratchpad (`s1.md`). Occurrences summed:
+
+      | Candidate | Whole | Part | Wrong (hand list) | Aligned, diff | Inside | Crossing | Docs found / Contains | Missed |
+      |---|---|---|---|---|---|---|---|---|
+      | v1 | 242 720 | 0 | 0 | 0 | 143 635 | 2 767 | 31 761 / 39 709 | 7 974 |
+      | v2-whole (fold only) | 242 722 | 0 | 0 | 0 | 143 803 | 2 846 | 31 766 | 7 969 |
+      | plain (fewest words) | 242 722 | 47 259 | 2 531 | **11 207** | 79 877 | 5 775 | 35 771 | 3 970 |
+      | plain-rec | 242 722 | 65 443 | 3 046 | 0 | 72 329 | 5 831 | 36 438 | 3 304 |
+      | min2 | 242 722 | 47 234 | 2 531 | **11 207** | 79 902 | 5 775 | 35 769 | 3 972 |
+      | min3 | 242 722 | 27 758 | 0 | **8** | 116 022 | 2 861 | 33 912 | 5 827 |
+      | never | 242 722 | 47 259 | 0 | **10 692** | 82 923 | 5 775 | 35 705 | 4 036 |
+      | never-rec | 242 722 | 65 377 | 0 | 0 | 75 441 | 5 831 | 36 368 | 3 374 |
+
+      - **Fewest-parts splitting is context-dependent** (11 207 "aligned, different"): a word typed alone is split, but the same word as a part of a compound is not split again (`ธรรม` alone → `ธร·รม`; in `ธรรมวินัย` → `ธรรม·วินัย`, so `ธรรม` misses it). Splitting each part again until nothing splits (`-rec`) gives 0, and the best recall (compound-part queries: `สติ` 837 / 899 docs, v1 517; `ทุกข์`, `นิพพาน`, `สมาธิ`, `ศีล` = Contains; `ธรรม` 2 584 / 2 700, v1 2 251).
+      - **But splitting also cuts simple dictionary words into fragments**, every rule alike: `ธรรม` → `ธร·รม`, `เวทนา` → `เวท·นา`, `เทวดา` → `เทว·ดา`, `อานนท์` → `อา·นนท์`, `สารีบุตร` → `สา·รี·บุตร`. Consistent between query and text (so no misses), but a query `อา` or `สา` would then find `อานนท์`, `สารีบุตร`. The "Wrong" column counts only the 6 pairs of the hand list, so it understates this. No list tells simple words from compounds: all of these, compounds included, are in the upstream `words_th.txt`.
+      - Ranking: every candidate, top 10 of all 11 compound-part queries led by whole-word matches, 0 inversions (the `content_exact` ×2 boost works).
+      - Costs (Tantivy, 4 threads, positions, no stored text): Royal build 628 ms (v1) → 703–759 ms; Royal size 3.74 → 3.78–3.91 MB; all `th` 19.7 → 20.3–21.1 MB. Slowest query `พระผู้มีพระภาค` 2.74 → 3.4 ms; `ธรรม` 0.07 → 0.39 ms (plain-rec); everything else under 0.7 ms.
+      - FR-6.4 (Mahamakut Pāli quotes): every v2 candidate finds the same documents with and without phinthu (52 / 52; v1 27 / 52); docs missed against Contains 695 (v1) → 343 (plain-rec).
+      - FR-6.3: whitespace chunks joining a Pāli word to Thai words: Mahamakut 1 725 occurrences (1 689 distinct, e.g. `บทว่าธมฺโม`, `ภิกฺขเวดูก่อนภิกษุทั้งหลาย`), other sources 22. `content_exact` tokens over 150 bytes: 37, all such chunks. Common enough in Mahamakut for the FR-6.3 fallback (cut the Pāli run out at newmm boundaries).
+      - **Second run (2026-12-01), after the maintainer chose plain-rec + a never-split list:** plain-rec splits 10 560 distinct words (1.13 M occurrences), mostly simple words cut into syllable entries of `words_th.txt` (`เหตุ` → `เห·ตุ`, `แสดง` → `แส·ดง`, `กรรม` → `กร·รม`, `ชาติ` → `ชา·ติ`): too many for a hand list. Measured two more rules, both 0 "aligned, different": **min3-rec** (parts ≥ 3 chars, split again) splits 7 359 words, real compounds plus the prefix `ประ` (`ประ·การ`, `ประ·กอบ`), docs found 33 997 (`สติ` 709 / 899: `มี` is 2 chars, so `มีสติ` stays whole; `ธรรม` 2 527, `นิพพาน`, `ทุกข์` = Contains); **min4-rec** splits 2 321 words, all real compounds (`ธรรม·วินัย`, `เป็น·ทุกข์`, `ภิกษุ·สงฆ์`), docs found 32 486 (`สติ`, `นิพพาน`, `ฌาน`, `กาม` back to v1). Both lead every top 10 with whole words; costs as above. Choice back to the maintainer.
+      - Thai words with phinthu (not Mahamakut), phinthu removal: `เทฺวธาวิตักกสูตร`, `มาลุงโกฺยวาทสูตร`, `วิสุทฺธิ`, … (Royal 16, MCU 6 occurrences); none merges with an unrelated Thai word.
+  - [x] 5.3 Run S-2. Hand-review the 200 merged pairs with the maintainer. (Run done; the review is 5.3a.)
+    - **Run (2026-12-01); hand review pending.** 186 Siam Rath records, 32 575 distinct tokens; 52 Pāli queries (Siam Rath spelling). Report `s2.md`, sample `s2_merged_pairs.tsv` (200 pairs per candidate, seed 42) in the scratchpad.
+
+      | Candidate | Docs found | Contains | Missed | Same without phinthu | Terms | A-terms joined (pairs) | A-terms split |
+      |---|---|---|---|---|---|---|---|
+      | v1 | 783 | 2 986 | 2 203 | 34 / 52 | – | – | – |
+      | A | 2 625 | 2 986 | 1 006 | 18 / 52 | 21 832 | – | – |
+      | B | 2 217 | 2 986 | 1 215 | 52 / 52 | 24 395 | 316 | 2 022 |
+      | C | 2 625 | 2 986 | 1 006 | 48 / 52 | 21 722 | 111 | 0 |
+      | D | 2 566 | 2 986 | 1 048 | 52 / 52 | 22 531 | 225 | 755 |
+
+      - `ปฏิจฺจสมุปฺปาท`: 4 / 4 for A–D (v1 0), and the phinthu-less spelling the same for B, C, D.
+      - B loses stems to the `-sasa` misreading (`อนาถปิณฺฑิก` 2 / 76, `วิญฺญาณ` 10 / 69, `ธมฺมสฺส` 25). C fails phinthu insensitivity on inflected forms (`ธมฺมสฺส`, `พฺราหฺมณ`, `ตณฺหา`, `สารีปุตฺตสฺส` without phinthu: 0). D is phinthu-insensitive on all 52 and within 2 % of A's recall.
+      - D's joins beyond A mix useful ones (Siam Rath's own missing phinthu, `อุปปนฺนา` / `อุปฺปนฺนํ`, `ติปป` / `ติปฺปา`; `saṁ` / `saṅ`) with wrong ones (`สุตํ` / `สุตฺเต`, `อนนฺตํ` / `อญฺญาตํ`, `นาม` / `นมฺหิ`, `ยาว` / `ยฺวาสฺส`).
+      - Roman queries give no term in A–D (v1 keeps them as terms, 0 docs); `ภิกฺขเว dhamma` keeps only the Thai term. `4` and `๔` give the same term.
+  - [x] 5.4 Ask the maintainer to choose the split rule (FR-1.4) and the Siam Rath candidate (FR-5.5; phinthu insensitivity wins over stemming, FR-5.2). Record both choices and their numbers in the PRD (Open Question 2 → settled). (Chosen: see Decisions below; recording in the PRD is 5.4a.)
+
+  **Decisions (maintainer, 2026-12-01), after the S-1 / S-2 runs.** Three kinds of text, three approaches. Each field keeps **one** analyzer; the routing between Thai and Pāli happens inside the tokenizer, per whitespace chunk.
+
+  - **(1) Siam Rath, Pāli in Thai script (`pli.thai_tipitaka`, `pli_thai2_*`): candidate D.**
+    - `content` (`pli_thai2_stem`): split at whitespace and punctuation (runs of letters, digits, Thai marks and the private-use glyphs; `(`, `[` split, as the bench's `word_runs()`), fold (no `ํา` fold), then D: phinthu removed → `thai_pali_to_roman()` → lowercase, `NiggahitaNormalizer`, ASCII folding → `skeleton_fold()` → Pāli Snowball stemmer. A token holding a Latin letter is dropped (FR-5.3), as is a punctuation-only token (`ฯ`).
+    - `content_exact` (`pli_thai2_normalize`): the folded token with its phinthu, so the exact spelling ranks first.
+    - **Why D:** the only candidate that is phinthu-insensitive on all 52 Pāli queries *and* stems (docs found 2 566, A 2 625, v1 783; `ปฏิจฺจสมุปฺปาท` 4 / 4, v1 0; `ธมฺมสฺส` finds what `ธมฺม` finds). B misreads clusters as `-sasa` and loses stems (`อนาถปิณฺฑิก` 2 / 76); C folds after the stemmer and fails on inflected forms typed without phinthu. FR-5.2: phinthu insensitivity wins.
+    - **Open before D is fixed under its name:** its skeleton fold joins 225 pairs of different A-terms, some useful (Siam Rath's own missing phinthu, `อุปปนฺนา` / `อุปฺปนฺนํ`; `saṁ` / `saṅ`), some wrong (`สุตํ` / `สุตฺเต`, `อนนฺตํ` / `อญฺญาตํ`, `นาม` / `นมฺหิ`, `ยาว` / `ยฺวาสฺส`), and sends 755 A-terms to two or more terms (small recall loss: `ธมฺม` 157 vs A 166, `อนตฺตา` 4 vs 7). Task 5.3a reviews this; narrowing a fold rule is allowed if the wrong joins follow a pattern (likely suspect: dropping the `a` between a nasal and a stop).
+    - **Accepted limitation:** Pāli compounds are not split (`ปฐมชฺฌาน` finds 1 of the 6 docs Contains finds, the rest inside `ปฐมชฺฌานสมาปตฺติยา` etc.). Roman Pāli (`pli_stem`) has the same limitation; splitting Pāli compounds is separate work for both scripts, not part of this PRD.
+
+  - **(2) Pāli quoted in Thai text (the Mahamakut commentary; also Royal's 16 and MCU's 6 stray Pāli words): D terms *and* the Thai tokens.** This replaces FR-6.5 ("stemming of the quotes is not required"): the goal is that common Pāli words and terminology in Thai script find good results, in the quotes as in Siam Rath.
+    - **Pāli chunk:** a whitespace chunk (trimmed of punctuation) for which `is_thai_script_pali_word()` is true (a phinthu, or a niggahita not followed by `า`), tested on the text folded *before* phinthu removal.
+    - `content` (`th_seg2_stem`): for a Pāli chunk, emit **both** (a) the Thai-path tokens (phinthu removed → newmm → the split rule of (3)) at normal consecutive positions, and (b) the chunk's D term (the same function as (1)) **stacked at the position of the first Thai-path token** of the chunk. Why both: the phinthu is the only sign that a word is Pāli, so a query typed *without* phinthu (`ปฏิจจสมุปปาท`) is not detected as Pāli and takes the Thai path; it must still match (FR-6.1), so the Thai-path tokens stay. A query typed *with* phinthu takes the Pāli path and gives the D term, which matches the stem and its inflections (`ธมฺโม` finds `ธมฺม`). D terms are romanized ASCII and Thai tokens are Thai script, so they never collide. Known edge case: a quoted phrase (`"…"`) that runs from a Pāli chunk into the next word may miss, because the stacked term sits at the first position only; the bench counts how often (task 5.3b).
+    - `content_exact` (`th_seg2_normalize`): the Pāli chunk is one whole token, folded, phinthu kept (FR-6.2, unchanged).
+    - **Pāli joined to Thai without a space (FR-6.3 fallback, decided: yes).** Mahamakut has 1 725 such chunks (`บทว่าธมฺโม`, `ภิกฺขเวดูก่อนภิกษุทั้งหลาย`); all 37 `content_exact` tokens over 150 bytes are of this kind. Cut the Pāli run out of the chunk at the newmm segment boundaries: the newmm segments of the chunk that hold a phinthu or a Pāli niggahita, together with the neighbouring segments that use only the Pāli alphabet (the bench's `is_thai_only_char()` complement), form the Pāli run; it is treated as a Pāli chunk above, the rest of the chunk as Thai. Exact boundary rule settled by measurement in 5.3b (count the runs, list a sample).
+    - Measured so far (Thai path only, phinthu removed): every v2 candidate finds the same Mahamakut documents with and without phinthu (52 / 52), but misses 343 (plain-rec) to 610 (no split) documents that Contains finds for the Pāli list. The D routing is expected to close most of that; 5.3b measures it.
+
+  - **(3) Thai text (Royal, MCU, SuttaCentral `siam_rath`, Mahamakut's Thai, Thai library books and dictionaries; `th_seg2_*`): fold → newmm → `min3-rec` with two short lists.** The aim here is the PRD's own: Thai words inside Thai compounds (`มีสติ`, `เป็นทุกข์`, `ปรินิพพาน`), with whole-word matches first.
+    - **`min3-rec`:** split a newmm word into the fewest dictionary words of at least 3 chars each (chars = code points, marks included), then split each part again the same way until no part splits (`Split::Recursive` in the bench, over `split_compound()`). The recursion is what makes the split context-independent: every rule without it had "aligned, different" tokens (plain 11 207, min3 8), because a word typed alone is split but the same word as a part of a compound is not split again (`ธรรม` alone → `ธร·รม`, inside `ธรรมวินัย` → `ธรรม·วินัย`). Every `-rec` rule measured 0.
+    - **List 1, "never a part":** dictionary entries that may not be a part of a split (a prefix such as `ประ`, so `ประการ`, `ประกอบ`, `ประโยชน์` stay whole and a query `การ` does not find `ประการ`).
+    - **List 2, "allowed short parts":** words under 3 chars that may still be a part (`มี`, so `มีสติ` → `มี·สติ`). Each entry is checked against the words it would split.
+    - Both lists are drafted from the bench output (`s1_split_words_min3-rec.tsv`, the 2-char first parts of frequent compounds such as `มีสติ`) and reviewed by the maintainer; they are analyzer data, pinned by sha256 like the word lists (6.2), and a later change needs a new analyzer name. `SplitRule` gets the two lists (today it has `min_part_chars` and `never_split`; the whole-token never-split list may still be kept for words like `ธรรมดา`).
+    - **Why not the others:** `plain-rec` has the best recall (docs 36 438, `สติ` 837 / 899) but splits 10 560 distinct words, mostly simple words cut into the syllable entries of `words_th.txt` (`เหตุ` → `เห·ตุ`, `แสดง` → `แส·ดง`, `กรรม` → `กร·รม`, `อานนท์` → `อา·นนท์`), so short queries find unrelated words, and no hand list can cover that many. `min4-rec` splits only 2 321 words, all real compounds, but leaves `สติ`, `นิพพาน`, `ฌาน`, `กาม` at v1 recall (`สติ` 508 / 899), which fails goal 1. `min3-rec` as measured splits 7 359 words, real compounds plus the `ประ` prefix, docs 33 997, `สติ` 709 / 899 (`มีสติ` stays whole: `มี` is 2 chars); the two lists fix exactly those two gaps.
+    - `content_exact`: newmm whole words, no splitting; the ×2 boost keeps whole-word matches first (0 inversions in the top 10 of all 11 compound-part queries, every rule).
+    - Costs are small for every rule: Royal index 3.74 → ~3.8 MB, build 0.62 → ~0.77 s, slowest query `พระผู้มีพระภาค` 2.7 → 3.5 ms.
+    - A term list of Pāli words in Thai spelling (`ธรรม`, `สติ`) anchoring the splits was discussed and **dropped**: the goal "common Pāli words and terminology should find good results" is about Pāli in Thai script, (1) and (2), not about the Thai translations.
+
+  **Remaining steps of 5.0** (the bench is `backend/examples/thai_analyzer_bench.rs`; run it as in its header, under `systemd-run … MemoryMax=10G`, output to the scratchpad; a full S-1 run with indexes takes about 2 minutes, S-2 a few seconds; the outputs of the 2026-12-01 runs lived in that session's scratchpad, so re-run the bench to get `s1_split_words_min3-rec.tsv` and `s2_merged_pairs.tsv` again; the seed makes the sample the same):
+
+  - [ ] 5.3a D merge review: mark each of the 200 D pairs of `s2_merged_pairs.tsv` (column `verdict`: right / wrong), group the wrong ones by the skeleton-fold rule that joined them; show the maintainer the marks. If a rule causes most wrong joins, narrow it in `siam_rath_terms.rs`, re-run S-2, and compare (docs found, phinthu-less 52 / 52 must hold).
+  - [ ] 5.3b Bench: the Mahamakut routing of (2): the stacked D term plus the Thai-path tokens, and the joined-chunk cut-out. Measure Mahamakut documents found for the Pāli list with and without phinthu against Contains (now 343–610 missed), the number of joined runs cut out (with a sample), and how many quoted phrases would cross a Pāli chunk.
+  - [ ] 5.3c Bench: `min3-rec` with the two lists. Draft the lists from `s1_split_words_min3-rec.tsv` (all `ประ…` splits; the frequent compounds whose first part is a 2-char word, `มี`, …); the maintainer reviews them; re-run S-1 and record: words split, "aligned, different" (must be 0), compound-part docs found (`สติ` target near plain-rec's 837), wrong hits, ranking, costs.
+  - [ ] 5.4a Record the final choices and their numbers in the PRD: FR-1.4 (rule and lists), FR-5.5 (D, with any narrowing from 5.3a), FR-6.3 (the cut-out rule), FR-6.5 rewritten (quotes get D terms stacked on the Thai tokens), Open Question 2 → settled. Then update task 6.0's tokenizer specs if anything differs from the lines below.
 
 - [ ] 6.0 Register the v2 analyzers and use them for the sutta indexes (FR-1, FR-5, FR-6, FR-7.1–7.3)
 
   **Spec:**
   - New tokenizers in `thai_segmenter.rs`:
-    - `ThaiSeg2ContentTokenizer`: fold (`strip_phinthu: true`, `fold_sara_am: true`) → newmm → keep word-like segments → the chosen split → tokens with offsets mapped to the original text. Parts are consecutive positions (no stacking).
-    - `ThaiSeg2ExactTokenizer`: fold (`strip_phinthu: false`) → for each whitespace-separated word, `is_thai_script_pali_word()` ? one whole token : newmm word-like segments. No splitting.
-    - `PaliThai2ContentTokenizer`: whitespace split → fold → the chosen Siam Rath candidate (drop `None`).
+    - `ThaiSeg2ContentTokenizer`: per whitespace chunk (5.0 Decisions (2), (3)). Thai: fold (`strip_phinthu: true`, `fold_sara_am: true`) → newmm → keep word-like segments → `min3-rec` with its two lists → tokens with offsets mapped to the original text; parts are consecutive positions. A Pāli chunk (or the Pāli run cut out of a joined chunk): the same Thai-path tokens, plus its Siam Rath D term stacked at the position of its first token (the only stacking).
+    - `ThaiSeg2ExactTokenizer`: fold (`strip_phinthu: false`) → for each whitespace-separated word, `is_thai_script_pali_word()` ? one whole token : newmm word-like segments; a joined chunk gives its Pāli run as one token and its Thai part as newmm segments. No splitting.
+    - `PaliThai2ContentTokenizer`: split at whitespace and punctuation → fold → candidate D (drop `None`).
     - `PaliThai2ExactTokenizer`: whitespace split → fold (phinthu kept) → token; Thai punctuation letters removed as in v1.
   - Register in `register_versioned_analyzers()`: `th_seg2_stem` (content + `RemoveLongFilter(150)` + `LowerCaser`), `th_seg2_normalize` (exact + same filters), `th_seg2_fold` (content tokenizer + `LowerCaser` + `AsciiFoldingFilter`, no length limit, like `th_seg1_fold`), `pli_thai2_stem`, `pli_thai2_normalize`.
   - `analyzer_set_for_target()` returns v2 for `th`, `th.thai_tipitaka`, `pli.thai_tipitaka`. The Siam Rath title stays `simple_fold`.
@@ -240,7 +309,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - Depends on: 2.0, 3.0, 4.0, 5.0 (the choices); B.0 (6.6 tests the phrase-aware highlighting: a query `มีสติ` must not highlight a lone `มี`).
 
   - [ ] 6.1 Remove the losing candidates from 3.0 / 4.0 (keep only the chosen rule; the bench keeps its own copies if needed).
-  - [ ] 6.2 If S-1 kept a never-split list, put it in `backend/src/search/thai_words/never_split_th.txt`, document it in the README, and add its sha256 to `test_thai_word_lists_are_pinned`. Pin the PUA fold table the same way (a test with the table's hash).
+  - [ ] 6.2 Put the two split lists of 5.0 Decisions (3) (and a whole-token never-split list, if kept) in `backend/src/search/thai_words/`, document them in the README, and add its sha256 to `test_thai_word_lists_are_pinned`. Pin the PUA fold table the same way (a test with the table's hash).
   - [ ] 6.3 Write the four tokenizers and register the five names.
   - [ ] 6.4 Switch `analyzer_set_for_target()`; update `test_analyzer_set_for_target` and `test_every_index_registers_the_versioned_and_legacy_names` (v2, v1 and legacy names).
   - [ ] 6.5 Analyzer tests through the registered names: `สติ` matches a text with `มีสติ` (content), not `content_exact`; `กำหนดรู้` matches `กําหนดรู้`; `อริยสัจ 4` matches `อริยสัจ ๔`; `ปฐม` matches `ป\u{F700}ม`; `ปฏิจจสมุปปาท` and `ปฏิจฺจสมุปฺปาท` give the same `th_seg2_stem` tokens; `paticcasamuppada` gives no `pli_thai2_stem` token.
