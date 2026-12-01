@@ -2912,7 +2912,11 @@ So vivicceva kāmehi vivicca akusalehi dhammehi savitakkaṁ savicāraṁ viveka
                 spacing: 20
 
                 // Session toolbar: New Session, Save, and the save-state indicator.
-                RowLayout {
+                // A Flow, not a RowLayout: a row's fixed-width buttons set the
+                // ColumnLayout's minimum width, and on a phone "Unsaved changes"
+                // made that wider than the screen, so every block below was
+                // laid out too wide until the autosave reset the label.
+                Flow {
                     Layout.fillWidth: true
                     Layout.leftMargin: 10
                     Layout.rightMargin: 10
@@ -2948,9 +2952,9 @@ So vivicceva kāmehi vivicca akusalehi dhammehi savitakkaṁ savicāraṁ viveka
                         text: root.session_needs_saving ? "Unsaved changes" : "Saved"
                         color: root.session_needs_saving ? "#E07B39" : root.text_color
                         font.pointSize: 10
+                        height: save_session_btn.height
+                        verticalAlignment: Text.AlignVCenter
                     }
-
-                    Item { Layout.fillWidth: true }
                 }
 
                 GroupBox {
@@ -3279,7 +3283,8 @@ So vivicceva kāmehi vivicca akusalehi dhammehi savitakkaṁ savicāraṁ viveka
 
         ColumnLayout {
             id: paragraph_item
-            /* anchors.fill: parent */
+            // Follow the column's width, not this block's implicit width.
+            Layout.fillWidth: true
 
             required property int index
             required property string text
