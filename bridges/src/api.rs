@@ -831,6 +831,23 @@ fn lookup_window_query_post(request: Json<LookupWindowRequest>, dbm: &State<Arc<
                     return Status::Ok;
                 }
 
+        // Commentary bold definitions, e.g. "jhāna 3/vina" or "ārammaṇato/dna"
+        if let Some(bd) = dbm.dpd.get_bold_definition_by_uid(query_text) {
+            const SNIPPET_CHARS: usize = 300;
+            let snippet: String = bd.commentary_plain.chars().take(SNIPPET_CHARS).collect();
+            let result_data_json = serde_json::json!({
+                "item_uid": bd.uid,
+                "table_name": "bold_definitions",
+                "sutta_title": bd.bold,
+                "sutta_ref": bd.ref_code,
+                "snippet": snippet,
+            });
+
+            let json_string = serde_json::to_string(&result_data_json).unwrap_or_default();
+            ffi::callback_open_in_lookup_window(ffi::QString::from(json_string));
+            return Status::Ok;
+        }
+
         // UID not found, fall through to search query
         info(&format!("lookup_window_query_post(): UID not found, running search: {}", query_text));
     }
