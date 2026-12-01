@@ -265,7 +265,6 @@ Dialog {
                 Button {
                     text: "Clear"
                     flat: true
-                    font.pointSize: 9
                     Layout.alignment: Qt.AlignVCenter
                     enabled: combined_tabs_model.count > 0
                     onClicked: {
@@ -409,7 +408,6 @@ Dialog {
                 Button {
                     text: "Clear"
                     flat: true
-                    font.pointSize: 9
                     Layout.alignment: Qt.AlignVCenter
                     enabled: history_list_model.count > 0
                     onClicked: {
