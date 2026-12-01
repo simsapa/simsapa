@@ -438,6 +438,27 @@ if(APPLE AND NOT IOS)
         "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
 
+# Android: every crate that links for the target must use the NDK target and
+# sysroot. Corrosion passes these only to the top crate (`cargo rustc -- …`),
+# so a dependency that also declares a `cdylib` (nlpo3) was linked by a bare
+# clang for the host and failed with `unable to find library -llog`.
+if(ANDROID)
+    # Corrosion keeps the triple it chose in Rust_CARGO_TARGET_CACHED;
+    # Rust_CARGO_TARGET is empty here unless set by hand.
+    if(Rust_CARGO_TARGET)
+        set(_rust_target_env "${Rust_CARGO_TARGET}")
+    else()
+        set(_rust_target_env "${Rust_CARGO_TARGET_CACHED}")
+    endif()
+    if(NOT _rust_target_env)
+        message(FATAL_ERROR "Android: no Rust target triple from Corrosion")
+    endif()
+    string(TOUPPER "${_rust_target_env}" _rust_target_env)
+    string(REPLACE "-" "_" _rust_target_env "${_rust_target_env}")
+    corrosion_set_env_vars(simsapa_bridges
+        "CARGO_TARGET_${_rust_target_env}_RUSTFLAGS=-Clink-arg=--target=${CMAKE_C_COMPILER_TARGET} -Clink-arg=--sysroot=${CMAKE_SYSROOT}")
+endif()
+
 cxx_qt_import_qml_module(simsapa_qml_module
     URI "com.profoundlabs.simsapa"
     SOURCE_CRATE simsapa_bridges)
