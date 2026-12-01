@@ -187,13 +187,17 @@ document.addEventListener('DOMContentLoaded', () => {
         footnote_bottom_bar.init();
     }
 
+    // A romanized Siam Rath page is rendered with the romanizing message
+    // shown; it goes once the whole page has been laid out and painted.
+    content_reload.init_progress_notice();
+
     // Display-settings cogwheel panel: only present on sutta pages
     // (init is a no-op when the chrome is absent). Layout / Repeat Pāli /
-    // Show references changes re-render the content block through the
-    // localhost API.
+    // Show references / Romanize changes re-render the content block through
+    // the localhost API.
     if (document.getElementById('displaySettingsButton')) {
-        display_settings.set_rerender_handler((layout, repeat_pali, show_references) => {
-            content_reload.refetch_with_params(layout, repeat_pali, show_references);
+        display_settings.set_rerender_handler((layout, repeat_pali, show_references, romanize_thai_pali) => {
+            content_reload.refetch_with_params(layout, repeat_pali, show_references, romanize_thai_pali);
         });
         display_settings.init_display_settings();
     }

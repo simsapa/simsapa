@@ -369,6 +369,205 @@ Tests: `backend/tests/test_thai_pali_lookups.rs` (`ปุถุชฺชโน` 
 stream romanizes while Contains keeps the Thai), the `thai_pali_lookup` unit tests,
 and `source_uid_of_node` in `src-ts/pali_word.test.ts`.
 
+### 6.2 The romanizer
+
+There is one romanizer, `thai_pali_to_roman()` in `backend/src/thai_pali.rs`.
+The alignment tool includes the same file (§1), the lookups use it (§6.1) and
+the reader's *Romanize* option uses it (§6.3). It converts Siam Rath
+orthography character by character; it does not use a dictionary and does
+not correct the text.
+
+**The rules**, with the output of each:
+
+| Rule | Thai | Roman |
+|---|---|---|
+| A consonant carries an inherent `a` | `ภควา` | `bhagavā` |
+| `ฺ` (phinthu) is the virama: the consonant has no vowel | `ภิกฺขุ` | `bhikkhu` |
+| Conjuncts are consonants joined by `ฺ` | `พฺรหฺมุโน`, `สฺวากฺขาโต` | `brahmuno`, `svākkhāto` |
+| `า ิ ี ุ ู` follow their consonant | `อุทาน` | `udāna` |
+| `ํ` (nikkhahit) is `ṁ` | `เอวํ`, `ภิกฺขุํ`, `สํยุตฺต` | `evaṁ`, `bhikkhuṁ`, `saṁyutta` |
+| `ึ` is `iṁ`, `ำ` is `aṁ` | `กึ`, `ตำ` | `kiṁ`, `taṁ` |
+| `เ โ ไ` are written before the onset, a conjunct included, and read after it | `เมตฺตา`, `เทฺว`, `ไตฺร`, `โอโลเกติ` | `mettā`, `dve`, `trai`, `oloketi` |
+| `อ` carries an initial vowel, at a word start or inside a compound | `อิติ`, `สอุทฺเทสํ` | `iti`, `sauddesaṁ` |
+| Thai digits become Arabic | `[๑๐]` | `[10]` |
+| `ะ ั ็` and the tone marks `่ ้ ๊ ๋ ์` are silent | `เจวั` | `ceva` |
+| Any other character is kept as it is: spaces, punctuation, Roman letters, unmapped Thai letters | `abc, ภควา.` | `abc, bhagavā.` |
+
+The consonants map as in the Pāli alphabet (`ก ข ค ฆ ง` = `k kh g gh ṅ`, …,
+`ฬ` = `ḷ`). `ฎ` is deliberately not mapped: it never occurs as a consonant in
+`pali_siam`, only as a stray character (below).
+
+**The niggahīta is `ṁ`**, the app-wide form (§6.1). IAST converters, and
+tipitaka-md, write `ṃ`.
+
+**Thai punctuation** is left to the two callers, which treat it differently:
+
+- for a lookup, `thai_pali_query_to_roman()` turns `ฯ` `๚` `๛` into `.`,
+  `ๆ` `๏` into a space, and trims (`ปฯ` → `pa.`);
+- for reading, `thai_pali_text_to_roman()` does the same but also drops the
+  space the Siam Rath text puts before `ฯ` (`อาราเม ฯ` → `ārāme.`), and does
+  not trim. The peyyāla `ฯเปฯ` becomes `.pe.`.
+
+#### Differences from tipitaka-md
+
+tipitaka-md's `siam-rath` repository is an independent IAST conversion of the
+same `pali_siam` dump, made with Aksharamukha. Compared word by word over MN
+(volumes 12–14), the outputs differ only in these cases (volume and page of
+the Siam Rath edition):
+
+| Case | Thai | Simsapa | tipitaka-md | Which is right |
+|---|---|---|---|---|
+| `อ` inside a compound | `สอุทฺเทสํ` (12, 39) | `sauddesaṁ` | `sa ddesaṁ` | Simsapa: Aksharamukha drops the vowel |
+| | `สอุปาทานญฺเญว` (12, 290) | `saupādānaññeva` | `sa pādānaññeva` | Simsapa |
+| | `ทีฆอิติ` (13, 70) | `dīghaiti` | `dīgha ti` | Simsapa |
+| | `ทกฺขกมฺมารปุตฺตอุกฺกามุเข` (14, 221) | `dakkhakammāraputtaukkāmukhe` | `dakkhakammāraputta kkāmukhe` | Simsapa |
+| Niggahīta | `สุตํ` | `sutaṁ` | `sutaṃ` | a choice of form, both correct |
+| `ฯ` in reading | `อาราเม ฯ` | `ārāme.` | `ārāme .` | a choice of layout |
+| Line starts | | as in the source | capitalized (`Subhagavane`) | tipitaka-md capitalizes every printed line |
+| A stray consonant (below) | `นามรูปํฎ` (12, 135), `โลกํฟ` (13, 20) | `nāmarūpaṁฎ`, `lokaṁฟ` | `nāmarūpaṃṭa`, `lokaṃfa` | neither: a source error |
+| `อฺ` (below) | `อฺหํ` (14, 155) | `haṁ` | `ahaṃ` | neither: a source error |
+| A Latin letter in a Thai word (below) | `จi` (12, 249), `สงฺกิเลสายu` (13, 111) | `cai`, `saṅkilesāyau` | `ci`, `saṅkilesāyu` | neither: a source error |
+
+A second vowel sign on the onset of `เ` (below) was a difference until the
+romanizer wrote it out as tipitaka-md does; the two now agree on it.
+
+#### Known source errors it does not resolve
+
+The source has errors that the romanizer passes through, by the rule that
+source defects are reported, never repaired (§1). They show in the romanized
+text, and some make a lookup fail. Examples are by volume and page, across
+the whole `pali_siam` dump:
+
+- **A stray Thai letter at a word end**, a typing error at a line end. The
+  letter is not a Pāli consonant, so it is kept in Thai script:
+  `อจฺจยํฟ` (2, 200) → `accayaṁฟ`, `ตสฺสด` (1, 350) → `tassaด`,
+  `ภควนฺตํซ` (15, 280) → `bhagavantaṁซ`, `ภิกฺขุฅ` (18, 325) → `bhikkhuฅ`,
+  `ปฏิกริสฺสามิฎ` (4, 324) → `paṭikarissāmiฎ`, likewise `บ ฝ ศ ษ ฮ ฤ แ ใ ื`.
+  `ฤ` also occurs inside a word: `มฤทงฺโคติ` (4, 29) → `maฤdaṅgoti`.
+- **A stray `ไ` at a word end** is read as the vowel `ai`, because `ไ` is a
+  Pāli vowel: `กลฺยาณภตฺติโกไ` (1, 372) → `kalyāṇabhattikoai`.
+- **A stray `ำ`** is read as `aṁ`: `โขำ` (23, 277) → `khoaṁ`, and after a
+  vowel it replaces it: `โพชฺฌงฺคาำ` (31, 474) → `bojjhaṅgaṁ`.
+- **A stray Thai mark** — a tone mark, `์`, `็`, `ั`, `ะ` — is silent, so the
+  word comes out right: `ลาภิมฺหีติ้` (1, 178) → `lābhimhīti`,
+  `นิกฺกฑฺฒติ์` (2, 254) → `nikkaḍḍhati`, `อญฺญตโระ` (25, 110) → `aññataro`.
+- **A stray `๎` `ๆ` `๏` `๚` `๛`** at a word end. In reading `ๆ` `๏` become a
+  space and `๚` `๛` a full stop; `๎` is kept: `กุสลํ๎` (9, 290) →
+  `kusalaṁ๎`.
+- **A Latin letter inside or after a Thai word** is kept, and a consonant
+  before it keeps its inherent `a`: `จi` (12, 249) → `cai`,
+  `กุกฺกุจฺจํq` (1, 110) → `kukkuccaṁq`, `ภิกฺขูh` (2, 163) → `bhikkhūh`.
+- **A second vowel sign on the onset of `เ`** is written out after the `e`, so
+  that the error shows instead of a letter vanishing: `มารสฺเสุํ` (14, 74) →
+  `mārasseuṁ`, `ปุพฺเพึ` (12, 329) → `pubbeiṁ`, `ปตฺเถุํ` (12, 419) →
+  `pattheuṁ`, `รชนีเยเหิ` (13, 274) → `rajanīyehei`.
+- **`อ` with a phinthu**, a vowel carrier with no vowel, comes out as nothing:
+  `อฺหํ` (14, 155) → `haṁ` (for `ahaṁ`), `อฺปริ` (27, 271) → `pari`,
+  `อฺลฺลปนํ` (30, 318) → `llapanaṁ`.
+- **Thai prose in the Pāli text**: the editors' note `นี้ไม่มีข้อมูล` ("there
+  is no data here", 20, 126 and 22, 310) is romanized as if it were Pāli:
+  `nīmaimīkhaamūla`.
+
+A fix for any of these belongs in the source or in a reviewed correction
+list, not in the romanizer.
+
+Tests: the `thai_pali` unit tests (the rules, the `อ` carrier, the vowel sign
+after `เ`, the stray marks) and the `thai_pali_lookup` unit tests (the
+punctuation, `thai_pali_html_to_roman()`).
+
+### 6.3 Romanized reading
+
+A reader can show the Siam Rath Pāli in Roman letters. **The stored record
+stays in Thai script; the renderer romanizes it** each time it is shown, so
+there is no second copy, no re-bootstrap and no index change.
+
+- **The setting.** The display settings panel's Pāli card has *Romanize*
+  (`Off` / `On`, default off), the persisted
+  `SuttaDisplayDefaults.romanize_thai_pali`. It follows the panel's scope
+  (*Save as default* / *This view only*). It is always enabled: it is a stored
+  default.
+- **The menu action.** The hamburger menu's Tab group has *Romanize
+  Thai-script Pāli*, a **one-off action**: it re-renders this page view
+  romanized (`ssp-romanize-once`, `romanize_once()` in `display_settings.ts`)
+  and does not change the *Romanize* setting or its panel control, and saves
+  nothing. The view stays romanized through layout and column changes until
+  the reader leaves the page; choosing *Romanize* `Off` or `On` in the panel,
+  or Reset all, takes over from it. The item is **disabled and grayed out
+  unless the page shows a `/pli/siam` text that is not romanized yet**: the
+  opened text in Solo, else the columns (`page_shows_thai_script_pali()`), so
+  it is enabled on a Royal page with the Siam Rath column beside it.
+- **Rendering.** `render_sutta_standard_body()` romanizes a record when
+  `SuttaDisplayOptions.romanize_thai_pali` is set and
+  `is_thai_script_pali_uid()` holds, in every layout (Solo, a block column,
+  a single column). Other records, a Thai translation included, are never
+  changed. `thai_pali_html_to_roman()` romanizes the text between tags with
+  `thai_pali_text_to_roman()` (§6.2) and copies the markup as it is, so the
+  `siam-<n>` anchors, footnote links and classes keep working.
+- **Font.** The romanized body is wrapped in `div.thai-pali-romanized`, and the
+  Sarabun rule is `:not(.thai-pali-romanized) > .suttacentral.thai-tipitaka`
+  (`suttas.sass`), so a romanized record takes the Pāli fonts. Keep the
+  wrapper the direct parent of the record's own `div.suttacentral`.
+- **Re-render.** The content-block fetch sends `romanize_thai_pali`, the
+  effective value (the setting, or the one-off action); the server's
+  `SUTTA_DISPLAY` carries it, and the column bar re-sends it.
+- **The romanizing message.** "Converting Thai script Pāli to Roman
+  script..." (`ROMANIZING_MESSAGE`, written in both `html_content.rs` and
+  `content_reload.ts`: keep them equal) shows **until the romanized text has
+  been laid out and painted**. The conversion itself takes a few milliseconds
+  even for DN 16; the wait the reader sees is the webview laying out a long
+  text, so the message must outlast it, not just the response:
+  - *Opening a page* with *Romanize* on: the sutta view first loads a
+    placeholder page with the message (`loadHtml()` of
+    `SuttaBridge.get_romanizing_html()`), and opens the real URL once the
+    placeholder has loaded, after 50 ms for it to paint, or after 1.5 s if its
+    load event never comes (`pending_url` in `SuttaHtmlView_Desktop.qml` and
+    `_Mobile.qml`). The placeholder's box is `#sspProgressPlaceholder`, not
+    `#sspProgressNotice`: every page loads the script bundle, and
+    `init_progress_notice()` would hide a `#sspProgressNotice` there right
+    after its first paint, leaving a blank page. Whether to do so is decided by
+    `SuttaBridge.sutta_page_will_romanize()`, from the settings alone: a
+    `/pli/siam` page, or outside Solo a bundle translation, which opens beside
+    its Siam Rath Pāli. The placeholder is a non-http load, which the views
+    already leave out of `page_loaded`. The romanized page itself is rendered
+    with the same message box shown, first in the content
+    (`romanizing_notice_html()`, added in `render_sutta_content()`), so the
+    message stays while the old page gives way and the new one is parsed;
+    `init_progress_notice()` hides it after the window `load` event and two
+    animation frames, the frame that painted the page.
+  - *Re-rendering an open page*: `fetch_content_block()` shows the box
+    before the fetch when the render romanizes a `/pli/siam` text that is not
+    on screen romanized yet (`starts_romanizing()`): the panel's *Romanize*,
+    the menu action, or with *Romanize* on a Siam Rath column added by the
+    column bar or brought in by a layout change from Solo. It hides it two
+    animation frames after the swap, or after a failed fetch.
+  - Any other load in the view (another sutta, a word, a book chapter)
+    cancels a pending URL.
+- **Threads.** No romanizing or page rendering runs on the Qt UI thread: the
+  sutta pages and the content block are rendered by the localhost API
+  server's worker threads, and the webview fetches them asynchronously. The
+  QML thread only reads the settings (`sutta_page_will_romanize()`) and
+  renders the small placeholder page. Keep it so: do not move the sutta
+  render into a bridge call made from QML.
+- **The search result's find query.** A result opened from a Thai-script
+  search sets the find bar to the Thai query, which matches nothing on a
+  romanized page. `SuttaBridge.find_query_for_sutta()`
+  (`find_query_for_sutta_page()`) romanizes it when the opened record is a
+  `/pli/siam` text and *Romanize* is on; beside a Thai translation the query
+  stays Thai, as it may be meant for the translation. A query the reader
+  types in the find bar is searched as typed.
+- **The `simsapa` CLI** renders a record as stored: `simsapa sutta` pins
+  `romanize_thai_pali` to `false`, so the GUI setting never changes its
+  output.
+- **Lookups** need nothing extra: a selection from a romanized `/pli/siam`
+  page is already Roman, and `thai_pali_to_roman()` passes Roman letters
+  through, so §6.1 holds as it is. The search-result quote that a page opens
+  at is romanized too, so the highlight finds it.
+
+Tests: `backend/tests/test_thai_pali_romanize_display.rs` (Solo, a column
+beside `th/royal`, a Roman Pāli text unchanged) and the *Romanize Thai-script
+Pāli* block in `src-ts/display_settings.test.ts` (the one-off action leaves the
+setting alone).
+
 ## 7. Search
 
 - **A `siam` record is never a Pāli edition twin.** `pali_edition_twins` and

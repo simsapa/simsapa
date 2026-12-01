@@ -595,7 +595,11 @@ substantially.
   `languages.json` (patched by hand after a partial run), the import, removal
   and `SUTTA_BUNDLES` registry. Rules: **each record is indexed in exactly one
   folder** (`build_sutta_index()` leaves bundle records out of `pli/` and
-  `th/`), and **a `siam` record is never a Pāli edition twin**.
+  `th/`), and **a `siam` record is never a Pāli edition twin**. The reader's
+  *Romanize* setting and the one-off menu action show a `siam` record in Roman
+  letters at render time (§6.3); the stored text stays in Thai script. How the
+  romanizer works, how it differs from tipitaka-md's Aksharamukha conversion
+  and which source errors it leaves as they are: §6.2.
 - [Releases info lookup and the embedded fallback JSON](./releases-info-and-fallback.md) —
   how the app obtains **releases info** (the `github_repo` / `version_tag` used
   to build GitHub asset download URLs for setup and language downloads). The live

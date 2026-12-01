@@ -1963,7 +1963,7 @@ views, not for headless data retrieval.
 | `GET /sutta_html?window_id=<id>&uid=<uid>&[anchor=<id>]&[layout=…]&[columns=…]` | Query-param twin of `get_sutta_html_by_uid`; uid encoding-agnostic (`%2F` ok); 404 on miss; optional display params | §13, §14.5 |
 | `GET /sutta.json?uid=<uid>` | The sutta's text as SuttaCentral (Bilara) JSON, segment id → text, the stored `content_json` verbatim; the resolved uid is in `X-Simsapa-Sutta-Uid`; strict uid resolution; 404 + JSON `reason` (`not_found` / `no_content_json`) | §13.4 |
 | `GET /sutta_bilara.json?uid=<uid>` | The `/sutta.json` text with its companion Bilara records in one object: `content`, `html_template`, `variants` (for a translation, the Pāli root's), `comments`, `glosses`; each segment object verbatim. Same uid resolution, header and 404 bodies as `/sutta.json` | §13.5 |
-| `GET /sutta_content_block?uid=<uid>&[layout=…]&[columns=…]&[show_references=…]` | Just the sutta content-block HTML (no page chrome) for in-page layout/column re-renders; 400 bad layout, 404 unknown uid/column; 200 carries the resolved column list in the `X-SSP-Columns` header | §14.5 |
+| `GET /sutta_content_block?uid=<uid>&[layout=…]&[columns=…]&[show_references=…]&[romanize_thai_pali=…]` | Just the sutta content-block HTML (no page chrome) for in-page layout/column re-renders; 400 bad layout, 404 unknown uid/column; 200 carries the resolved column list in the `X-SSP-Columns` header | §14.5 |
 | `GET /translations_for_sutta?uid=<uid>` | JSON array of the other texts sharing the sutta's reference (column-bar dropdowns): `item_uid`, `sutta_title`, `sutta_ref`, `language`, `author`, `has_content_json` | §14.5 |
 | `POST /save_sutta_display_settings` | Persist the `sutta_display` defaults (cogwheel menu "Save as default"). Body: `SuttaDisplayDefaults` JSON; 200 on success, 400/422 on malformed body | §14.5 |
 | `GET /get_word_html_by_uid/<window_id>/<uid..>` | Full rendered dictionary-word HTML; 404 on miss | §13 |
@@ -2065,6 +2065,11 @@ app's settings):
   fallback.
 - `show_references` — `true`/`false`, render per-segment reference anchors
   (`sutta_content_block` only; the full-page routes derive it from `anchor`).
+- `romanize_thai_pali` — `true`/`false`, show a Siam Rath Pāli text
+  (`<uid>/pli/siam`, Pāli in Thai script) in Roman letters; other texts are
+  unchanged (`sutta_content_block` only; absent, and on the full-page routes,
+  the stored *Romanize* setting applies). The romanized text is wrapped in
+  `div.thai-pali-romanized`.
 
 Routes:
 
@@ -2072,12 +2077,12 @@ Routes:
   `GET /sutta_html?…&layout=…&columns=…` — full page with the display
   overrides applied (param parity between the twins). The page injects a
   `SUTTA_DISPLAY` JS object (resolved layout, column `{uid, label}` list,
-  `show_references`) next to `SUTTA_UID` for the in-page menu/column bar.
+  `show_references`, `romanize_thai_pali`) next to `SUTTA_UID` for the in-page menu/column bar.
   **Error parity with `/sutta_content_block`:** an unknown `columns` uid →
   **404** with the message ("Unknown column sutta uid: …"), other render
   errors → 500 (the same mapping as there); an
   unknown *sutta* uid stays the blank page + 404.
-- `GET /sutta_content_block?uid=…&layout=…&columns=…&show_references=…` —
+- `GET /sutta_content_block?uid=…&layout=…&columns=…&show_references=…&repeat_pali=…&romanize_thai_pali=…` —
   returns only the `<div class='suttacentral bilara-text …'>` content block
   (incl. the Columns-mode header row), no page chrome / `window_id`; used by
   the in-page cogwheel menu and column bar to swap `#ssp_content` live.
@@ -2095,7 +2100,8 @@ Routes:
   layout. So `mn1/pli/ms` has `true` beside `mn1/en/sujato` and `false` beside
   `mn1/pli/cst`.
 - `POST /save_sutta_display_settings` — body is a `SuttaDisplayDefaults` JSON
-  object (`layout`, `pali_font`, `translation_font`, `author_ink_colors`,
+  object (`layout`, `repeat_pali`, `width_percent`, `show_references`,
+  `romanize_thai_pali`, `pali_font`, `translation_font`, `author_ink_colors`,
   `author_bg_colors`); persists through `AppData` and refreshes the settings
   cache, so a following render without params uses the new defaults.
 

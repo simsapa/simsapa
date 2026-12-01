@@ -1167,6 +1167,15 @@ pub mod qobject {
         fn get_sutta_html(self: &SuttaBridge, window_id: &QString, uid: &QString) -> QString;
 
         #[qinvokable]
+        fn sutta_page_will_romanize(self: &SuttaBridge, uid: &QString) -> bool;
+
+        #[qinvokable]
+        fn get_romanizing_html(self: &SuttaBridge) -> QString;
+
+        #[qinvokable]
+        fn find_query_for_sutta(self: &SuttaBridge, uid: &QString, query: &QString) -> QString;
+
+        #[qinvokable]
         fn get_word_html(self: &SuttaBridge, window_id: &QString, uid: &QString) -> QString;
 
         #[qinvokable]
@@ -3281,6 +3290,24 @@ impl qobject::SuttaBridge {
         // No overrides: the reference numbers follow the persisted default.
         let html = app_data.render_sutta_html_by_uid(&window_id.to_string(), &uid.to_string());
         QString::from(html)
+    }
+
+    /// Whether opening this sutta will show a romanized Siam Rath Pāli text,
+    /// so the view shows the romanizing message first. Settings only, no
+    /// rendering: cheap on the QML thread.
+    pub fn sutta_page_will_romanize(&self, uid: &QString) -> bool {
+        get_app_data().sutta_page_will_romanize(&uid.to_string())
+    }
+
+    /// The placeholder page with the romanizing message, for `loadHtml()`.
+    pub fn get_romanizing_html(&self) -> QString {
+        QString::from(get_app_data().render_romanizing_html())
+    }
+
+    /// A search result's find query for the page it opens: romanized for a
+    /// Siam Rath page shown romanized.
+    pub fn find_query_for_sutta(&self, uid: &QString, query: &QString) -> QString {
+        QString::from(get_app_data().find_query_for_sutta_page(&uid.to_string(), &query.to_string()))
     }
 
     pub fn get_word_html(&self, window_id: &QString, uid: &QString) -> QString {

@@ -211,6 +211,7 @@ fn explicit_options(layout: SuttaLayout, columns: &[&str]) -> SuttaDisplayOption
         columns: columns.iter().map(|c| c.to_string()).collect(),
         repeat_pali: RepeatPali::Off,
         show_references: false,
+        romanize_thai_pali: false,
     }
 }
 
@@ -220,6 +221,7 @@ fn requested_overrides(layout: SuttaLayout, columns: &[&str]) -> SuttaDisplayOve
         columns: Some(columns.iter().map(|c| c.to_string()).collect()),
         repeat_pali: Some(RepeatPali::Off),
         show_references: Some(false),
+        romanize_thai_pali: None,
     }
 }
 
@@ -229,6 +231,7 @@ fn default_overrides(layout: SuttaLayout) -> SuttaDisplayOverrides {
         columns: None,
         repeat_pali: Some(RepeatPali::Off),
         show_references: Some(false),
+        romanize_thai_pali: None,
     }
 }
 
@@ -634,6 +637,7 @@ fn the_siam_rath_pali_is_the_repeated_pali_column() {
             columns: columns.map(|cols| cols.iter().map(|c| c.to_string()).collect()),
             repeat_pali: Some(repeat_pali),
             show_references: Some(false),
+            romanize_thai_pali: None,
         };
         app_data.resolve_sutta_display_options(&sutta(ROYAL_THAI), &overrides).columns
     };

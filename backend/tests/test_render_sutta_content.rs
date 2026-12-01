@@ -21,6 +21,7 @@ fn lines_options(sutta_uid: &str) -> SuttaDisplayOptions {
         columns: vec![sutta_uid.to_string()],
         repeat_pali: RepeatPali::Off,
         show_references: false,
+        romanize_thai_pali: false,
     }
 }
 
@@ -38,6 +39,7 @@ fn default_lines_options(sutta_uid: &str) -> SuttaDisplayOptions {
         columns,
         repeat_pali: RepeatPali::Off,
         show_references: false,
+        romanize_thai_pali: false,
     }
 }
 
@@ -48,6 +50,7 @@ fn columns_options(uids: &[&str], layout: SuttaLayout, show_references: bool) ->
         columns: uids.iter().map(|s| s.to_string()).collect(),
         repeat_pali: RepeatPali::Off,
         show_references,
+        romanize_thai_pali: false,
     }
 }
 
@@ -583,7 +586,7 @@ fn test_resolve_default_columns_for_translated() {
 
     // Layout override keeps the test independent of the persisted default;
     // the column set is resolved from the DB.
-    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None };
+    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None, romanize_thai_pali: None };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
 
     assert_eq!(options.layout, SuttaLayout::SideBySide);
@@ -598,7 +601,7 @@ fn test_resolve_default_columns_for_pali() {
     let sutta = app_data.dbm.appdata.get_sutta("sn56.11/pli/ms").expect("Can't get sutta from db");
 
     // bodhi sorts first, but sujato is the segmented one.
-    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None };
+    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None, romanize_thai_pali: None };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec!["sn56.11/pli/ms".to_string(), "sn56.11/en/sujato".to_string()]);
 }
@@ -611,7 +614,7 @@ fn test_resolve_single_column_pali_only() {
     // bv1/pli/ms has no English.
     let sutta = app_data.dbm.appdata.get_sutta("bv1/pli/ms").expect("Can't get sutta from db");
 
-    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None };
+    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None, romanize_thai_pali: None };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec!["bv1/pli/ms".to_string()]);
 
@@ -630,7 +633,7 @@ fn test_resolve_single_column_no_pali_counterpart() {
     // pdhp14-33/en/anandajoti is segmented but has no pdhp14-33/pli/ms sibling.
     let sutta = app_data.dbm.appdata.get_sutta("pdhp14-33/en/anandajoti").expect("Can't get sutta from db");
 
-    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None };
+    let overrides = SuttaDisplayOverrides { layout: Some(SuttaLayout::SideBySide), columns: None, repeat_pali: None, show_references: None, romanize_thai_pali: None };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec!["pdhp14-33/en/anandajoti".to_string()]);
 
@@ -655,6 +658,7 @@ fn test_resolve_lines_mode_drops_non_segmented_columns() {
         ]),
         repeat_pali: None,
         show_references: None,
+        romanize_thai_pali: None,
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
 
@@ -676,6 +680,7 @@ fn test_resolve_repeat_pali_arrangements() {
         columns: None,
         repeat_pali: Some(RepeatPali::Alternate),
         show_references: None,
+        romanize_thai_pali: None,
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec!["mn1/pli/ms".to_string(), "mn1/en/sujato".to_string()]);
@@ -686,6 +691,7 @@ fn test_resolve_repeat_pali_arrangements() {
         columns: None,
         repeat_pali: Some(RepeatPali::AtEnd),
         show_references: None,
+        romanize_thai_pali: None,
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec![
@@ -705,6 +711,7 @@ fn test_resolve_repeat_pali_arrangements() {
         ]),
         repeat_pali: Some(RepeatPali::Off),
         show_references: None,
+        romanize_thai_pali: None,
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.columns, vec!["mn1/pli/ms".to_string(), "mn1/en/sujato".to_string()]);
@@ -722,6 +729,7 @@ fn test_render_solo_layout() {
         columns: None,
         repeat_pali: None,
         show_references: None,
+        romanize_thai_pali: None,
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);
     assert_eq!(options.layout, SuttaLayout::Solo);

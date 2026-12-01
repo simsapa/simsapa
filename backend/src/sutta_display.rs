@@ -85,6 +85,10 @@ pub struct SuttaDisplayOverrides {
     /// the presence of an `anchor` parameter — see
     /// `docs/sutta-display-settings-and-multi-column-view.md`.
     pub show_references: Option<bool>,
+    /// Whether a Siam Rath Pāli record (`/pli/siam`) is shown romanized.
+    /// `None` = use the persisted default. Set only by the `romanize_thai_pali`
+    /// parameter of `/sutta_content_block`.
+    pub romanize_thai_pali: Option<bool>,
 }
 
 /// The resolved options the sutta content renderer receives.
@@ -100,6 +104,9 @@ pub struct SuttaDisplayOptions {
     pub repeat_pali: RepeatPali,
     /// Whether per-segment reference anchors are rendered.
     pub show_references: bool,
+    /// Whether the Siam Rath Pāli records (`/pli/siam`) among the rendered
+    /// texts are romanized.
+    pub romanize_thai_pali: bool,
 }
 
 impl SuttaDisplayOptions {
@@ -118,6 +125,8 @@ impl SuttaDisplayOptions {
         let repeat_pali = overrides.repeat_pali.unwrap_or(app_settings.sutta_display.repeat_pali);
         let show_references = overrides.show_references
             .unwrap_or(app_settings.sutta_display.show_references);
+        let romanize_thai_pali = overrides.romanize_thai_pali
+            .unwrap_or(app_settings.sutta_display.romanize_thai_pali);
 
         let columns = match &overrides.columns {
             Some(cols) if !cols.is_empty() => cols.clone(),
@@ -137,6 +146,7 @@ impl SuttaDisplayOptions {
             columns,
             repeat_pali,
             show_references,
+            romanize_thai_pali,
         }
     }
 }
@@ -197,7 +207,7 @@ pub fn parse_display_overrides(
     // (`/sutta_content_block`), so there is no string spelling to validate.
     // The routes set the field on the returned overrides themselves — the
     // full-page sutta routes from the presence of an `anchor` parameter.
-    Ok(SuttaDisplayOverrides { layout, columns, repeat_pali, show_references: None })
+    Ok(SuttaDisplayOverrides { layout, columns, repeat_pali, show_references: None, romanize_thai_pali: None })
 }
 
 #[cfg(test)]
@@ -362,12 +372,29 @@ mod tests {
             columns: Some(vec!["an4.1/pli/ms".to_string()]),
             repeat_pali: Some(RepeatPali::AtEnd),
             show_references: Some(true),
+            romanize_thai_pali: Some(true),
         };
         let o = SuttaDisplayOptions::resolve(&settings, "an4.1/en/sujato", Some("an4.1/pli/ms"), &overrides);
         assert_eq!(o.layout, SuttaLayout::SideBySide);
         assert_eq!(o.columns, vec!["an4.1/pli/ms".to_string()]);
         assert_eq!(o.repeat_pali, RepeatPali::AtEnd);
         assert!(o.show_references);
+        assert!(o.romanize_thai_pali);
+    }
+
+    #[test]
+    fn test_resolve_romanize_thai_pali_precedence() {
+        let mut settings = AppSettings::default();
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &SuttaDisplayOverrides::default());
+        assert!(!o.romanize_thai_pali, "off by default");
+
+        settings.sutta_display.romanize_thai_pali = true;
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &SuttaDisplayOverrides::default());
+        assert!(o.romanize_thai_pali);
+
+        let overrides = SuttaDisplayOverrides { romanize_thai_pali: Some(false), ..Default::default() };
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &overrides);
+        assert!(!o.romanize_thai_pali);
     }
 
     #[test]

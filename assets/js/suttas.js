@@ -244,6 +244,12 @@ class HamburgerMenu {
         e.preventDefault();
         e.stopPropagation();
 
+        // A grayed-out item (Romanize Thai-script Pāli on a page without a
+        // Siam Rath Pāli text) does nothing and leaves the menu open.
+        if (e.currentTarget.classList.contains('disabled')) {
+            return;
+        }
+
         const action = e.currentTarget.dataset.action;
         await this.runAction(action);
     }
@@ -253,6 +259,16 @@ class HamburgerMenu {
         // handled entirely on the client without a backend round-trip.
         if (action === "clear-selection") {
             clear_html_selection();
+            this.closeMenu();
+            return;
+        }
+
+        // A one-off: romanizes this page view, and leaves the display
+        // settings panel's Pāli > Romanize setting as it is.
+        // display_settings.ts re-renders the content and keeps this item's
+        // disabled state.
+        if (action === "romanize-thai-pali") {
+            document.dispatchEvent(new CustomEvent('ssp-romanize-once'));
             this.closeMenu();
             return;
         }

@@ -27,7 +27,10 @@ Three layouts (`SuttaLayout` in `backend/src/app_settings.rs`):
 Persisted defaults live in `AppSettings.sutta_display`
 (`SuttaDisplayDefaults`): layout, Repeat Pāli (`off` / `alternate` /
 `atend`), **Show references** (`show_references`, default **off**),
-reading-measure width percent, two font groups (Pāli /
+**Romanize** (`romanize_thai_pali`, default **off**: a Siam Rath Pāli
+`/pli/siam` text in Roman letters, rendered by the server; see
+[thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §6.3), reading-measure
+width percent, two font groups (Pāli /
 translation: serif|sans, size %, line-height %, bold, italic), and two color
 maps keyed **by author** (`author_ink_colors`, `author_bg_colors`; the Pāli
 column uses the key `"pali"`). Sizes are integer percents so the struct
@@ -315,7 +318,7 @@ untouched.
 Details and JSON shapes in
 [simsapa-cli-and-localhost-api.md](./simsapa-cli-and-localhost-api.md) §14.5.
 
-- `GET /sutta_content_block?uid=…&layout=…&columns=<enc-uid>|<enc-uid>&show_references=…&repeat_pali=…`
+- `GET /sutta_content_block?uid=…&layout=…&columns=<enc-uid>|<enc-uid>&show_references=…&repeat_pali=…&romanize_thai_pali=…`
   → the wrapper div only (no page chrome; no `window_id` — the block
   contains no window-specific JS). 400 unknown layout, 404 unknown
   sutta/column uid. The 200 response carries an **`X-SSP-Columns` header**:
@@ -350,7 +353,7 @@ Details and JSON shapes in
 Page init: `render_sutta_content` injects `const SUTTA_DISPLAY = {…}` via
 `js_extra` next to `SUTTA_UID`/`WINDOW_ID`: the effective `layout`,
 `repeat_pali`, `columns` (uid, label, author key, `is_pali`),
-`show_references`, and `defaults` (the persisted `SuttaDisplayDefaults`).
+`show_references`, `romanize_thai_pali`, and `defaults` (the persisted `SuttaDisplayDefaults`).
 `</` is escaped so a value can never terminate the script block. **Note the
 js_extra trap:** consts in `js_extra` are not globals in the webpack
 bundle's world — the injection also sets `window.SUTTA_DISPLAY`.
@@ -393,13 +396,20 @@ book and blank pages stay chrome-free (empty defaults).
   (`flush_pending_post(true)` with `keepalive: true` so the fetch survives
   page teardown — prev/next navigation replaces the page).
 - Typography/colors apply as CSS custom properties only (no re-render);
-  layout / Repeat Pāli / Show references changes go through a re-render
-  handler wired in `simsapa.ts` to `content_reload.refetch_with_params`.
-  The handler is `(layout, repeat_pali, show_references)` and
-  `refetch_with_params` takes `show_references` **as a parameter** rather
-  than reading it back from `SUTTA_DISPLAY` — otherwise a toggle would
+  layout / Repeat Pāli / Show references / Romanize changes go through a
+  re-render handler wired in `simsapa.ts` to
+  `content_reload.refetch_with_params`. The handler is
+  `(layout, repeat_pali, show_references, romanize_thai_pali)` and
+  `refetch_with_params` takes the two booleans **as parameters** rather
+  than reading them back from `SUTTA_DISPLAY` — otherwise a toggle would
   re-send the pre-toggle value and the user's choice would not survive its
   own re-render.
+- The hamburger menu's *Romanize Thai-script Pāli* item is a one-off action
+  (`ssp-romanize-once`, `romanize_once()`): it romanizes this page view and
+  leaves the Romanize setting alone, so the re-render handler gets the
+  *effective* value (`effective_romanize_thai_pali()`), not the setting.
+  `sync_romanize_menu_item()` keeps it disabled unless an unromanized
+  `/pli/siam` text is shown, and re-runs on `ssp-content-swapped`.
 - Color rows: one per author key (Pāli row keyed `"pali"`), with an inline
   swatch palette + custom HSV picker — the native `<input type="color">`
   dialog is unreliable in the embedded WebEngineView.

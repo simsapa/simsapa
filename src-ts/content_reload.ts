@@ -17,6 +17,7 @@ export function build_content_block_url(
   columns: string[],
   show_references: boolean,
   repeat_pali: string = "off",
+  romanize_thai_pali: boolean = false,
 ): string {
   const API_URL = (globalThis as any).API_URL || "http://localhost:4848";
   // Uids contain "/" — encode each, keep "|" as the separator.
@@ -25,7 +26,8 @@ export function build_content_block_url(
     + `&layout=${encodeURIComponent(layout)}`
     + `&columns=${cols}`
     + `&show_references=${show_references}`
-    + `&repeat_pali=${encodeURIComponent(repeat_pali)}`;
+    + `&repeat_pali=${encodeURIComponent(repeat_pali)}`
+    + `&romanize_thai_pali=${romanize_thai_pali}`;
 }
 
 /**
@@ -98,6 +100,7 @@ export async function fetch_content_block(
   columns: string[],
   show_references: boolean,
   repeat_pali: string = "off",
+  romanize_thai_pali: boolean = !!(globalThis as any).SUTTA_DISPLAY?.romanize_thai_pali,
 ): Promise<boolean> {
   const uid = (globalThis as any).SUTTA_UID;
   const content = document.getElementById("ssp_content");
@@ -106,7 +109,13 @@ export async function fetch_content_block(
     return false;
   }
 
-  const url = build_content_block_url(uid, layout, columns, show_references, repeat_pali);
+  const url = build_content_block_url(uid, layout, columns, show_references, repeat_pali, romanize_thai_pali);
+
+  // The message stays until the new content has been painted, or the fetch
+  // failed (then the current content is kept).
+  if (starts_romanizing(layout, columns, romanize_thai_pali)) {
+    show_progress_notice(ROMANIZING_MESSAGE);
+  }
 
   let response: Response;
   try {
@@ -114,14 +123,24 @@ export async function fetch_content_block(
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     h.log_error(`fetch_content_block failed: ${msg}`);
+    hide_progress_notice_after_paint();
     return false;
   }
   if (!response.ok) {
     h.log_error(`fetch_content_block: HTTP ${response.status} for ${url}`);
+    hide_progress_notice_after_paint();
     return false;
   }
 
-  const html = await response.text();
+  let html: string;
+  try {
+    html = await response.text();
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    h.log_error(`fetch_content_block: reading the response failed: ${msg}`);
+    hide_progress_notice_after_paint();
+    return false;
+  }
   const scroll_y = window.scrollY;
   content.innerHTML = html;
 
@@ -138,6 +157,7 @@ export async function fetch_content_block(
     sd.layout = layout;
     sd.show_references = show_references;
     sd.repeat_pali = repeat_pali;
+    sd.romanize_thai_pali = romanize_thai_pali;
     const adopted = parse_columns_header(response.headers.get("X-SSP-Columns"));
     if (adopted) {
       notice_dropped_columns(columns, adopted, sd.columns);
@@ -157,6 +177,8 @@ export async function fetch_content_block(
   // overflow: hidden and each column scrolls independently), so scroll_y is 0
   // and this is a no-op — the per-column scroll resets to the top as intended.
   window.scrollTo(0, scroll_y);
+  // After the swap: the message goes once the new content has been painted.
+  hide_progress_notice_after_paint();
   return true;
 }
 
@@ -209,6 +231,85 @@ function notice_dropped_columns(
 
 const NOTICE_TIMEOUT_MS = 6000;
 
+// Shown while a Siam Rath Pāli text is romanized and laid out. The same text
+// as `ROMANIZING_MESSAGE` in backend/src/html_content.rs: keep the two equal.
+// See docs/thai-tipitaka-bundle.md §6.3.
+export const ROMANIZING_MESSAGE = "Converting Thai script Pāli to Roman script...";
+
+/**
+ * Show the progress message box (`#sspProgressNotice`), which stays until
+ * `hide_progress_notice_after_paint()`. A romanized page is rendered with it
+ * already shown.
+ */
+export function show_progress_notice(message: string): void {
+  let notice = document.getElementById("sspProgressNotice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "sspProgressNotice";
+    notice.className = "ssp-progress-notice";
+    notice.setAttribute("role", "status");
+    document.body.appendChild(notice);
+  }
+  notice.textContent = message;
+  notice.classList.add("show");
+}
+
+/**
+ * Hide the progress message box once the page has been laid out and painted:
+ * the callback of the second animation frame runs after the frame that
+ * painted the current DOM. Laying out a long Siam Rath text is most of the
+ * wait, so hiding it any earlier would leave the reader with a blank page.
+ */
+export function hide_progress_notice_after_paint(): void {
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const notice = document.getElementById("sspProgressNotice");
+      if (notice) {
+        notice.classList.remove("show");
+      }
+    });
+  });
+}
+
+/** On page load: hide a server-rendered progress message after the first full paint. */
+export function init_progress_notice(): void {
+  if (!document.getElementById("sspProgressNotice")) {
+    return;
+  }
+  if (document.readyState === "complete") {
+    hide_progress_notice_after_paint();
+  } else {
+    window.addEventListener("load", () => hide_progress_notice_after_paint(), { once: true });
+  }
+}
+
+/** The uids a render with this layout and column list shows. */
+function shown_uids(layout: string, columns: string[]): string[] {
+  const opened = (globalThis as any).SUTTA_UID;
+  return layout === "solo" || columns.length === 0
+    ? [typeof opened === "string" ? opened : ""]
+    : columns;
+}
+
+/**
+ * Whether a re-render with these parameters romanizes a Siam Rath Pāli text
+ * that is not on screen romanized now, so that the wait deserves the message:
+ * Romanize turned on, or, with it on, a Siam Rath column added or brought in
+ * by a layout change.
+ */
+export function starts_romanizing(layout: string, columns: string[], romanize_thai_pali: boolean): boolean {
+  if (!romanize_thai_pali) {
+    return false;
+  }
+  const sd = (globalThis as any).SUTTA_DISPLAY || {};
+  const current_columns: string[] = Array.isArray(sd.columns) ? sd.columns.map((c: any) => c.uid) : [];
+  const romanized_now = sd.romanize_thai_pali
+    ? shown_uids(sd.layout || "", current_columns).filter((uid) => uid.endsWith("/pli/siam"))
+    : [];
+  return shown_uids(layout, columns)
+    .some((uid) => uid.endsWith("/pli/siam") && !romanized_now.includes(uid));
+}
+
 /** Show (or replace) the one-line transient notice above the bottom chrome. */
 export function show_transient_notice(message: string): void {
   let notice = document.getElementById("sspDropNotice");
@@ -238,14 +339,15 @@ export function show_transient_notice(message: string): void {
  * entries — the server collapses them back to one anchor before applying the
  * requested arrangement.
  *
- * `show_references` is a parameter, not read back from `SUTTA_DISPLAY`:
- * a toggle would otherwise re-send the value the page was rendered with and
- * the user's choice would never take effect.
+ * `show_references` and `romanize_thai_pali` are parameters, not read back
+ * from `SUTTA_DISPLAY`: a toggle would otherwise re-send the value the page
+ * was rendered with and the user's choice would never take effect.
  */
 export function refetch_with_params(
   layout: string,
   repeat_pali: string = "off",
   show_references?: boolean,
+  romanize_thai_pali?: boolean,
 ): Promise<boolean> {
   const sd = (globalThis as any).SUTTA_DISPLAY || {};
   const columns: string[] = Array.isArray(sd.columns)
@@ -254,5 +356,8 @@ export function refetch_with_params(
   const effective_references = typeof show_references === "boolean"
     ? show_references
     : !!sd.show_references;
-  return fetch_content_block(layout, columns, effective_references, repeat_pali);
+  const effective_romanize = typeof romanize_thai_pali === "boolean"
+    ? romanize_thai_pali
+    : !!sd.romanize_thai_pali;
+  return fetch_content_block(layout, columns, effective_references, repeat_pali, effective_romanize);
 }

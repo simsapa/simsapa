@@ -201,6 +201,7 @@ async function apply_columns(new_columns: ds.SuttaDisplayColumn[]): Promise<void
     new_columns.map((col) => col.uid),
     !!sd.show_references,
     sd.repeat_pali || "off",
+    !!sd.romanize_thai_pali,
   );
   if (!ok) {
     sd.columns = previous;

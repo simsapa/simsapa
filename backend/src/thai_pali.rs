@@ -2,9 +2,12 @@
 //!
 //! `thai_pali_to_roman()` is the one romanizer: the alignment tool uses it to
 //! match Siam Rath headings to SuttaCentral titles, and the app uses it before
-//! a DPD lookup of a word selected on a `/pli/siam` page (through
-//! `thai_pali_lookup.rs`, which adds the Thai punctuation). The stored text
-//! stays in Thai script. See docs/thai-tipitaka-bundle.md.
+//! a DPD lookup of a word selected on a `/pli/siam` page and to show a
+//! `/pli/siam` page romanized (both through `thai_pali_lookup.rs`, which adds
+//! the Thai punctuation). The stored text stays in Thai script. See
+//! docs/thai-tipitaka-bundle.md §6.2: the rules with examples, the
+//! differences from tipitaka-md's Aksharamukha conversion, and the source
+//! errors this leaves as they are.
 //!
 //! **This file must stay std-only.** The alignment tool
 //! (`bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser`) includes
@@ -190,6 +193,11 @@ fn read_marks(chars: &[char], mut i: usize) -> (Marks, usize) {
 /// The niggahīta comes out as `ṁ` (see the module notes). App code that
 /// looks a word up calls `thai_pali_lookup::thai_pali_query_to_roman()`,
 /// which also converts the Thai punctuation.
+///
+/// Source errors pass through unchanged (a stray letter, a Latin letter in a
+/// Thai word, `อฺ`, Thai prose in the Pāli text): never add a correction
+/// here. The rules, the differences from tipitaka-md and the known source
+/// errors, with examples: docs/thai-tipitaka-bundle.md §6.2.
 pub fn thai_pali_to_roman(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -215,7 +223,17 @@ pub fn thai_pali_to_roman(text: &str) -> String {
                     continue;
                 }
                 out.push_str(pre);
-                if marks.niggahita || marks.am {
+                // A vowel sign after the onset of a pre-posed vowel is a
+                // source defect (`เสุํ`, `เพึ`, `เหิ`). It is written out
+                // after the pre-posed vowel, as the reference converters do,
+                // so that the defect stays visible instead of a letter
+                // vanishing.
+                if let Some(v) = marks.vowel {
+                    out.push_str(v);
+                }
+                if marks.am {
+                    out.push_str("aṁ");
+                } else if marks.niggahita {
                     out.push('ṁ');
                 }
                 emitted_onset = true;
@@ -351,6 +369,26 @@ mod tests {
         assert_eq!(thai_pali_to_roman("ลาภิมฺหีติ้"), "lābhimhīti");
         // Do chada is not a Pāli consonant in this edition: kept unchanged.
         assert_eq!(thai_pali_to_roman("โสฎ"), "soฎ");
+    }
+
+    #[test]
+    fn test_vowel_sign_after_a_preposed_vowel_is_kept() {
+        // Source defects in Siam Rath MN (vol. 12 p. 329, 419; vol. 13
+        // p. 274; vol. 14 p. 74): a second vowel sign on the onset of `เ`.
+        // It is written out, as Aksharamukha does, not dropped.
+        assert_eq!(thai_pali_to_roman("มารสฺเสุํ"), "mārasseuṁ");
+        assert_eq!(thai_pali_to_roman("ปุพฺเพึ"), "pubbeiṁ");
+        assert_eq!(thai_pali_to_roman("ปตฺเถุํ"), "pattheuṁ");
+        assert_eq!(thai_pali_to_roman("รชนีเยเหิ"), "rajanīyehei");
+    }
+
+    #[test]
+    fn test_initial_vowel_carrier_inside_a_word() {
+        // `อ` inside a compound is the carrier of the next member's initial
+        // vowel (Aksharamukha drops the vowel here: `sa ddesaṁ`).
+        assert_eq!(thai_pali_to_roman("สอุทฺเทสํ"), "sauddesaṁ");
+        assert_eq!(thai_pali_to_roman("สอุปาทานา"), "saupādānā");
+        assert_eq!(thai_pali_to_roman("ทีฆอิติ"), "dīghaiti");
     }
 
     #[test]

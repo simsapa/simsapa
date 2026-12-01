@@ -147,12 +147,15 @@ body.lang-th
 // The Thai Tipiṭaka records, in every column. The Siam Rath Pāli
 // (`/pli/siam`) is Thai script under a `lang-pli` body, so `body.lang-th`
 // does not reach it. The selectors outrank the `.suttacentral header` fonts.
-.suttacentral.thai-tipitaka
+// A romanized Siam Rath record (`div.thai-pali-romanized`, the Romanize
+// display option) keeps the Pāli fonts.
+:not(.thai-pali-romanized) > .suttacentral.thai-tipitaka
   font-family: "Sarabun", sans-serif
 
   header h1, header ul li, h1, h2, h3, h4, h5, h6
     font-family: "Sarabun", sans-serif
 
+.suttacentral.thai-tipitaka
   // The edition's own paragraph number, bold as in `.cst`. In MCU the Siam
   // Rath number `{n}` that follows its own `[n]` is a cross-reference
   // (`siam-ref`), shown lighter.

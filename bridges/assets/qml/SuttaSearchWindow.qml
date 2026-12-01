@@ -1502,6 +1502,8 @@ ${query_text}`;
                     let find_q = (tab_data.find_query && tab_data.find_query.length > 0)
                         ? tab_data.find_query
                         : root.last_query_text;
+                    // A Thai-script query on a Siam Rath page shown romanized.
+                    find_q = SuttaBridge.find_query_for_sutta(tab_data.item_uid, find_q);
                     if (already_open_uid.length > 0 && already_open_uid === tab_data.item_uid) {
                         // Same sutta already displayed — no page reload, so run
                         // the find now to jump to this snippet's text.
