@@ -51,9 +51,19 @@ D-tipitaka dumps ──► thai-tipitaka-parser ──► thai-tipitaka-aligned.
   missing paragraphs in D-tipitaka, and wrong `sya` references in
   SuttaCentral. Layout normalization (joining pages and line-broken words,
   collapsing justification spaces) is not a repair.
-- **The romanizer has one copy**, `backend/src/thai_pali.rs`
-  (`thai_pali_to_roman()`), which the tool includes by `#[path]`. Keep it
-  std-only. It writes the niggahīta as `ṁ`, the app-wide form (§6.1).
+- **Private-use glyphs are mapped, as an encoding normalization.**
+  Mahamakut writes `ฐ` as U+F700 (the tail-less `ฐ` of the old Windows Thai
+  fonts) 6 811 times; no other dump has a private-use character. The tool
+  maps every Thai glyph variant of U+F700–U+F71A to the character it draws,
+  so the reader shows the letter, and the report lists each mapped character
+  with its count per edition and volume. The defect is reported upstream to
+  kit119/D-tipitaka. The search analyzers fold the same table (§8), for the
+  books and dictionaries users import.
+- **The romanizer and the glyph table have one copy each**,
+  `backend/src/thai_pali.rs` (`thai_pali_to_roman()`) and
+  `backend/src/thai_pua.rs` (`THAI_PUA_FOLDS`), which the tool includes by
+  `#[path]`. Keep both std-only. The romanizer writes the niggahīta as `ṁ`,
+  the app-wide form (§6.1).
 
 ### 1.1 The alignment report and acceptance
 

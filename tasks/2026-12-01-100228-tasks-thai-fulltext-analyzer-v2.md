@@ -65,6 +65,7 @@ the two versions.
 - `backend/examples/thai_analyzer_bench_wrong_hits.tsv` - **New** (task 5.1). The hand list of wrong hits (query, containing word); its containing words are also the never-split list of the `never*` candidates.
 - `backend/tests/test_thai_fulltext.rs` - Existing Thai fulltext tests (folders, legacy index replaced, snippet highlight). Extended for v2, the dictionary and library indexes, and Roman queries not matching Siam Rath.
 - `backend/tests/test_thai_search_options.rs` - Existing Siam Rath include-option tests; must still pass unchanged (FR-5.3).
+- `backend/src/thai_pua.rs` - **New** (task 9.2). `THAI_PUA_FOLDS` and `thai_pua_standard()`, std-only, moved out of `thai_fold.rs` (which re-exports it; the pin test stays there) so the parser includes the same table by `#[path]`.
 - `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (its own git repo) - FR-3: map the private-use glyph variants, report them (`src/layout.rs` / `src/parse.rs`, `src/report.rs`, its `docs/`).
 - `docs/thai-tipitaka-bundle.md` - §1 (FR-3), §7, §8 (v2 analyzers, measurements, chosen rules).
 - `docs/fulltext-index-storage-and-file-locking.md` - §2 verified against 0.27 (lock-site lines); later the `INDEX_VERSION` bump.
@@ -376,11 +377,11 @@ Update the file after completing each sub-task, not just after completing an ent
 
   **Spec:** in `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (own git repo, own tests). The mapping is an encoding normalization, applied in the same layer as the layout normalization (find where the parser joins line-broken words, likely `src/layout.rs`). The report lists each mapped character with counts per edition and volume in the source-issues section. Use the same mapping table as the analyzer fold (2.1); since the parser includes `thai_pali.rs` by `#[path]`, put the table in a std-only file it can include the same way, or copy it with a test in each repo that pins the same hash.
 
-  - [ ] 9.1 Find all private-use characters in all four dumps (all volumes, not only DN/MN), list them with counts; confirm each mapping with the maintainer.
-  - [ ] 9.2 Implement the mapping and the report section; the parser's tests pass; its `docs/` describe the rule.
-  - [ ] 9.3 Re-run `align`: only the mapped characters and `meta.tool_version` change (diff the aligned database tables and the report).
+  - [x] 9.1 Find all private-use characters in all four dumps (all volumes, not only DN/MN), list them with counts; confirm each mapping with the maintainer.
+  - [x] 9.2 Implement the mapping and the report section; the parser's tests pass; its `docs/` describe the rule.
+  - [x] 9.3 Re-run `align`: only the mapped characters and `meta.tool_version` change (diff the aligned database tables and the report).
   - [ ] 9.4 Draft the upstream issue for kit119/D-tipitaka (characters, counts, volumes, examples) for the maintainer to send.
-  - [ ] 9.5 Update `docs/thai-tipitaka-bundle.md` §1 (the source rules: glyph encoding mapped, not repaired; reported upstream).
+  - [x] 9.5 Update `docs/thai-tipitaka-bundle.md` §1 (the source rules: glyph encoding mapped, not repaired; reported upstream).
 
 - [ ] 10.0 Real-data tests, re-bootstrap, metrics, docs
 
