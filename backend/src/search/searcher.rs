@@ -807,12 +807,6 @@ impl FulltextSearcher {
         Ok(result)
     }
 
-    /// Push down uid prefix and suffix filters as exact regex queries against
-    /// the `raw`-tokenized uid + reversed-uid fields. Both reduce to anchored
-    /// prefix-on-some-field, so the term dictionary's btree handles them in
-    /// O(log N) on number of unique terms — no full-corpus scan, no
-    /// over-match. Stored uids are lowercase by invariant; we lowercase the
-    /// user input to match.
     /// A required filter clause that never adds to the score. A scored filter
     /// term adds a BM25 amount that depends on its frequency in that index
     /// folder, and `search_indexes()` merges the folders by raw score, so it
@@ -823,6 +817,12 @@ impl FulltextSearcher {
         (Occur::Must, Box::new(ConstScoreQuery::new(query, 0.0)))
     }
 
+    /// Push down uid prefix and suffix filters as exact regex queries against
+    /// the `raw`-tokenized uid + reversed-uid fields. Both reduce to anchored
+    /// prefix-on-some-field, so the term dictionary's btree handles them in
+    /// O(log N) on number of unique terms — no full-corpus scan, no
+    /// over-match. Stored uids are lowercase by invariant; we lowercase the
+    /// user input to match.
     fn add_uid_filters(
         subqueries: &mut Vec<(Occur, Box<dyn tantivy::query::Query>)>,
         filters: &SearchFilters,
@@ -1519,7 +1519,7 @@ mod tests {
         let (index, _reader) = create_test_index("pli");
         let content_field = index.schema().get_field("content").unwrap();
         let parser = QueryParser::for_index(&index, vec![content_field]);
-        for query in ["/dhamma/", "sati /dhamma/", "a / b / c", "(/dhamma/)", "+/dhamma/ -/sati/", "\"/evaṁ me/\""] {
+        for query in ["/dhamma/", "sati /dhamma/", "a / b / c", "(/dhamma/)", "+/dhamma/ -/sati/", "\"/evaṁ me/\"", "a//b", "(a)/(b)"] {
             let normalized = crate::helpers::normalize_fulltext_query(query);
             assert!(parser.parse_query(&normalized).is_ok(), "{query} → {normalized} should parse");
         }

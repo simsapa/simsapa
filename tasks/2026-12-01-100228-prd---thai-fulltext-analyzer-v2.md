@@ -291,8 +291,9 @@ source:
   queries, faster intersections, and phrase scorers built lazily inside an
   intersection (`Weight::scorer_danger`). The last helps the phrase queries
   of split compounds (FR-1). The pruning does not apply when the search also
-  counts every hit (`TopDocs` with `Count`, as `search_single_index()` does
-  when `with_count`).
+  counts every hit, and `search_single_index()` always does (`TopDocs` with
+  `Count`, on every page, for the reported total), so the fulltext search
+  gets no top-K pruning; S-1 measures its latency that way.
 - **Bug fixes that apply:** the intersection `seek()` fix (0.26, #2812), the
   `vint` and integer overflows on large indexes (0.26), and the I/O error on
   opening the positions file that was ignored (0.27).

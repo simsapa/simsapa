@@ -1492,33 +1492,49 @@ pub fn normalize_fulltext_query(text: &str) -> String {
     RE_SPACES.replace_all(&text, " ").trim().to_string()
 }
 
-/// Remove every `/` that is not between two word characters.
+/// Keep only the slashes that are inside a word: one `/` between two word
+/// characters (`mn1/pli/ms`, `and/or`). It cannot open a regex.
 ///
 /// Tantivy's query grammar reads `/…/` as a regex when the closing slash is
 /// followed by a space, `)`, `^` or the end, and the pattern may hold spaces
 /// (`a / b / c`). The parser rejects regexes, so such a query would fail. The
 /// analyzers drop a slash at a word's edge anyway, so the query finds the same
-/// words without it. Such a slash has a space, a query operator or the edge on
-/// one side, so removing it never joins two words, and keeps `+`, `-` and `"`
-/// on their word (`+/dhamma/` → `+dhamma`). A slash inside a word
-/// (`mn1/pli/ms`, `and/or`) is kept: it cannot open a regex.
+/// words without it.
+///
+/// Every other run of slashes is removed. It becomes a space when it stood
+/// between two words (`a//b` → `a b`, `(a)/(b)` → `(a) (b)`), so removing it
+/// never joins them. Otherwise it is dropped, which keeps `+`, `-` and `"` on
+/// their word (`+/dhamma/` → `+dhamma`).
 fn remove_edge_slashes(text: &str) -> String {
     if !text.contains('/') {
         return text.to_string();
     }
-    let is_word_char = |c: Option<&char>| match c {
-        Some(c) => !c.is_whitespace() && !matches!(c, '(' | ')' | '"' | '^' | '+' | '-' | '/'),
-        None => false,
-    };
+    let is_word_char = |c: char| !c.is_whitespace() && !matches!(c, '(' | ')' | '"' | '^' | '+' | '-' | '/');
     let chars: Vec<char> = text.chars().collect();
-    chars
-        .iter()
-        .enumerate()
-        .filter(|&(i, &c)| {
-            c != '/' || (is_word_char(i.checked_sub(1).and_then(|j| chars.get(j))) && is_word_char(chars.get(i + 1)))
-        })
-        .map(|(_, &c)| c)
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '/' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] == '/' {
+            i += 1;
+        }
+        let before = start.checked_sub(1).map(|j| chars[j]);
+        let after = chars.get(i).copied();
+        let ends_word = before.is_some_and(|c| is_word_char(c) || c == ')');
+        let starts_word = after.is_some_and(|c| is_word_char(c) || c == '(');
+        let inside_word = i - start == 1 && before.is_some_and(is_word_char) && after.is_some_and(is_word_char);
+        if inside_word {
+            out.push('/');
+        } else if ends_word && starts_word {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -6951,6 +6967,12 @@ mod tests {
         assert_eq!(normalize_fulltext_query("(/dhamma/)"), "(dhamma)");
         assert_eq!(normalize_fulltext_query("+/dhamma/ -/sati/"), "+dhamma -sati");
         assert_eq!(normalize_fulltext_query("\"/evaṁ me/\""), "\"evaṁ me\"");
+        // A removed run between two words leaves a space, never joins them.
+        assert_eq!(normalize_fulltext_query("a//b"), "a b");
+        assert_eq!(normalize_fulltext_query("sati///dhamma"), "sati dhamma");
+        assert_eq!(normalize_fulltext_query("(a)/(b)"), "(a) (b)");
+        assert_eq!(normalize_fulltext_query("a/(b)"), "a (b)");
+        assert_eq!(normalize_fulltext_query("//dhamma//"), "dhamma");
         // A slash inside a word is kept.
         assert_eq!(normalize_fulltext_query("mn1/pli/ms"), "mn1/pli/ms");
         assert_eq!(normalize_fulltext_query("and/or"), "and/or");
