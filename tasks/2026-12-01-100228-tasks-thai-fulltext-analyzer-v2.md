@@ -38,7 +38,16 @@ the two versions.
 - `backend/examples/thai_analyzer_bench.rs` (task 5.3b, 5.3c) - `--mbu`: the Mahamakut routing measurement (Pāli terms in a separate field, the joined-chunk cut-out); the `min3-rec-lists` candidate with the draft lists; `s1_word_freq.tsv`, part frequencies in `s1_split_words_*.tsv`, `s1_short_part_candidates.tsv`.
 - `backend/src/search/siam_rath_terms.rs` (task 5.3a) - Candidate E `pali_thai_token_e()` and `skeleton_fold_diacritics()` (the fold before ASCII folding), with tests.
 - `backend/examples/thai_analyzer_bench.rs` (task 5.3a) - S-2 runs E too; the merged-pair sample shows, for each A-term, its most frequent token that has the joined term.
-- `backend/src/search/thai_words/` - The pinned word lists and their README. A never-split list (if S-1 keeps one) goes here, pinned the same way.
+- `backend/src/search/thai_words/` - The pinned word lists and their README. Task 6.2: `th_seg2_never_part.txt` and `th_seg2_short_parts.txt` (the two `min3-rec` lists), pinned in `test_thai_word_lists_are_pinned`; the README describes the split rule and the new-name rule for every list and the fold table.
+- `backend/src/search/thai_segmenter.rs` (task 6.0) - `split_compound_recursive()`, `th_seg2_split_rule()`, `th_seg2_content_ranges()`, `th_seg2_exact_ranges()`, `ThaiSeg2ContentTokenizer`, `ThaiSeg2ExactTokenizer`; `SplitRule::never_split` removed. Tests for the rule, the ranges and the original-text offsets.
+- `backend/src/search/siam_rath_terms.rs` (task 6.0) - Only candidate E is left, as `pali_thai_term()`; `pali_thai_exact_token()`, `siam_rath_word_runs()`, `PaliThai2ContentTokenizer`, `PaliThai2ExactTokenizer` (a dropped run leaves a position hole, as `ฯ` did in v1).
+- `backend/src/search/thai_fold.rs` (task 6.2) - `test_thai_pua_fold_table_is_pinned`.
+- `backend/src/search/tokenizer.rs` (task 6.0) - `TH_SEG2_*`, `PLI_THAI2_*` registered on every index; `analyzer_set_for_target()` returns them; tests through the registered names.
+- `backend/tests/test_thai_fulltext.rs` (task 6.0) - v2 folder analyzers; compound parts, folds and phinthu through a real index; Siam Rath stemming, phinthu and Roman queries; whole word ranked above a compound part; snippet offsets after `ํา` / Thai digits; v1 indexes still search; a `th_stem` or `th_seg1` folder is replaced by the v2 build.
+- `backend/src/helpers.rs` (task 6.9) - `test_normalize_fulltext_query_passes_thai_through`.
+- `backend/examples/thai_analyzer_bench.rs` (task 6.1) - S-1 candidates without the never-split rules, the production rule as `th_seg2`; S-2 compares v1 with `pli_thai2` (`pali_thai_term()`); the merged-pair sample (against A) removed.
+- `backend/src/search/phrase_highlight.rs`, `backend/src/search/searcher.rs` (task 6.0) - Comments name the v2 analyzers.
+- `PROJECT_MAP.md` (task 6.0) - The Thai analyzers entry describes v2.
 - `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
 - `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
 - `backend/src/search/indexer.rs` - `open_or_create_index()`, the "built with another schema, rebuild from empty" path of `build_sutta_index_cancellable()` (to repeat for dictionary and library indexes, including the incremental dictionary import paths), `INDEX_VERSION` (FR-7.4).
@@ -311,7 +320,7 @@ Update the file after completing each sub-task, not just after completing an ent
       - **S-1, `min3-rec-lists` against `min3-rec` / `plain-rec`:** words split 7 450 (7 359 / 10 560); aligned, different **0**; wrong hits **0** (0 / 3 046); docs found 34 201 (33 997 / 36 438), missed 5 538. Compound parts, docs / Contains: `สติ` **835** / 899 (709 / 837), `ทุกข์`, `นิพพาน`, `สมาธิ` = Contains, `ธรรม` 2 527 / 2 700, `กาม` 798 / 845, `รูป` 1 459 / 1 476, `ศีล` 693 / 701, `ตา` 521 (v1 522; the `อัตตา` / `ตาม` wrong hits not taken). Ranking: 11 / 11 queries led by whole words, 0 inversions. Mahamakut Pāli list: 52 / 52 same with and without phinthu, missed 452 (min3-rec 467). Costs: Royal build 896 ms (v1 700, v2-whole 827), Royal 3.77 MB (v1 3.73), all `th` 20.27 MB (v1 19.73); slowest query `พระผู้มีพระภาค` 3.36 ms (v1 2.58).
   - [x] 5.4a Record the final choices and their numbers in the PRD: FR-1.4 (rule and lists), FR-5.5 (candidate E, the narrowed D of 5.3a), FR-6.3 (no cut-out: a joined chunk is one `content_exact` token), FR-6.5 (unchanged: quotes are Thai in `content`; why the stacked term and the Pāli field were not taken), Open Question 2 → settled. Then update task 6.0's tokenizer specs if anything differs from the lines below.
 
-- [ ] 6.0 Register the v2 analyzers and use them for the sutta indexes (FR-1, FR-5, FR-6, FR-7.1–7.3)
+- [x] 6.0 Register the v2 analyzers and use them for the sutta indexes (FR-1, FR-5, FR-6, FR-7.1–7.3)
 
   **Spec:**
   - New tokenizers in `thai_segmenter.rs`:
@@ -325,16 +334,16 @@ Update the file after completing each sub-task, not just after completing an ent
   - Reuse the existing `SEG1` newmm tokenizer (same word lists) and one lazily built word set for splitting; never build a second trie. `RemoveLongFilter(150)` runs after splitting.
   - Depends on: 2.0, 3.0, 4.0, 5.0 (the choices); B.0 (6.6 tests the phrase-aware highlighting: a query `มีสติ` must not highlight a lone `มี`).
 
-  - [ ] 6.1 Remove the losing candidates from 3.0 / 4.0 (keep only `min3-rec` with the lists and candidate E; `never_split` goes if no list uses it; the bench keeps its own copies of A–D if it still needs them).
-  - [ ] 6.2 Put the two split lists of 5.0 Decisions (3) (`never_part`: ประ เกีย อันต เณร; `short_parts`: มี ผล บท ภพ; no whole-token never-split list) in `backend/src/search/thai_words/`, document them in the README, and add its sha256 to `test_thai_word_lists_are_pinned`. Pin the PUA fold table the same way (a test with the table's hash).
-  - [ ] 6.3 Write the four tokenizers and register the five names.
-  - [ ] 6.4 Switch `analyzer_set_for_target()`; update `test_analyzer_set_for_target` and `test_every_index_registers_the_versioned_and_legacy_names` (v2, v1 and legacy names).
-  - [ ] 6.5 Analyzer tests through the registered names: `สติ` matches a text with `มีสติ` (content), not `content_exact`; `กำหนดรู้` matches `กําหนดรู้`; `อริยสัจ 4` matches `อริยสัจ ๔`; `ปฐม` matches `ป\u{F700}ม`; `ปฏิจจสมุปปาท` and `ปฏิจฺจสมุปฺปาท` give the same `th_seg2_stem` tokens; `paticcasamuppada` gives no `pli_thai2_stem` token.
-  - [ ] 6.6 Snippet test in `backend/tests/test_thai_fulltext.rs`: a hit on a compound part highlights the part only, and a hit after a `ํา` or a Thai digit highlights the right characters (offset map).
-  - [ ] 6.7 Ranking test: two in-memory documents, one with `สติ` alone and one with `มีสติ`; the query `สติ` ranks the first above the second.
-  - [ ] 6.8 Test that a `th/` folder built with `th_seg1` is replaced when rebuilt with v2 (extend `test_building_over_a_legacy_th_index_replaces_it`), and that a v1 index still opens and searches (its names stay registered).
-  - [ ] 6.9 Check `normalize_fulltext_query()` on Thai input: it must pass every Thai character through unchanged (add a test with `ปฏิจฺจ`, `ํ`, `ฯ`, Thai digits).
-  - [ ] 6.10 `cd backend && cargo test` (capped, debug info off) and `cd api && cargo test` pass.
+  - [x] 6.1 Remove the losing candidates from 3.0 / 4.0 (keep only `min3-rec` with the lists and candidate E; `never_split` goes if no list uses it; the bench keeps its own copies of A–D if it still needs them).
+  - [x] 6.2 Put the two split lists of 5.0 Decisions (3) (`never_part`: ประ เกีย อันต เณร; `short_parts`: มี ผล บท ภพ; no whole-token never-split list) in `backend/src/search/thai_words/`, document them in the README, and add its sha256 to `test_thai_word_lists_are_pinned`. Pin the PUA fold table the same way (a test with the table's hash).
+  - [x] 6.3 Write the four tokenizers and register the five names.
+  - [x] 6.4 Switch `analyzer_set_for_target()`; update `test_analyzer_set_for_target` and `test_every_index_registers_the_versioned_and_legacy_names` (v2, v1 and legacy names).
+  - [x] 6.5 Analyzer tests through the registered names: `สติ` matches a text with `มีสติ` (content), not `content_exact`; `กำหนดรู้` matches `กําหนดรู้`; `อริยสัจ 4` matches `อริยสัจ ๔`; `ปฐม` matches `ป\u{F700}ม`; `ปฏิจจสมุปปาท` and `ปฏิจฺจสมุปฺปาท` give the same `th_seg2_stem` tokens; `paticcasamuppada` gives no `pli_thai2_stem` token.
+  - [x] 6.6 Snippet test in `backend/tests/test_thai_fulltext.rs`: a hit on a compound part highlights the part only, and a hit after a `ํา` or a Thai digit highlights the right characters (offset map).
+  - [x] 6.7 Ranking test: two in-memory documents, one with `สติ` alone and one with `มีสติ`; the query `สติ` ranks the first above the second.
+  - [x] 6.8 Test that a `th/` folder built with `th_seg1` is replaced when rebuilt with v2 (extend `test_building_over_a_legacy_th_index_replaces_it`), and that a v1 index still opens and searches (its names stay registered).
+  - [x] 6.9 Check `normalize_fulltext_query()` on Thai input: it must pass every Thai character through unchanged (add a test with `ปฏิจฺจ`, `ํ`, `ฯ`, Thai digits).
+  - [x] 6.10 `cd backend && cargo test` (capped, debug info off) and `cd api && cargo test` pass.
 
 - [ ] 7.0 Thai dictionary and library indexes on v2; `INDEX_VERSION` (FR-4, FR-7.4)
 

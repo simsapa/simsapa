@@ -345,7 +345,7 @@ impl FulltextSearcher {
 
             // --- Tokenization ---
             // The analyzer names come from the index's own schema: they are
-            // versioned (`th_seg1_stem`), not always `{lang}_stem`.
+            // versioned (`th_seg2_stem`), not always `{lang}_stem`.
             let stem_name = field_tokenizer_name(index, "content").unwrap_or_default();
             let norm_name = field_tokenizer_name(index, "content_exact").unwrap_or_default();
 

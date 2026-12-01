@@ -1,0 +1,8 @@
+# Words that are never a part of a compound split by the th_seg2 analyzers
+# (backend/src/search/thai_segmenter.rs, `th_seg2_split_rule()`): a bound
+# prefix or syllable, so `ประการ` stays whole and `การ` does not find it.
+# Part of the th_seg2 analyzers: never edit, see README.md.
+ประ
+เกีย
+อันต
+เณร

@@ -12,11 +12,10 @@
 //! folders, and Royal alone) for the build time, the index size, the query
 //! latency and the order of the top 10 results (whole-word matches first?).
 //!
-//! **S-2 (Siam Rath, `pli_thai2_*`):** the index-term candidates A–E of
-//! `siam_rath_terms.rs` and the v1 analyzer, over the Siam Rath records:
-//! documents found against containment for a Pāli query list with and
-//! without phinthu, the different words each candidate merges (a seeded
-//! sample for hand review), and Roman-script queries.
+//! **S-2 (Siam Rath, `pli_thai2_*`):** the `pli_thai2_stem` terms
+//! (`pali_thai_term()` of `siam_rath_terms.rs`) and the v1 analyzer, over the
+//! Siam Rath records: documents found against containment for a Pāli query
+//! list with and without phinthu, and Roman-script queries.
 //!
 //! Reads the database read-only (`mode=ro`). Writes Markdown and TSV files and
 //! temporary indexes into `<out-dir>` (use a scratch folder, not the repo):
@@ -26,7 +25,7 @@
 //!
 //! **Mahamakut routing (`--mbu`):** the Pāli quotes of the Mahamakut
 //! commentary. A whitespace chunk that holds Thai-script Pāli gives Siam Rath
-//! terms (candidate E) besides its Thai-path tokens; a chunk that joins Pāli
+//! terms (`pali_thai_term()`) besides its Thai-path tokens; a chunk that joins Pāli
 //! to Thai words without a space has its Pāli run cut out at the newmm word
 //! boundaries. Measures the documents found for the Pāli query list by the
 //! Thai tokens alone and by the Thai tokens OR the Pāli terms (a separate
@@ -52,13 +51,12 @@ use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, Toke
 use tantivy::{doc, Index, TantivyDocument};
 
 use simsapa_backend::logger;
-use simsapa_backend::search::siam_rath_terms::{
-    pali_thai_token_a, pali_thai_token_b, pali_thai_token_c, pali_thai_token_d, pali_thai_token_e,
-};
+use simsapa_backend::search::siam_rath_terms::pali_thai_term;
 use simsapa_backend::search::thai_fold::{thai_fold, FoldOptions};
-use simsapa_backend::search::thai_segmenter::{is_thai_script_pali_word, seg1_word_ranges, split_compound, SplitRule};
+use simsapa_backend::search::thai_segmenter::{
+    is_thai_script_pali_word, seg1_word_ranges, split_compound, split_compound_recursive, th_seg2_split_rule, SplitRule,
+};
 use simsapa_backend::search::tokenizer::register_tokenizers;
-use simsapa_backend::thai_pali::thai_pali_to_roman;
 
 macro_rules! out {
     ($($arg:tt)*) => { logger::write_stdout(format_args!("{}\n", format_args!($($arg)*))) };
@@ -243,57 +241,27 @@ struct Candidate {
     split: Split,
 }
 
-fn split_recursive(word: &str, rule: SplitRule, base: usize, out: &mut Vec<(usize, usize)>) {
-    let parts = split_compound(word, rule);
-    if parts.len() == 1 {
-        out.push((base, base + word.len()));
-    } else {
-        for (a, b) in parts {
-            split_recursive(&word[a..b], rule, base + a, out);
-        }
-    }
-}
-
 fn split_word(word: &str, split: Split) -> Vec<(usize, usize)> {
     match split {
         Split::Whole => vec![(0, word.len())],
         Split::Fewest(rule) => split_compound(word, rule),
-        Split::Recursive(rule) => {
-            let mut out = Vec::new();
-            split_recursive(word, rule, 0, &mut out);
-            out
-        }
+        Split::Recursive(rule) => split_compound_recursive(word, rule),
     }
 }
 
-/// Draft of the `min3-rec` lists (for the maintainer's review): dictionary
-/// words that are never a part, and words under 3 chars that may be one.
-const DRAFT_NEVER_PART: &[&str] = &["ประ", "เกีย", "อันต", "เณร"];
-const DRAFT_SHORT_PARTS: &[&str] = &["มี", "ผล", "บท", "ภพ"];
-
-fn candidates(never_split: &'static [&'static str]) -> Vec<Candidate> {
-    let rule = |min: usize, never: &'static [&'static str]| SplitRule { min_part_chars: min, never_split: never, ..SplitRule::PLAIN };
+/// The split rules measured; `th_seg2` is the rule of the `th_seg2_*`
+/// analyzers (`min3-rec` with its two lists).
+fn candidates() -> Vec<Candidate> {
+    let rule = |min: usize| SplitRule { min_part_chars: min, ..SplitRule::PLAIN };
     vec![
         Candidate { name: "v1", v1: true, split: Split::Whole },
         Candidate { name: "v2-whole", v1: false, split: Split::Whole },
-        Candidate { name: "plain", v1: false, split: Split::Fewest(rule(1, &[])) },
-        Candidate { name: "plain-rec", v1: false, split: Split::Recursive(rule(1, &[])) },
-        Candidate { name: "min2", v1: false, split: Split::Fewest(rule(2, &[])) },
-        Candidate { name: "min3", v1: false, split: Split::Fewest(rule(3, &[])) },
-        Candidate { name: "never", v1: false, split: Split::Fewest(rule(1, never_split)) },
-        Candidate { name: "never-rec", v1: false, split: Split::Recursive(rule(1, never_split)) },
-        Candidate { name: "min3-rec", v1: false, split: Split::Recursive(rule(3, &[])) },
-        Candidate { name: "min4-rec", v1: false, split: Split::Recursive(rule(4, &[])) },
-        Candidate {
-            name: "min3-rec-lists",
-            v1: false,
-            split: Split::Recursive(SplitRule {
-                min_part_chars: 3,
-                never_split: &[],
-                never_part: DRAFT_NEVER_PART,
-                short_parts: DRAFT_SHORT_PARTS,
-            }),
-        },
+        Candidate { name: "plain", v1: false, split: Split::Fewest(rule(1)) },
+        Candidate { name: "plain-rec", v1: false, split: Split::Recursive(rule(1)) },
+        Candidate { name: "min3", v1: false, split: Split::Fewest(rule(3)) },
+        Candidate { name: "min3-rec", v1: false, split: Split::Recursive(rule(3)) },
+        Candidate { name: "min4-rec", v1: false, split: Split::Recursive(rule(4)) },
+        Candidate { name: "th_seg2", v1: false, split: Split::Recursive(th_seg2_split_rule()) },
     ]
 }
 
@@ -736,13 +704,6 @@ struct QueryRow {
 fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
     out!("S-1: loading the th records");
     let wrong = load_wrong_hits()?;
-    let never: Vec<&'static str> = {
-        let mut v: Vec<String> = wrong.iter().map(|(_, w)| w.clone()).collect();
-        v.sort();
-        v.dedup();
-        v.into_iter().map(|s| &*Box::leak(s.into_boxed_str())).collect()
-    };
-    let never: &'static [&'static str] = Box::leak(never.into_boxed_slice());
 
     let start = Instant::now();
     let docs: Vec<ThaiDoc> = load_rows(conn, "language = 'th'")?
@@ -769,7 +730,7 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
             .collect()
     };
 
-    let cands = candidates(never);
+    let cands = candidates();
     let mut md = String::new();
     let mut tsv = String::from(
         "candidate\tsource\tquery\twhole\tpart\twrong\taligned_diff\tinside\tcrossing\tdocs_found\tdocs_wrong_only\tdocs_contains\tdocs_missed\n",
@@ -966,12 +927,11 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         }
     }
     let mut split_summary = String::from("| Rule | Distinct words split | Occurrences split |\n|---|---|---|\n");
-    let lists = SplitRule { min_part_chars: 3, never_split: &[], never_part: DRAFT_NEVER_PART, short_parts: DRAFT_SHORT_PARTS };
     for (name, rule) in [
         ("plain-rec", SplitRule::PLAIN),
         ("min3-rec", SplitRule { min_part_chars: 3, ..SplitRule::PLAIN }),
         ("min4-rec", SplitRule { min_part_chars: 4, ..SplitRule::PLAIN }),
-        ("min3-rec-lists", lists),
+        ("th_seg2", th_seg2_split_rule()),
     ] {
         let mut rows: Vec<(usize, &str, String)> = word_freq
             .iter()
@@ -1071,16 +1031,14 @@ fn run_s1(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
     let _ = writeln!(
         md,
         "Records: {} `th` (Royal, MCU, Mahamakut, SuttaCentral `siam_rath` measured; all records indexed). \
-         Queries: {} (§8.1 list, compound parts, character variants). Wrong-hit list: {} pairs. \
-         Never-split list (`never*`): {}.\n",
+         Queries: {} (§8.1 list, compound parts, character variants). Wrong-hit list: {} pairs.\n",
         docs.len(),
         S1_QUERIES.len(),
-        wrong.len(),
-        never.join(", ")
+        wrong.len()
     );
     let _ = writeln!(md, "Candidates: `v1` = `th_seg1` (no fold, no split); `v2-whole` = fold + newmm, no split; \
         `plain` = fewest dictionary words; `-rec` = each part split again until no part splits; \
-        `minN` = parts of at least N chars; `never` = plain with the never-split list.\n");
+        `minN` = parts of at least N chars; `th_seg2` = the rule of the `th_seg2_*` analyzers (`min3-rec` with its two lists).\n");
     let _ = writeln!(md, "Contains = the folded query in the folded text (phinthu removed, variants folded), so a v1 row \
         is compared with what v2 should find. `whole` / `part` / `wrong` are the aligned-same occurrences: a whole \
         newmm word, a compound part, a compound part listed as a wrong hit. Docs found = a consecutive token run \
@@ -1259,7 +1217,7 @@ fn pali_runs(text: &str, chunk: (usize, usize), words: &[(usize, usize)]) -> (Ve
 }
 
 fn pali_terms(run: &str) -> Vec<String> {
-    word_runs(run).into_iter().filter_map(pali_thai_token_e).collect()
+    word_runs(run).into_iter().filter_map(pali_thai_term).collect()
 }
 
 fn run_mbu(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
@@ -1391,13 +1349,7 @@ fn run_mbu(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
 type TermFn = fn(&str) -> Option<String>;
 
 fn s2_candidates() -> Vec<(&'static str, TermFn)> {
-    vec![
-        ("A", pali_thai_token_a),
-        ("B", pali_thai_token_b),
-        ("C", pali_thai_token_c),
-        ("D", pali_thai_token_d),
-        ("E", pali_thai_token_e),
-    ]
+    vec![("pli_thai2", pali_thai_term)]
 }
 
 struct SplitMix(u64);
@@ -1507,7 +1459,7 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         .map(|q| texts.iter().enumerate().filter(|(_, t)| t.contains(q)).map(|(i, _)| i as u32).collect())
         .collect();
 
-    // v1 first, then A–E.
+    // v1 first, then pli_thai2.
     let mut all: Vec<(String, TermCorpus, Box<dyn Fn(&str) -> Vec<String>>)> = Vec::new();
     {
         let seqs: Vec<Vec<String>> = texts.iter().map(|t| v1_terms(t)).collect();
@@ -1577,70 +1529,6 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
         let _ = writeln!(md, "| {} | {} |", q, cells.join(" | "));
     }
 
-    // Merges beyond A: different A-terms that B / C / D join, and A-terms they split.
-    let a_map = &terms_by_cand[0].1;
-    let freq: HashMap<&str, usize> = surface_list.iter().map(|(w, n)| (w.as_str(), *n)).collect();
-    let _ = writeln!(md, "\n## Different words merged\n");
-    let _ = writeln!(md, "A's merges are the Pāli stemmer's (as `pli_stem` on Roman text). For B, C, D: the A-terms they join \
-        into one term (pairs of A-terms, each shown by its most frequent token that has the joined term), and the A-terms whose tokens they split \
-        over two or more terms. A sample of 200 joined pairs per candidate (seed 42) is in `s2_merged_pairs.tsv` for hand review.\n");
-    let _ = writeln!(md, "| Candidate | Terms | A-terms joined (pairs) | A-terms split |");
-    let _ = writeln!(md, "|---|---|---|---|");
-    let a_terms: HashSet<&String> = a_map.values().flatten().collect();
-    let _ = writeln!(md, "| A | {} | – | – |", a_terms.len());
-    let mut pairs_tsv = String::from("candidate\tterm\ttoken_1\troman_1\tfreq_1\ttoken_2\troman_2\tfreq_2\tverdict\n");
-    for (name, map) in terms_by_cand.iter().skip(1) {
-        let mut groups: HashMap<&str, HashSet<&str>> = HashMap::new();
-        let mut a_to_x: HashMap<&str, HashSet<&str>> = HashMap::new();
-        // (term, A-term) → the most frequent token with both: the tokens that
-        // really meet in this term (an A-term's most frequent token may go to
-        // another term when the candidate splits it).
-        let mut ax_rep: HashMap<(&str, &str), (&str, usize)> = HashMap::new();
-        for (w, n) in &surface_list {
-            if let (Some(Some(a)), Some(Some(x))) = (a_map.get(w), map.get(w)) {
-                groups.entry(x.as_str()).or_default().insert(a.as_str());
-                a_to_x.entry(a.as_str()).or_default().insert(x.as_str());
-                let e = ax_rep.entry((x.as_str(), a.as_str())).or_insert((w.as_str(), 0));
-                if *n > e.1 {
-                    *e = (w.as_str(), *n);
-                }
-            }
-        }
-        let terms: HashSet<&String> = map.values().flatten().collect();
-        let mut pairs: Vec<(&str, &str, &str)> = Vec::new();
-        let mut keys: Vec<&&str> = groups.keys().collect();
-        keys.sort();
-        for x in keys {
-            let mut members: Vec<&str> = groups[*x].iter().copied().collect();
-            if members.len() < 2 {
-                continue;
-            }
-            members.sort();
-            for i in 0..members.len() {
-                for j in i + 1..members.len() {
-                    pairs.push((x, members[i], members[j]));
-                }
-            }
-        }
-        let split = a_to_x.values().filter(|s| s.len() > 1).count();
-        let _ = writeln!(md, "| {} | {} | {} | {} |", name, terms.len(), pairs.len(), split);
-
-        let mut rng = SplitMix(42);
-        for i in (1..pairs.len()).rev() {
-            let j = (rng.next() % (i as u64 + 1)) as usize;
-            pairs.swap(i, j);
-        }
-        for (x, a1, a2) in pairs.iter().take(200) {
-            let (t1, _) = ax_rep[&(*x, *a1)];
-            let (t2, _) = ax_rep[&(*x, *a2)];
-            let _ = writeln!(
-                pairs_tsv,
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
-                name, x, t1, thai_pali_to_roman(t1), freq[t1], t2, thai_pali_to_roman(t2), freq[t2]
-            );
-        }
-    }
-
     let _ = writeln!(md, "\n## Roman-script queries (FR-5.3)\n");
     let _ = writeln!(md, "| Query | {} |", all.iter().map(|(n, _, _)| n.as_str()).collect::<Vec<_>>().join(" | "));
     let _ = writeln!(md, "|---|{}", "---|".repeat(all.len()));
@@ -1661,7 +1549,6 @@ fn run_s2(conn: &mut SqliteConnection, args: &Args) -> AnyResult<()> {
 
     write_file(&args.out_dir, "s2.md", &md)?;
     write_file(&args.out_dir, "s2_queries.tsv", &q_tsv)?;
-    write_file(&args.out_dir, "s2_merged_pairs.tsv", &pairs_tsv)?;
     Ok(())
 }
 

@@ -198,6 +198,17 @@ pub fn thai_fold(text: &str, opts: FoldOptions) -> FoldedText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::Digest;
+
+    /// The table is part of the `th_seg2_*` / `pli_thai2_*` analyzers. A
+    /// changed table needs new analyzer names, never an edit here
+    /// (docs/thai-tipitaka-bundle.md §8).
+    #[test]
+    fn test_thai_pua_fold_table_is_pinned() {
+        let text: String = THAI_PUA_FOLDS.iter().map(|(a, b)| format!("{:04X}>{:04X}\n", *a as u32, *b as u32)).collect();
+        let hash: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(hash, "75194227f4dd2173921bc79cbd9db1a070c1865dbd05a32c0fa42f51d30e847d", "THAI_PUA_FOLDS changed: add new analyzer names for a new table");
+    }
 
     const CONTENT: FoldOptions = FoldOptions { strip_phinthu: true, fold_sara_am: true };
     const EXACT: FoldOptions = FoldOptions { strip_phinthu: false, fold_sara_am: true };

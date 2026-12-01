@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn test_pattern_ranges_with_a_hole() {
-        // `ฯ` is removed by the `pli_thai1_stem` stop-word filter and leaves a
+        // `ฯ` gives no `pli_thai2_stem` term and leaves a
         // hole at its position, in the query and in the text alike.
         let index = Index::create_in_ram(crate::search::schema::build_sutta_schema_for_target("pli", "pli.thai_tipitaka"));
         register_tokenizers(&index, "pli");

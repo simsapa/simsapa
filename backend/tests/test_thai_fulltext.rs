@@ -1,6 +1,7 @@
 //! Thai fulltext search: a language's several index folders (`th` and
-//! `th.thai_tipitaka`), the `th_seg1_*` and `pli_thai1_*` analyzers, an index
-//! that still names the legacy `th_stem`, and the snippet highlights on Thai.
+//! `th.thai_tipitaka`), the `th_seg2_*` and `pli_thai2_*` analyzers (compound
+//! parts, character folds, phinthu), indexes that still name `th_seg1_*` or
+//! the legacy `th_stem`, and the snippet highlights on Thai.
 //!
 //! Every index is built in a temporary folder; nothing reads or writes the
 //! dist database.
@@ -13,7 +14,17 @@ use tantivy::schema::Schema;
 use simsapa_backend::search::indexer::open_or_create_index;
 use simsapa_backend::search::schema::{build_sutta_schema_for_target, build_sutta_schema_with};
 use simsapa_backend::search::searcher::{field_tokenizer_name, FulltextSearcher, SearchFilters};
-use simsapa_backend::search::tokenizer::AnalyzerSet;
+use simsapa_backend::search::tokenizer::{
+    AnalyzerSet, PLI_THAI1_NORMALIZE, PLI_THAI1_STEM, TH_SEG1_FOLD, TH_SEG1_NORMALIZE, TH_SEG1_STEM,
+};
+
+fn th_seg1_set() -> AnalyzerSet {
+    AnalyzerSet { stem: TH_SEG1_STEM.to_string(), normalize: TH_SEG1_NORMALIZE.to_string(), fold: TH_SEG1_FOLD.to_string() }
+}
+
+fn legacy_th_set() -> AnalyzerSet {
+    AnalyzerSet { stem: "th_stem".to_string(), normalize: "th_normalize".to_string(), fold: "simple_fold".to_string() }
+}
 
 /// Write `(uid, source_uid, content)` records into a new sutta index folder.
 fn write_index(dir: &Path, schema: Schema, lang: &str, records: &[(&str, &str, &str)]) {
@@ -136,9 +147,9 @@ fn test_each_folder_records_its_own_analyzers() {
     bundle_layout(&suttas_dir);
 
     for (folder, lang, content, title) in [
-        ("th", "th", "th_seg1_stem", "th_seg1_fold"),
-        ("th.thai_tipitaka", "th", "th_seg1_stem", "th_seg1_fold"),
-        ("pli.thai_tipitaka", "pli", "pli_thai1_stem", "simple_fold"),
+        ("th", "th", "th_seg2_stem", "th_seg2_fold"),
+        ("th.thai_tipitaka", "th", "th_seg2_stem", "th_seg2_fold"),
+        ("pli.thai_tipitaka", "pli", "pli_thai2_stem", "simple_fold"),
         ("pli", "pli", "pli_stem", "simple_fold"),
     ] {
         let index = open_or_create_index(&suttas_dir.join(folder), build_sutta_schema_for_target(lang, folder), lang).unwrap();
@@ -148,21 +159,16 @@ fn test_each_folder_records_its_own_analyzers() {
 }
 
 /// One searcher holds an index that names the legacy `th_stem` (as the 1.3
-/// release built it) beside one with `th_seg1_*`, and parses the query of each
+/// release built it) beside one with `th_seg2_*`, and parses the query of each
 /// with that index's own analyzers.
 #[test]
-fn test_a_legacy_th_stem_index_and_a_th_seg1_index_are_both_searched() {
+fn test_a_legacy_th_stem_index_and_a_th_seg2_index_are_both_searched() {
     let tmp = tempfile::tempdir().unwrap();
     let suttas_dir = tmp.path().join("suttas");
-    let legacy = AnalyzerSet {
-        stem: "th_stem".to_string(),
-        normalize: "th_normalize".to_string(),
-        fold: "simple_fold".to_string(),
-    };
     // The legacy analyzer splits at spaces only, so its text is spaced.
     write_index(
         &suttas_dir.join("th"),
-        build_sutta_schema_with(&legacy),
+        build_sutta_schema_with(&legacy_th_set()),
         "th",
         &[("mn1/th/siam_rath", "siam_rath", "ภิกษุ ทั้งหลาย")],
     );
@@ -177,8 +183,156 @@ fn test_a_legacy_th_stem_index_and_a_th_seg1_index_are_both_searched() {
 
     let debug = searcher.debug_query("ภิกษุ", &lang_filter("th")).expect("debug").debug_text;
     assert!(debug.contains("Tokens (th_stem):"), "{debug}");
-    assert!(debug.contains("Tokens (th_seg1_stem):"), "{debug}");
+    assert!(debug.contains("Tokens (th_seg2_stem):"), "{debug}");
     assert!(debug.contains("index folder th.thai_tipitaka"), "{debug}");
+}
+
+/// Indexes built with the v1 analyzers (`th_seg1_*`, `pli_thai1_*`) still
+/// open and search: their names stay registered with their own behaviour.
+#[test]
+fn test_v1_indexes_still_open_and_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    write_index(
+        &suttas_dir.join("th.thai_tipitaka"),
+        build_sutta_schema_with(&th_seg1_set()),
+        "th",
+        &[("mn1/th/royal", "royal", "ภิกษุทั้งหลายมีสติ")],
+    );
+    let siam_v1 = AnalyzerSet {
+        stem: PLI_THAI1_STEM.to_string(),
+        normalize: PLI_THAI1_NORMALIZE.to_string(),
+        fold: "simple_fold".to_string(),
+    };
+    write_index(
+        &suttas_dir.join("pli.thai_tipitaka"),
+        build_sutta_schema_with(&siam_v1),
+        "pli",
+        &[("dn1/pli/siam", "siam", "เอวมฺเม สุตํ ฯ")],
+    );
+    let searcher = open_searcher(&suttas_dir);
+    assert_eq!(found_uids(&searcher, "ภิกษุ", &lang_filter("th")), vec!["mn1/th/royal"]);
+    // v1 keeps compounds whole: a part is not found.
+    assert!(found_uids(&searcher, "สติ", &lang_filter("th")).is_empty());
+    assert_eq!(found_uids(&searcher, "มีสติ", &lang_filter("th")), vec!["mn1/th/royal"]);
+    assert_eq!(found_uids(&searcher, "สุตํ", &lang_filter("pli")), vec!["dn1/pli/siam"]);
+}
+
+/// A th index with v2: compound parts, character variants and phinthu.
+fn th_v2_layout(suttas_dir: &Path) {
+    write_index(
+        &suttas_dir.join("th.thai_tipitaka"),
+        build_sutta_schema_for_target("th", "th.thai_tipitaka"),
+        "th",
+        &[
+            ("mn1/th/royal", "royal", "ภิกษุนั้นเป็นผู้มีสติ"),
+            ("mn2/th/royal", "royal", "ท่านจงกําหนดรู้ทุกข์"),
+            ("mn3/th/royal", "royal", "อริยสัจ ๔ ประการ"),
+            ("mn4/th/mbu", "mbu", "บรรลุป\u{F700}มฌาน"),
+            ("mn5/th/mbu", "mbu", "บทว่า ปฏิจฺจสมุปฺปาโท คือ"),
+        ],
+    );
+}
+
+#[test]
+fn test_th_seg2_finds_compound_parts_and_character_variants() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    th_v2_layout(&suttas_dir);
+    let searcher = open_searcher(&suttas_dir);
+    let th = lang_filter("th");
+
+    // A compound part (`มีสติ` → `มี·สติ`).
+    assert_eq!(found_uids(&searcher, "สติ", &th), vec!["mn1/th/royal"]);
+    assert_eq!(found_uids(&searcher, "มีสติ", &th), vec!["mn1/th/royal"]);
+    // `ํา` in the text, `ำ` in the query, and the reverse.
+    assert_eq!(found_uids(&searcher, "กำหนดรู้", &th), vec!["mn2/th/royal"]);
+    assert_eq!(found_uids(&searcher, "กําหนดรู้", &th), vec!["mn2/th/royal"]);
+    // Thai digits in the text, Arabic in the query, and the reverse.
+    assert_eq!(found_uids(&searcher, "อริยสัจ 4", &th), vec!["mn3/th/royal"]);
+    assert_eq!(found_uids(&searcher, "๔", &th), vec!["mn3/th/royal"]);
+    // The private-use ฐ in the text.
+    assert_eq!(found_uids(&searcher, "ปฐมฌาน", &th), vec!["mn4/th/mbu"]);
+    assert_eq!(found_uids(&searcher, "ปฐม", &th), vec!["mn4/th/mbu"]);
+    // A Pāli quote, with and without phinthu.
+    assert_eq!(found_uids(&searcher, "ปฏิจฺจสมุปฺปาโท", &th), vec!["mn5/th/mbu"]);
+    assert_eq!(found_uids(&searcher, "ปฏิจจสมุปปาโท", &th), vec!["mn5/th/mbu"]);
+}
+
+#[test]
+fn test_siam_rath_v2_stems_ignores_phinthu_and_drops_roman_queries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    bundle_layout(&suttas_dir);
+    write_index(
+        &suttas_dir.join("pli.thai_tipitaka"),
+        build_sutta_schema_for_target("pli", "pli.thai_tipitaka"),
+        "pli",
+        &[
+            ("dn1/pli/siam", "siam", "เอวมฺเม สุตํ ฯ เอกํ สมยํ ภควา"),
+            ("sn12.1/pli/siam", "siam", "อยํ วุจฺจติ ภิกฺขเว ปฏิจฺจสมุปฺปาโท ฯ"),
+        ],
+    );
+    let searcher = open_searcher(&suttas_dir);
+    let pli = lang_filter("pli");
+
+    // Another inflected form, and the spelling without phinthu.
+    assert_eq!(found_uids(&searcher, "ปฏิจฺจสมุปฺปาท", &pli), vec!["sn12.1/pli/siam"]);
+    assert_eq!(found_uids(&searcher, "ปฏิจจสมุปปาท", &pli), vec!["sn12.1/pli/siam"]);
+    // A Roman query never finds Siam Rath, only the Roman edition.
+    assert_eq!(found_uids(&searcher, "evam", &pli), vec!["dn1/pli/ms"]);
+    assert_eq!(found_uids(&searcher, "sutam", &SearchFilters::default()), vec!["dn1/pli/ms"]);
+    // A mixed query: the Roman word drops out of the Siam Rath query.
+    assert_eq!(found_uids(&searcher, "ภิกฺขเว bhikkhave", &pli), vec!["sn12.1/pli/siam"]);
+}
+
+/// The query `สติ` ranks a whole-word match above a compound-part match:
+/// `content_exact` keeps newmm's whole words and is boosted. The whole-word
+/// document is the longer one, so length alone would rank it second.
+#[test]
+fn test_whole_word_ranks_above_compound_part() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    write_index(
+        &suttas_dir.join("th"),
+        build_sutta_schema_for_target("th", "th"),
+        "th",
+        &[("mn2/th/x", "x", "ภิกษุเป็นผู้มีสติ"), ("mn1/th/x", "x", "ภิกษุตั้ง สติ ไว้ดีแล้ว")],
+    );
+    let searcher = open_searcher(&suttas_dir);
+    let (_, results) = searcher.search_suttas_with_count("สติ", &lang_filter("th"), 20, 0).unwrap();
+    let uids: Vec<&str> = results.iter().map(|r| r.uid.as_str()).collect();
+    assert_eq!(uids, vec!["mn1/th/x", "mn2/th/x"], "{:?}", results.iter().map(|r| r.score).collect::<Vec<_>>());
+}
+
+/// A hit on a compound part highlights the part only, and a hit after a
+/// folded `ํา` or Thai digit highlights the right characters (the offsets map
+/// back to the original text).
+#[test]
+fn test_th_seg2_snippet_highlights_point_into_the_original_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let suttas_dir = tmp.path().join("suttas");
+    write_index(
+        &suttas_dir.join("th"),
+        build_sutta_schema_for_target("th", "th"),
+        "th",
+        &[("mn1/th/x", "x", "กําหนด ๑๒ ครั้ง ภิกษุเป็นผู้มีสติ")],
+    );
+    let searcher = open_searcher(&suttas_dir);
+    let th = lang_filter("th");
+
+    let snippet_for = |q: &str| {
+        let (_, results) = searcher.search_suttas_with_count(q, &th, 20, 0).unwrap();
+        assert_eq!(results.len(), 1, "{q}");
+        results[0].snippet.clone()
+    };
+    let s = snippet_for("สติ");
+    assert!(s.contains("มี<span") && s.contains(">สติ</span>"), "{s}");
+    assert!(s.contains("กําหนด ๑๒"), "{s}");
+    let s = snippet_for("12");
+    assert!(s.contains(">๑๒</span>"), "{s}");
+    let s = snippet_for("กำหนด");
+    assert!(s.contains(">กําหนด</span>"), "{s}");
 }
 
 #[test]
@@ -209,10 +363,17 @@ fn test_thai_snippet_highlights_the_whole_word() {
     }
 }
 
-/// A `th` folder built with the legacy `th_stem` is replaced by the build,
-/// which uses `th_seg1_*`; Tantivy would refuse to open it with the new schema.
+/// A `th` folder built with the legacy `th_stem` or with `th_seg1_*` is
+/// replaced by the build, which uses `th_seg2_*`; Tantivy would refuse to open
+/// it with the new schema.
 #[test]
 fn test_building_over_a_legacy_th_index_replaces_it() {
+    for old_set in [legacy_th_set(), th_seg1_set()] {
+        building_over_an_old_th_index_replaces_it(&old_set);
+    }
+}
+
+fn building_over_an_old_th_index_replaces_it(old_set: &AnalyzerSet) {
     use diesel::prelude::*;
     use diesel_migrations::MigrationHarness;
 
@@ -229,16 +390,14 @@ fn test_building_over_a_legacy_th_index_replaces_it() {
     drop(conn);
 
     let index_dir = tmp.path().join("suttas");
-    let legacy = AnalyzerSet {
-        stem: "th_stem".to_string(),
-        normalize: "th_normalize".to_string(),
-        fold: "simple_fold".to_string(),
-    };
-    write_index(&index_dir.join("th"), build_sutta_schema_with(&legacy), "th", &[("old/th/x", "x", "ภิกษุ")]);
+    write_index(&index_dir.join("th"), build_sutta_schema_with(old_set), "th", &[("old/th/x", "x", "ภิกษุ")]);
 
     let db = simsapa_backend::db::DatabaseHandle::new(db_path.to_str().unwrap()).unwrap();
     simsapa_backend::search::indexer::build_sutta_index(&db, &index_dir, "th").expect("build");
 
     let searcher = open_searcher(&index_dir);
-    assert_eq!(found_uids(&searcher, "ภิกษุ", &lang_filter("th")), vec!["mn1/th/dhiranando"]);
+    assert_eq!(found_uids(&searcher, "ภิกษุ", &lang_filter("th")), vec!["mn1/th/dhiranando"], "{}", old_set.stem);
+    drop(searcher);
+    let index = tantivy::Index::open_in_dir(index_dir.join("th")).unwrap();
+    assert_eq!(field_tokenizer_name(&index, "content").as_deref(), Some("th_seg2_stem"), "{}", old_set.stem);
 }

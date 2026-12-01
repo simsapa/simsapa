@@ -6959,6 +6959,25 @@ mod tests {
     }
 
     #[test]
+    fn test_normalize_fulltext_query_passes_thai_through() {
+        // The Thai analyzers fold Thai text themselves: every Thai character
+        // reaches them unchanged (phinthu, niggahita, decomposed ำ, ฯ, ๆ,
+        // Thai digits, private-use glyphs, tone marks).
+        for q in [
+            "ปฏิจฺจสมุปฺปาโท",
+            "เอวํ เม สุตํ ฯ",
+            "กําหนดรู้",
+            "อริยสัจ ๔",
+            "ภิกษุ ๆ",
+            "ป\u{F700}มฌาน",
+            "ข้าพเจ้าได้สดับมาอย่างนี้",
+            "อรหตฺตํ ปตฺโตติ",
+        ] {
+            assert_eq!(normalize_fulltext_query(q), q, "{:?}", q);
+        }
+    }
+
+    #[test]
     fn test_normalize_fulltext_query_edge_slashes() {
         // A slash at a word's edge is removed, so tantivy cannot read a regex.
         assert_eq!(normalize_fulltext_query("/dhamma/"), "dhamma");
