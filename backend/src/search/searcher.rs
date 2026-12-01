@@ -16,6 +16,7 @@ use crate::query_task::SearchQueryTask;
 use crate::AppGlobalPaths;
 
 use super::lenient_directory::LenientLockMmapDirectory;
+use super::phrase_highlight::{query_patterns, QueryPatterns};
 use super::schema::{build_dict_schema, build_library_schema, build_sutta_schema_for_target};
 use super::tokenizer::register_tokenizers;
 pub use super::types::SearchFilters;
@@ -531,18 +532,19 @@ impl FulltextSearcher {
             .take(page_len)
             .collect();
 
-        // Load the page's records. One SnippetGenerator per folder that has a
-        // record on the page, reused for all of that folder's records.
-        let mut snippet_gens: HashMap<String, tantivy::snippet::SnippetGenerator> = HashMap::new();
+        // Load the page's records. One snippet generator and one set of
+        // highlight patterns per folder that has a record on the page, reused
+        // for all of that folder's records.
+        let mut highlighters: HashMap<String, FolderHighlight> = HashMap::new();
         let mut page: Vec<(String, tantivy::DocAddress, SearchResult)> = Vec::with_capacity(sliced.len());
         for (score, lang, addr) in sliced {
             let (Some((index, _)), Some(searcher)) = (indexes.get(&lang), searchers.get(&lang)) else {
                 continue;
             };
-            if !snippet_gens.contains_key(&lang) {
-                match Self::snippet_generator(index, searcher, query_text) {
-                    Ok(g) => {
-                        snippet_gens.insert(lang.clone(), g);
+            if !highlighters.contains_key(&lang) {
+                match Self::folder_highlight(index, searcher, query_text) {
+                    Ok(h) => {
+                        highlighters.insert(lang.clone(), h);
                     }
                     Err(e) => {
                         warn(&format!("Snippet generator error for index folder {}: {}", lang, e));
@@ -550,8 +552,8 @@ impl FulltextSearcher {
                     }
                 }
             }
-            let snippet_gen = &snippet_gens[&lang];
-            match self.load_result(index, searcher, snippet_gen, addr, score, index_type, query_text) {
+            let highlight = &highlighters[&lang];
+            match self.load_result(index, searcher, highlight, addr, score, index_type, query_text) {
                 Ok(r) => page.push((lang, addr, r)),
                 Err(e) => warn(&format!("Fulltext result load error for index folder {}: {}", lang, e)),
             }
@@ -570,9 +572,9 @@ impl FulltextSearcher {
         let results: Vec<SearchResult> = if expand {
             let mut out: Vec<SearchResult> = Vec::with_capacity(page.len());
             for (lang, addr, base) in page {
-                match (indexes.get(&lang), searchers.get(&lang)) {
-                    (Some((index, _)), Some(searcher)) => {
-                        match Self::expand_doc_occurrences(query_text, index, searcher, addr, &base, all_chars_before, all_chars_after) {
+                match (indexes.get(&lang), searchers.get(&lang), highlighters.get(&lang)) {
+                    (Some((index, _)), Some(searcher), Some(highlight)) => {
+                        match Self::expand_doc_occurrences(&highlight.patterns, index, searcher, addr, &base, all_chars_before, all_chars_after) {
                             Ok(mut rows) => out.append(&mut rows),
                             Err(e) => {
                                 warn(&format!("Snippet expansion error for index folder {}: {}", lang, e));
@@ -591,60 +593,18 @@ impl FulltextSearcher {
         Ok((total_hits, results))
     }
 
-    /// Enumerate every match byte range of the query terms in `content` by
-    /// re-tokenizing it with the analyzer of the index's `content` field
-    /// (`{lang}_stem`, `th_seg1_stem`, …, read from its schema) and keeping
-    /// each token whose stem equals a query term's stem. This is what surfaces
-    /// inflected forms (query `pajahati` → content `pajahitvā`) and, for AND
-    /// queries, covers every term. Returns ranges in document order. See
-    /// docs/search-snippet-highlight-pipeline.md.
-    fn enumerate_match_ranges(
-        index: &Index,
-        content: &str,
-        query_text: &str,
-    ) -> Result<Vec<std::ops::Range<usize>>> {
-        let tokenizer_name = field_tokenizer_name(index, "content")
-            .ok_or_else(|| anyhow::anyhow!("index has no tokenized content field"))?;
-        let mut tokenizer = index
-            .tokenizers()
-            .get(&tokenizer_name)
-            .ok_or_else(|| anyhow::anyhow!("tokenizer '{}' not registered", tokenizer_name))?;
-
-        // Collect the set of query stems.
-        let mut query_stems: std::collections::HashSet<String> = std::collections::HashSet::new();
-        {
-            let mut qs = tokenizer.token_stream(query_text);
-            while qs.advance() {
-                query_stems.insert(qs.token().text.clone());
-            }
-        }
-        if query_stems.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // One range per content token whose stem matches a query stem. Token
-        // offsets are byte offsets into the original `content`.
-        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-        let mut cs = tokenizer.token_stream(content);
-        while cs.advance() {
-            let tok = cs.token();
-            if query_stems.contains(&tok.text) {
-                ranges.push(tok.offset_from..tok.offset_to);
-            }
-        }
-        Ok(ranges)
-    }
-
     /// Expand one matched record into one focal-highlighted `SearchResult` per
-    /// matched occurrence in its stored `content`. Each occurrence gets its own
-    /// window (`fragment_around_offset`) and only that occurrence is highlighted
-    /// (`wrap_ranges` with the focal range), satisfying the focal-only rule.
+    /// occurrence of a query pattern in its stored `content` (a whole phrase,
+    /// never a lone part of it; see `phrase_highlight`). Each occurrence gets
+    /// its own window (`fragment_around_offset`) and only that occurrence is
+    /// highlighted (`wrap_ranges` with the focal range), satisfying the
+    /// focal-only rule.
     /// `is_snippet` is set so QML can group rows by record. If no occurrence is
     /// found (analyzer/normalization edge case) the single best snippet (`base`)
     /// is emitted so the record still appears. See
     /// docs/search-snippet-highlight-pipeline.md.
     fn expand_doc_occurrences(
-        query_text: &str,
+        patterns: &QueryPatterns,
         index: &Index,
         searcher: &tantivy::Searcher,
         doc_address: tantivy::DocAddress,
@@ -659,7 +619,7 @@ impl FulltextSearcher {
             return Ok(vec![base.clone()]);
         }
 
-        let ranges = Self::enumerate_match_ranges(index, &content, query_text)?;
+        let ranges = patterns.ranges(&content);
         if ranges.is_empty() {
             return Ok(vec![base.clone()]);
         }
@@ -755,17 +715,19 @@ impl FulltextSearcher {
         }
     }
 
-    /// The snippet generator of one folder's `content` field for this query.
-    fn snippet_generator(
+    /// The snippet generator of one folder's `content` field for this query,
+    /// and the query's highlight patterns, from one parse of the query.
+    fn folder_highlight(
         index: &Index,
         searcher: &tantivy::Searcher,
         query_text: &str,
-    ) -> Result<tantivy::snippet::SnippetGenerator> {
+    ) -> Result<FolderHighlight> {
         let content_field = index.schema().get_field("content")?;
         let parsed = Self::parse_lenient(index, content_field, query_text);
-        let mut g = tantivy::snippet::SnippetGenerator::create(searcher, &parsed, content_field)?;
-        g.set_max_num_chars(200);
-        Ok(g)
+        let mut snippet_gen = tantivy::snippet::SnippetGenerator::create(searcher, &parsed, content_field)?;
+        snippet_gen.set_max_num_chars(SNIPPET_MAX_CHARS);
+        let patterns = query_patterns(index, query_text, parsed.as_ref());
+        Ok(FolderHighlight { snippet_gen, patterns, content_field })
     }
 
     /// Load one hit's stored document and turn it into a `SearchResult` with
@@ -775,7 +737,7 @@ impl FulltextSearcher {
         &self,
         index: &Index,
         searcher: &tantivy::Searcher,
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         doc_address: tantivy::DocAddress,
         score: f32,
         index_type: IndexType,
@@ -785,7 +747,7 @@ impl FulltextSearcher {
         let doc: tantivy::TantivyDocument = searcher.doc(doc_address)?;
 
         let result = match index_type {
-            IndexType::Sutta => self.sutta_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?,
+            IndexType::Sutta => self.sutta_doc_to_result(&doc, &schema, score, highlight, query_text)?,
             IndexType::Dict => {
                 // Dict index unifies dict_words + bold-definition rows;
                 // dispatch per-doc so bold rows render via their own
@@ -797,12 +759,12 @@ impl FulltextSearcher {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if is_bold {
-                    self.bold_definition_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?
+                    self.bold_definition_doc_to_result(&doc, &schema, score, highlight, query_text)?
                 } else {
-                    self.dict_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?
+                    self.dict_doc_to_result(&doc, &schema, score, highlight, query_text)?
                 }
             }
-            IndexType::Library => self.library_doc_to_result(&doc, &schema, score, snippet_gen, query_text)?,
+            IndexType::Library => self.library_doc_to_result(&doc, &schema, score, highlight, query_text)?,
         };
         Ok(result)
     }
@@ -1057,7 +1019,7 @@ impl FulltextSearcher {
         doc: &tantivy::TantivyDocument,
         schema: &tantivy::schema::Schema,
         score: f32,
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         query_text: &str,
     ) -> Result<SearchResult> {
         let uid = Self::get_text_field(doc, schema, "uid");
@@ -1067,7 +1029,7 @@ impl FulltextSearcher {
         let sutta_ref = Self::get_text_field(doc, schema, "sutta_ref");
         let nikaya = Self::get_text_field(doc, schema, "nikaya");
 
-        let snippet = Self::render_snippet(snippet_gen, doc, query_text);
+        let snippet = Self::render_snippet(highlight, doc, query_text);
 
         Ok(SearchResult {
             uid,
@@ -1093,7 +1055,7 @@ impl FulltextSearcher {
         doc: &tantivy::TantivyDocument,
         schema: &tantivy::schema::Schema,
         score: f32,
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         query_text: &str,
     ) -> Result<SearchResult> {
         let uid = Self::get_text_field(doc, schema, "uid");
@@ -1101,7 +1063,7 @@ impl FulltextSearcher {
         let language = Self::get_text_field(doc, schema, "language");
         let source_uid = Self::get_text_field(doc, schema, "source_uid");
 
-        let snippet = Self::render_snippet(snippet_gen, doc, query_text);
+        let snippet = Self::render_snippet(highlight, doc, query_text);
 
         Ok(SearchResult {
             uid,
@@ -1127,7 +1089,7 @@ impl FulltextSearcher {
         doc: &tantivy::TantivyDocument,
         schema: &tantivy::schema::Schema,
         score: f32,
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         query_text: &str,
     ) -> Result<SearchResult> {
         let uid = Self::get_text_field(doc, schema, "spine_item_uid");
@@ -1145,7 +1107,7 @@ impl FulltextSearcher {
             book_title.clone()
         };
 
-        let snippet = Self::render_snippet(snippet_gen, doc, query_text);
+        let snippet = Self::render_snippet(highlight, doc, query_text);
 
         Ok(SearchResult {
             uid,
@@ -1171,7 +1133,7 @@ impl FulltextSearcher {
         doc: &tantivy::TantivyDocument,
         schema: &tantivy::schema::Schema,
         score: f32,
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         query_text: &str,
     ) -> Result<SearchResult> {
         let uid = Self::get_text_field(doc, schema, "uid");
@@ -1179,7 +1141,7 @@ impl FulltextSearcher {
         let ref_code = Self::get_text_field(doc, schema, "source_uid");
         let group_path = Self::get_text_field(doc, schema, "nikaya_group_path");
 
-        let snippet = Self::render_snippet(snippet_gen, doc, query_text);
+        let snippet = Self::render_snippet(highlight, doc, query_text);
 
         Ok(SearchResult {
             uid,
@@ -1215,38 +1177,74 @@ impl FulltextSearcher {
             .to_string()
     }
 
-    /// Render a single document's snippet using a pre-built `SnippetGenerator`.
-    /// The generator is constructed once per `search_single_index` call —
-    /// constructing it per-doc dominated runtime for queries returning many
-    /// hits.
+    /// Render a single document's snippet with the folder's pre-built
+    /// `SnippetGenerator` and highlight patterns (built once per folder per
+    /// page).
     ///
     /// Highlighting is **producer-owned and range-based** (see
-    /// docs/search-snippet-highlight-pipeline.md): we take tantivy's stemmed
-    /// match ranges (`Snippet::highlighted()`) unioned with literal occurrences
-    /// of the normalized query, then emit exactly one `<span class='match'>`
-    /// per merged range via `wrap_ranges`. This is **non-nested by
-    /// construction** — it replaces the old `.to_html()` path that, combined
-    /// with the central `highlight_row` pass, produced nested match spans for
-    /// the literal query term.
+    /// docs/search-snippet-highlight-pipeline.md §5): Tantivy picks the
+    /// fragment; the highlights are the occurrences of the query's patterns
+    /// in it (a whole phrase, never a lone part of it; stemmed forms such as
+    /// pajahati → pajahitvā included), unioned with literal occurrences of the
+    /// normalized query, and `wrap_ranges` emits one non-nested
+    /// `<span class='match'>` per merged range.
+    ///
+    /// Tantivy scores fragments by term, so it can pick one holding only lone
+    /// parts of a phrase: the snippet is then re-centred on the first
+    /// occurrence in the whole `content`. When the document holds none, or
+    /// the patterns are the per-token fallback, Tantivy's own highlights are
+    /// kept.
     fn render_snippet(
-        snippet_gen: &tantivy::snippet::SnippetGenerator,
+        highlight: &FolderHighlight,
         doc: &tantivy::TantivyDocument,
         query_text: &str,
     ) -> String {
-        let snippet = snippet_gen.snippet_from_doc(doc);
+        let snippet = highlight.snippet_gen.snippet_from_doc(doc);
         let fragment = snippet.fragment();
         if fragment.is_empty() {
             return String::new();
         }
-
-        // Stemmed ranges from tantivy (e.g. pajahati → pajahitvā) ∪ literal
-        // occurrences of the normalized query (so an exact typed form is also
-        // wrapped). wrap_ranges merges + emits non-nested spans.
-        let mut ranges = snippet.highlighted().to_vec();
         let norm_query = normalize_plain_text(query_text);
+        let patterns = &highlight.patterns;
+
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        if !patterns.fallback && !patterns.is_empty() {
+            ranges = patterns.ranges(fragment);
+            if ranges.is_empty() {
+                let content = doc
+                    .get_first(highlight.content_field)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if let Some(r) = patterns.ranges(content).into_iter().next() {
+                    let len_chars = content[r.clone()].chars().count();
+                    let budget = SNIPPET_MAX_CHARS.saturating_sub(len_chars);
+                    let before = budget / 2;
+                    let after = budget - before;
+                    let (window, focal) =
+                        SearchQueryTask::fragment_around_offset(content, r.start, r.end - r.start, before, after);
+                    let mut window_ranges = patterns.ranges(&window);
+                    window_ranges.push(focal);
+                    window_ranges.extend(literal_ranges(&window, &norm_query));
+                    return wrap_ranges(&window, &window_ranges);
+                }
+            }
+        }
+        if ranges.is_empty() {
+            ranges = snippet.highlighted().to_vec();
+        }
         ranges.extend(literal_ranges(fragment, &norm_query));
         wrap_ranges(fragment, &ranges)
     }
+}
+
+/// The length of a normal snippet, in characters.
+const SNIPPET_MAX_CHARS: usize = 200;
+
+/// What one index folder needs to give its records snippets for one query.
+struct FolderHighlight {
+    snippet_gen: tantivy::snippet::SnippetGenerator,
+    patterns: QueryPatterns,
+    content_field: tantivy::schema::Field,
 }
 
 /// The language of an index folder: `th` for `th` and `th.thai_tipitaka`. A
@@ -1370,14 +1368,13 @@ mod tests {
         let query_text = "pajahati";
         let parser = QueryParser::for_index(&index, vec![content_field]);
         let parsed = parser.parse_query(query_text).unwrap();
-        let mut snippet_gen = tantivy::snippet::SnippetGenerator::create(&searcher, &parsed, content_field).unwrap();
-        snippet_gen.set_max_num_chars(200);
+        let highlight = FulltextSearcher::folder_highlight(&index, &searcher, query_text).unwrap();
 
         let top = searcher.search(&parsed, &TopDocs::with_limit(1).order_by_score()).unwrap();
         assert_eq!(top.len(), 1, "expected the doc to match query 'pajahati'");
         let doc: tantivy::TantivyDocument = searcher.doc(top[0].1).unwrap();
 
-        let snippet = FulltextSearcher::render_snippet(&snippet_gen, &doc, query_text);
+        let snippet = FulltextSearcher::render_snippet(&highlight, &doc, query_text);
 
         assert!(
             !snippet.contains("class='match'><span"),
@@ -1460,6 +1457,79 @@ mod tests {
         });
         assert!(hl_pajahati, "one snippet must focal-highlight pajahati only: {res_on:?}");
         assert!(hl_pajahitva, "one snippet must focal-highlight pajahitvā only: {res_on:?}");
+    }
+
+    /// A searcher over one sutta folder with one document.
+    fn one_doc_searcher(lang: &str, uid: &str, text: &str) -> FulltextSearcher {
+        let (index, reader) = create_test_index_with_content(lang, uid, text);
+        let mut sutta_indexes = HashMap::new();
+        sutta_indexes.insert(lang.to_string(), (index, reader));
+        FulltextSearcher {
+            sutta_indexes,
+            dict_indexes: HashMap::new(),
+            library_indexes: HashMap::new(),
+            counts: FulltextIndexCounts::default(),
+        }
+    }
+
+    /// The texts inside the `<span class='match'>` spans of a snippet.
+    fn match_spans(snippet: &str) -> Vec<String> {
+        let open = "<span class='match'>";
+        snippet
+            .split(open)
+            .skip(1)
+            .map(|s| s.split("</span>").next().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// `ได้สดับ` is cut into `ได้`·`สดับ` and searched as a phrase. The
+    /// highlights follow the phrase: a lone `ได้` or `สดับ` is never a match.
+    const THAI_PHRASE_TEXT: &str = "เขา ได้ ไป แล้ว ข้าพเจ้าได้สดับมาอย่างนี้ เขา สดับ แล้ว";
+
+    #[test]
+    fn test_all_snippets_give_one_row_per_phrase_occurrence() {
+        let s = one_doc_searcher("th", "an7.54/th/test", THAI_PHRASE_TEXT);
+        let on = SearchFilters { show_all_snippets: true, ..SearchFilters::default() };
+        let (count, rows) = s.search_suttas_with_count("ได้สดับ", &on, 10, 0).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows.len(), 1, "one row for the one phrase occurrence: {rows:?}");
+        assert_eq!(match_spans(&rows[0].snippet), vec!["ได้สดับ".to_string()], "{}", rows[0].snippet);
+    }
+
+    #[test]
+    fn test_snippet_highlights_the_phrase_only() {
+        let s = one_doc_searcher("th", "an7.54/th/test", THAI_PHRASE_TEXT);
+        let (_, rows) = s.search_suttas_with_count("ได้สดับ", &SearchFilters::default(), 10, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(match_spans(&rows[0].snippet), vec!["ได้สดับ".to_string()], "{}", rows[0].snippet);
+    }
+
+    #[test]
+    fn test_snippet_is_recentred_on_a_phrase_beyond_the_fragment() {
+        // Many lone parts first (never next to each other: `ได้ สดับ` is an
+        // occurrence of the phrase), then filler, then the phrase: Tantivy's
+        // fragment is at the start and holds no occurrence of the phrase.
+        let lone = "ได้ ไป สดับ ".repeat(30);
+        let filler = "ไป มา ".repeat(80);
+        let text = format!("{lone}{filler}ข้าพเจ้าได้สดับมาอย่างนี้");
+        let s = one_doc_searcher("th", "an7.54/th/test", &text);
+        let (_, rows) = s.search_suttas_with_count("ได้สดับ", &SearchFilters::default(), 10, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(match_spans(&rows[0].snippet), vec!["ได้สดับ".to_string()], "{}", rows[0].snippet);
+    }
+
+    #[test]
+    fn test_quoted_pali_phrase_never_highlights_a_lone_word() {
+        let text = "tena kho pana samayena me bhagavā. evaṁ me sutaṁ ekaṁ samayaṁ.";
+        let s = one_doc_searcher("pli", "dn1/pli/test", text);
+
+        let on = SearchFilters { show_all_snippets: true, ..SearchFilters::default() };
+        let (_, rows) = s.search_suttas_with_count(r#""evaṁ me sutaṁ""#, &on, 10, 0).unwrap();
+        assert_eq!(rows.len(), 1, "no row for the lone 'me': {rows:?}");
+        assert_eq!(match_spans(&rows[0].snippet), vec!["evaṁ me sutaṁ".to_string()], "{}", rows[0].snippet);
+
+        let (_, rows) = s.search_suttas_with_count(r#""evaṁ me sutaṁ""#, &SearchFilters::default(), 10, 0).unwrap();
+        assert_eq!(match_spans(&rows[0].snippet), vec!["evaṁ me sutaṁ".to_string()], "{}", rows[0].snippet);
     }
 
     #[test]

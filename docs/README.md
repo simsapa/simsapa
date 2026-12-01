@@ -288,8 +288,9 @@ substantially.
   **fallback** for plain-snippet modes (TitleMatch/UidMatch/non-DPD dict) —
   guarded by `snippet.contains("class='match'")` so it never double-wraps (the
   old Fulltext double pass produced nested `<span class='match'>`). Covers
-  per-mode highlight semantics (Contains = literal only; Fulltext = stemmed ∪
-  literal), the "Show All Snippets" per-occurrence expansion (record-based
+  per-mode highlight semantics (Contains = literal only; Fulltext = whole
+  patterns ∪ literal: a query word cut into several tokens or a quoted phrase
+  is highlighted as one occurrence, never as a lone part), the "Show All Snippets" per-occurrence expansion (record-based
   pagination with post-slice expansion, `is_snippet`, focal-only highlight,
   `fragment_around_offset`), the `snippet_exclude` filter, and the `show_header`
   / `find_query` QML render. Fulltext rules: **filters never score**
