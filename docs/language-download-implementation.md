@@ -51,15 +51,30 @@ property var available_languages: []    // List of "code|Name" strings
    - Deletes the file after reading
 
 3. `import_suttas_lang_to_appdata(extract_temp_dir, appdata_database_url)`
-   - Finds `suttas_lang_*.sqlite3` files in extract directory
-   - Imports suttas to appdata database
+   (`backend/src/asset_helpers.rs`)
+   - Finds `suttas_lang_*.sqlite3` and `suttas_bundle_*.sqlite3` files in the
+     extract directory (`is_sutta_import_db_name()`)
+   - Imports each into the appdata database, then runs one `ANALYZE`
    - Called after extraction, before moving files to assets
 
 4. `import_suttas_from_db(import_db_path, appdata_database_url)`
-   - Connects to language database and appdata database
-   - Reads all suttas from language database
-   - Deletes existing suttas with same uid
-   - Inserts new suttas into appdata
+   - Copies in SQLite, never through memory: `ATTACH ? AS imp` with the plain
+     path bound (made absolute lexically, never `canonicalize()`; not a
+     `file:` URI, which would need `?`, `#`, `%` escaped), then in one
+     transaction `DELETE … WHERE uid IN (SELECT uid FROM imp.suttas)` and
+     `INSERT INTO suttas (<columns, no id>) SELECT … FROM imp.suttas`, then
+     `DETACH`. SQLite refuses `ATTACH` inside a transaction, so the two
+     bracket it. The FTS5 triggers index the rows as they are inserted.
+   - The column list is `SUTTAS_IMPORT_COLUMNS`; keep it in step with the
+     `suttas` table.
+   - Rows whose `sutta_range_*` are NULL (an archive from before the bootstrap
+     filled them) get them from `sutta_range_from_ref()` in a second pass.
+
+5. `clear_replaced_sutta_index_dirs(extract_temp_dir, app_assets_dir)`
+   - Before the move, removes each `index/suttas/<folder>/` the archive brings
+     a new copy of. `move_folder_contents()` merges file by file, so without
+     it a re-download would leave the old Tantivy segments beside the new
+     `meta.json`. `simsapa setup` calls it too.
 
 **Type Definition**: `bridges/assets/qml/com/profoundlabs/simsapa/AssetManager.qml`
 
@@ -71,24 +86,74 @@ property var available_languages: []    // List of "code|Name" strings
 4. User enters language codes or "*" for all
 5. User clicks Download button
 6. Validation checks entered codes against available languages
-7. URLs are generated: `https://github.com/simsapa/simsapa-assets/releases/download/{version}/suttas_lang_{lang}.tar.bz2`
+7. URLs are generated: `https://github.com/simsapa/simsapa-assets/releases/download/{version}/suttas_lang_{lang}.tar.bz2`,
+   followed by `suttas_bundle_{bundle}.tar.bz2` for a language that brings a
+   bundle (see "Language bundles" below)
 8. AssetManager downloads each tar.bz2 file
 9. AssetManager extracts to temp folder
-10. AssetManager detects `suttas_lang_*.sqlite3` files and imports to appdata
-11. AssetManager moves remaining files to app-assets
+10. AssetManager detects `suttas_lang_*` / `suttas_bundle_*` archives and imports their databases to appdata
+11. AssetManager removes the installed copy of each sutta index folder the archive brings, then moves the remaining files to app-assets
 12. Download completes
 
 ## Database Import Details
 
 The import process for language databases:
 
-1. **Detection**: After extracting each archive, check if filename matches `suttas_lang_*.tar.bz2`
+1. **Detection**: After extracting each archive, check if filename matches `suttas_lang_*.tar.bz2` or `suttas_bundle_*.tar.bz2`
 2. **Import**: Call `import_suttas_lang_to_appdata()` before moving files
-3. **Connection**: Establish connections to both language db and appdata db
-4. **Read**: Load all suttas from language database
-5. **Replace**: Delete existing suttas with same uid in appdata
-6. **Insert**: Insert new suttas (without id, let database auto-generate)
-7. **Cleanup**: Remove language database file after successful import
+3. **Replace and insert**: `import_suttas_from_db()`, one transaction over the attached database (above)
+4. **Cleanup**: Remove the database file after successful import
+
+## Language bundles
+
+A bundle linked to a language (the Thai Tipiṭaka, linked to `th`) is one
+selection with that language. Its facts are in `backend/src/sutta_bundles.rs`;
+what the windows show comes from the `bundle` object of the language's entry
+in the compiled `assets/languages.json`, read by
+`language_bundles_from_json()` and served to QML as JSON by
+`AssetManager.get_language_bundles()`. Without that object (an app built with
+an older `languages.json`) no bundle is offered or downloaded.
+
+`LanguageBundleHelper.qml` holds the rule for both windows, and
+`LanguageBundleCheckBox.qml` is the control above the language selector:
+
+- The checkbox is a **binding** on the selector's selection (`th` selected →
+  ticked). A tick only edits the selector's input text
+  (`toggled_input_text()`); after the click the checkbox binds again, since a
+  click assignment breaks the binding.
+- The description line names the bundle's collections by their short labels
+  ("Collections: DN, MN."), from the `collections` of the `bundle` object
+  through `collections_label()`, so it stays one line as collections are
+  added. `simsapa setup` prints the same label.
+- The URLs are built from the language codes alone
+  (`urls_for_languages()`): `th` gives `suttas_lang_th` and
+  `suttas_bundle_thai_tipitaka`. The checkbox is never a second source of
+  URLs. `simsapa setup` builds the same list in `setup_urls()`.
+- `download_languages.txt` pre-fills the input, so an upgrade download ticks
+  the checkbox and fetches the bundle with no extra code.
+- The Sutta Languages window's remove section has a "Remove Thai Tipiṭaka"
+  checkbox with the remove selector's polarity (ticked = to be removed),
+  shown when `AssetManager.get_installed_bundles()` lists the bundle, whether
+  or not `languages.json` describes it. Removal goes through `th`.
+
+`tst_LanguageBundleHelper.qml` tests the rule with the two controls wired as
+the windows wire them.
+
+## Removal
+
+`remove_sutta_languages()` (`backend/src/db/appdata.rs`) deletes a language's
+rows through `delete_sutta_language_rows()`. A language with a bundle
+(`backend/src/sutta_bundles.rs`: `th` brings the Thai Tipiṭaka) also loses the
+bundle's rows under other languages (`removal_other_language_sources()`: the
+Siam Rath `pli/siam`); no other Pāli edition is touched. Every folder of
+`removal_index_folders()` (`th`, `pli.thai_tipitaka`, `th.thai_tipitaka`) is
+appended to `remove_lang_index_dirs.txt`, and `check_remove_lang_index_dirs()`
+removes them at the next start; it accepts only names that pass
+`parse_index_folder_name()`.
+
+`download_languages_to_export()` (`backend/src/app_data.rs`) writes the
+language of every installed bundle to `download_languages.txt`, so the
+download after a database upgrade brings the bundle back.
 
 ## Language Code Format
 

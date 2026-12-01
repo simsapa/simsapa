@@ -227,7 +227,24 @@
   {
     "code": "th",
     "name": "ไทย",
-    "sutta_count": 3239
+    "sutta_count": 3053,
+    "bundle": {
+      "code": "thai_tipitaka",
+      "title": "Thai Tipiṭaka",
+      "archive_bytes": 37100503,
+      "installed_bytes": 157788081,
+      "peak_bytes": 270514097,
+      "counts": {
+        "siam": 186,
+        "royal": 186,
+        "mcu": 179,
+        "mbu": 372
+      },
+      "collections": [
+        "dn",
+        "mn"
+      ]
+    }
   },
   {
     "code": "tr",

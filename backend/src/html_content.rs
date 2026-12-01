@@ -314,6 +314,45 @@ pub fn timeline_html_page(content: &str, window_id: &str, body_class: Option<Str
 }
 
 pub fn blank_html_page(body_class: Option<String>) -> String {
+    chrome_free_html_page("", body_class)
+}
+
+/// The message shown while a Siam Rath Pāli page is being romanized and laid
+/// out: on the placeholder page a sutta view shows before a page opens
+/// romanized (`romanizing_html_page()`), at the top of the romanized page
+/// until it has been painted (`romanizing_notice_html()`), and during an
+/// in-page re-render (`ROMANIZING_MESSAGE` in `src-ts/content_reload.ts`; keep
+/// the two equal). See docs/thai-tipitaka-bundle.md §6.3.
+pub const ROMANIZING_MESSAGE: &str = "Converting Thai script Pāli to Roman script...";
+
+/// The romanizing message box, visible (`show`), at the top of a romanized
+/// page. The page's script hides it once the page has been laid out and
+/// painted (`init_progress_notice()` in `src-ts/content_reload.ts`, which
+/// looks for `#sspProgressNotice`).
+pub fn romanizing_notice_html() -> String {
+    format!("<div id='sspProgressNotice' class='ssp-progress-notice show' role='status'>{}</div>", ROMANIZING_MESSAGE)
+}
+
+/// A page with only the romanizing message, which a sutta view loads with
+/// `loadHtml()` before it opens a page that will be romanized, so the reader
+/// sees that something is happening while the page is rendered. The romanized
+/// page shows the same box from its first paint, so the two join up.
+///
+/// Its box has another id than the page's (`sspProgressPlaceholder`): every
+/// page loads the script bundle, and `init_progress_notice()` would hide a
+/// `#sspProgressNotice` here as soon as it was painted, leaving a blank page
+/// while the real page is still on its way.
+pub fn romanizing_html_page(body_class: Option<String>) -> String {
+    let content = format!(
+        "<div id='sspProgressPlaceholder' class='ssp-progress-notice show' role='status'>{}</div>",
+        ROMANIZING_MESSAGE,
+    );
+    chrome_free_html_page(&content, body_class)
+}
+
+/// A page without the reader chrome (menu, find bar, modals): the blank page
+/// and the romanizing placeholder.
+fn chrome_free_html_page(content: &str, body_class: Option<String>) -> String {
     let mut tt = TinyTemplate::new();
     tt.set_default_formatter(&tinytemplate::format_unescaped);
     tt.add_template("page_html", PAGE_HTML).expect("Template error in page.html!");
@@ -326,6 +365,7 @@ pub fn blank_html_page(body_class: Option<String>) -> String {
         footnote_modal_html: "".to_string(),
         icons_html: "".to_string(),
         body_class: body_class.unwrap_or_default(),
+        content: content.to_string(),
         ..Default::default()
     };
 

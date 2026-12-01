@@ -315,6 +315,7 @@ fn search_params(case: &QueryCase) -> SearchParams {
         uid_prefix: None,
         uid_suffix: None,
         include_ms_mula: !case.exclude_ms,
+        include_siam_mula: true,
         // Both editions, so that before and after search the same records.
         pali_edition: PaliEditionPreference::Both,
         include_comm_bold_definitions: case.bold,

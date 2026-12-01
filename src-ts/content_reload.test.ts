@@ -24,7 +24,8 @@ describe("build_content_block_url", () => {
       + "&layout=sidebyside"
       + "&columns=mn1%2Fen%2Fsujato|mn1%2Fpli%2Fms"
       + "&show_references=false"
-      + "&repeat_pali=off",
+      + "&repeat_pali=off"
+      + "&romanize_thai_pali=false",
     );
   });
 
@@ -32,6 +33,11 @@ describe("build_content_block_url", () => {
     const url = cr.build_content_block_url("mn1/en/sujato", "linebyline", [], true);
     expect(url).toContain("&show_references=true");
     expect(url).toContain("&columns=&");
+  });
+
+  test("includes romanize_thai_pali=true", () => {
+    const url = cr.build_content_block_url("mn1/pli/siam", "solo", [], false, "off", true);
+    expect(url).toContain("&romanize_thai_pali=true");
   });
 
   test("includes the repeat_pali parameter", () => {
@@ -119,6 +125,111 @@ describe("fetch_content_block", () => {
     expect((globalThis as any).SUTTA_DISPLAY.layout).toBe("sidebyside");
   });
 
+  describe("the romanizing message", () => {
+    let frames: FrameRequestCallback[];
+
+    beforeEach(() => {
+      // Animation frames run only when the test says so: the message must not
+      // go before the frame after the swap.
+      frames = [];
+      (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+        frames.push(cb);
+        return frames.length;
+      };
+      (globalThis as any).SUTTA_UID = "mn1/pli/siam";
+      (globalThis as any).SUTTA_DISPLAY.romanize_thai_pali = false;
+    });
+
+    afterEach(() => {
+      document.getElementById("sspProgressNotice")?.remove();
+    });
+
+    function run_frames(): void {
+      const pending = frames;
+      frames = [];
+      pending.forEach((cb) => cb(0));
+    }
+
+    function notice_shown(): boolean {
+      const notice = document.getElementById("sspProgressNotice");
+      return !!notice && notice.classList.contains("show");
+    }
+
+    test("shows while romanizing, and goes two frames after the swap", async () => {
+      let resolve_fetch: (r: any) => void = () => {};
+      fetch_mock.mockImplementation((url: any) => {
+        if (String(url).includes("/logger")) {
+          return Promise.resolve({ ok: true, status: 200, text: async () => "" });
+        }
+        return new Promise((resolve) => { resolve_fetch = resolve; });
+      });
+
+      const done = cr.fetch_content_block("solo", ["mn1/pli/siam"], false, "off", true);
+      expect(notice_shown()).toBe(true);
+      expect(document.getElementById("sspProgressNotice")!.textContent)
+        .toBe("Converting Thai script Pāli to Roman script...");
+
+      resolve_fetch({ ok: true, status: 200, text: async () => "<div>romanized</div>", headers: columns_header([]) });
+      expect(await done).toBe(true);
+      expect(document.getElementById("ssp_content")!.innerHTML).toContain("romanized");
+      // Swapped, not yet painted: still shown.
+      expect(notice_shown()).toBe(true);
+      run_frames();
+      expect(notice_shown()).toBe(true);
+      run_frames();
+      expect(notice_shown()).toBe(false);
+    });
+
+    test("not shown when turning romanizing off, or on a page without Siam Rath Pāli", async () => {
+      (globalThis as any).SUTTA_DISPLAY.romanize_thai_pali = true;
+      await cr.fetch_content_block("solo", ["mn1/pli/siam"], false, "off", false);
+      expect(document.getElementById("sspProgressNotice")).toBeNull();
+
+      (globalThis as any).SUTTA_DISPLAY.romanize_thai_pali = false;
+      (globalThis as any).SUTTA_UID = "mn1/pli/ms";
+      await cr.fetch_content_block("solo", ["mn1/pli/ms"], false, "off", true);
+      expect(document.getElementById("sspProgressNotice")).toBeNull();
+    });
+
+    test("shows when a Siam Rath column comes in while Romanize is on", () => {
+      const sd = (globalThis as any).SUTTA_DISPLAY;
+      (globalThis as any).SUTTA_UID = "mn1/th/royal";
+      sd.romanize_thai_pali = true;
+      sd.layout = "solo";
+      sd.columns = [{ uid: "mn1/th/royal" }, { uid: "mn1/pli/siam" }];
+      // Solo → Columns brings the Siam Rath column in.
+      expect(cr.starts_romanizing("sidebyside", ["mn1/th/royal", "mn1/pli/siam"], true)).toBe(true);
+
+      // Already shown romanized: a layout change does not romanize anything new.
+      sd.layout = "sidebyside";
+      expect(cr.starts_romanizing("linebyline", ["mn1/th/royal", "mn1/pli/siam"], true)).toBe(false);
+
+      // The column bar adds the Siam Rath column.
+      sd.columns = [{ uid: "mn1/th/royal" }];
+      expect(cr.starts_romanizing("sidebyside", ["mn1/th/royal", "mn1/pli/siam"], true)).toBe(true);
+    });
+
+    test("goes after a failed fetch, which keeps the content", async () => {
+      set_content_response({ ok: false, status: 500, text: async () => "" });
+      const ok = await cr.fetch_content_block("solo", ["mn1/pli/siam"], false, "off", true);
+      expect(ok).toBe(false);
+      run_frames();
+      run_frames();
+      expect(notice_shown()).toBe(false);
+    });
+
+    test("a server-rendered message goes after the page has loaded and painted", () => {
+      document.body.insertAdjacentHTML("beforeend",
+        "<div id='sspProgressNotice' class='ssp-progress-notice show'>…</div>");
+      cr.init_progress_notice();
+      // jsdom's readyState is "complete" here.
+      expect(notice_shown()).toBe(true);
+      run_frames();
+      run_frames();
+      expect(notice_shown()).toBe(false);
+    });
+  });
+
   test("keeps current content on a non-200 response", async () => {
     set_content_response({ ok: false, status: 404, text: async () => "not found" });
     const ok = await cr.fetch_content_block("sidebyside", ["bad/uid"], false);
@@ -175,6 +286,20 @@ describe("fetch_content_block", () => {
     expect(url).toContain("show_references=false");
     // The post-swap write-back records the new effective value.
     expect((globalThis as any).SUTTA_DISPLAY.show_references).toBe(false);
+  });
+
+  test("refetch_with_params sends romanize_thai_pali, from the argument or the page state", async () => {
+    (globalThis as any).SUTTA_DISPLAY.romanize_thai_pali = true;
+    await cr.refetch_with_params("linebyline", "off");
+    let url = String(fetch_mock.mock.calls.filter((c) =>
+      String(c[0]).includes("sutta_content_block")).pop()![0]);
+    expect(url).toContain("romanize_thai_pali=true");
+
+    await cr.refetch_with_params("linebyline", "off", false, false);
+    url = String(fetch_mock.mock.calls.filter((c) =>
+      String(c[0]).includes("sutta_content_block")).pop()![0]);
+    expect(url).toContain("romanize_thai_pali=false");
+    expect((globalThis as any).SUTTA_DISPLAY.romanize_thai_pali).toBe(false);
   });
 
   test("adopts the server-resolved columns from the X-SSP-Columns header", async () => {
@@ -245,6 +370,24 @@ describe("fetch_content_block", () => {
     // Named by its pre-swap label, not the uid.
     expect(notice.textContent).toContain("horner");
     expect(notice.textContent).toContain("Columns layout");
+  });
+
+  test("a dropped Pāli column is named by its edition", async () => {
+    (globalThis as any).SUTTA_DISPLAY.columns = [
+      { uid: "mn1/pli/ms", label: "Pāli", author: "pali", is_pali: true },
+      { uid: "mn1/en/sujato", label: "sujato", author: "sujato", is_pali: false },
+      { uid: "mn1/pli/siam", label: "Pāli", author: "pali", is_pali: true },
+    ];
+    await cr.fetch_content_block("linebyline", ["mn1/pli/ms", "mn1/en/sujato", "mn1/pli/siam"], false);
+    expect(document.getElementById("sspDropNotice")!.textContent).toContain("Pāli (siam)");
+  });
+
+  test("switching to Lines on a text without segments says it is shown in columns", async () => {
+    const sd = (globalThis as any).SUTTA_DISPLAY;
+    sd.layout = "sidebyside";
+    sd.opened_segmented = false;
+    await cr.fetch_content_block("linebyline", ["mn1/en/sujato", "mn1/pli/ms"], false);
+    expect(document.getElementById("sspDropNotice")!.textContent).toBe(cr.LINES_AS_BLOCKS_NOTICE);
   });
 });
 

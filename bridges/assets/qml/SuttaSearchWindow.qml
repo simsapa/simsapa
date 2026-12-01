@@ -123,6 +123,9 @@ ApplicationWindow {
     // Collapsible advanced sub-sections
     property bool is_filters_collapsed: false
     property bool is_ms_cst_sources_collapsed: true
+    // Read once per window: the Thai Tipiṭaka bundle is installed or removed
+    // with an app restart.
+    readonly property bool has_siam_records: SuttaBridge.has_siam_records()
     property bool is_dictionaries_collapsed: false
 
     property string last_query_text: ""
@@ -920,6 +923,7 @@ ApplicationWindow {
             uid_prefix: uid_prefix.length > 0 ? uid_prefix : null,
             uid_suffix: uid_suffix.length > 0 ? uid_suffix : null,
             include_ms_mula: SuttaBridge.get_include_ms_mula_in_search_results(),
+            include_siam_mula: SuttaBridge.get_include_siam_mula_in_search_results(),
             include_comm_bold_definitions: include_comm_bold_definitions,
             dict_source_uids: dict_source_uids,
             show_all_snippets: root.show_all_snippets,
@@ -1498,6 +1502,8 @@ ${query_text}`;
                     let find_q = (tab_data.find_query && tab_data.find_query.length > 0)
                         ? tab_data.find_query
                         : root.last_query_text;
+                    // A Thai-script query on a Siam Rath page shown romanized.
+                    find_q = SuttaBridge.find_query_for_sutta(tab_data.item_uid, find_q);
                     if (already_open_uid.length > 0 && already_open_uid === tab_data.item_uid) {
                         // Same sutta already displayed — no page reload, so run
                         // the find now to jump to this snippet's text.
@@ -2943,8 +2949,8 @@ ${query_text}`;
             // → handle_query with old text and wrong UI params. That async search
             // can complete after ours and overwrite the results with MS Mūla records.
             //
-            // Build params from scratch: pli language, CST Commentary enabled,
-            // MS Mūla and CST Mūla disabled.
+            // Build params from scratch: pli language, commentaries enabled,
+            // MS, CST and Siam Rath Mūla disabled.
             let params = {
                 mode: "Contains Match",
                 page_len: 10,
@@ -2960,6 +2966,7 @@ ${query_text}`;
                 uid_prefix: null,
                 uid_suffix: null,
                 include_ms_mula: false,
+                include_siam_mula: false,
                 include_comm_bold_definitions: false,
             };
 
@@ -3488,6 +3495,34 @@ ${query_text}`;
 
             RowLayout {
                 spacing: 2
+                visible: search_bar_input.search_area === "Suttas" && root.has_siam_records
+
+                CheckBox {
+                    id: include_siam_mula_checkbox
+                    text: "Siam Rath Mūla in Search"
+                    font.pointSize: root.is_mobile ? 12 : 10
+                    checked: SuttaBridge.get_include_siam_mula_in_search_results()
+                    onCheckedChanged: {
+                        SuttaBridge.set_include_siam_mula_in_search_results(checked);
+                        root.advanced_options_changed();
+                    }
+                }
+
+                Button {
+                    icon.source: "icons/32x32/fa_circle-info-solid.png"
+                    flat: true
+                    implicitWidth: root.icon_size
+                    implicitHeight: root.icon_size
+                    onClicked: {
+                        info_dialog.title = "Siam Rath Mūla in Search";
+                        info_dialog.message = "Include the Siam Rath Mūla Pāli texts, in Thai script, from the Thai Tipiṭaka in the search results. A query in Thai script finds them; a query in Roman script finds the MS and CST texts. The \"Text in both editions\" option does not apply to them.";
+                        info_dialog.open();
+                    }
+                }
+            }
+
+            RowLayout {
+                spacing: 2
                 visible: search_bar_input.search_area === "Suttas"
 
                 Label {
@@ -3531,7 +3566,7 @@ ${query_text}`;
 
                 CheckBox {
                     id: include_cst_commentary_checkbox
-                    text: "CST Commentaries in Search"
+                    text: "Commentaries in Search"
                     font.pointSize: root.is_mobile ? 12 : 10
                     checked: SuttaBridge.get_include_cst_commentary_in_search_results()
                     onCheckedChanged: {
@@ -3546,8 +3581,8 @@ ${query_text}`;
                     implicitWidth: root.icon_size
                     implicitHeight: root.icon_size
                     onClicked: {
-                        info_dialog.title = "CST Commentaries in Search";
-                        info_dialog.message = "Include the commentary (Aṭṭhakathā: .att, Ṭīkā: .tik) records in sutta search results.";
+                        info_dialog.title = "Commentaries in Search";
+                        info_dialog.message = "Include the commentary (Aṭṭhakathā: .att, Ṭīkā: .tik) records in sutta search results, from every source: the CST Pāli commentaries and the translated ones.";
                         info_dialog.open();
                     }
                 }
@@ -3559,7 +3594,7 @@ ${query_text}`;
 
                 CheckBox {
                     id: include_cst_commentary_in_translations_checkbox
-                    text: "CST Commentary in Translations"
+                    text: "Commentaries in Translations"
                     font.pointSize: root.is_mobile ? 12 : 10
                     checked: SuttaBridge.get_include_cst_commentary_in_translations()
                     onCheckedChanged: {
@@ -3573,8 +3608,8 @@ ${query_text}`;
                     implicitWidth: root.icon_size
                     implicitHeight: root.icon_size
                     onClicked: {
-                        info_dialog.title = "CST Commentary in Translations";
-                        info_dialog.message = "When loading the translations for the current sutta, include the commentaries (Aṭṭhakathā: .att, Ṭīkā: .tik).";
+                        info_dialog.title = "Commentaries in Translations";
+                        info_dialog.message = "When loading the translations for the current sutta, include the commentaries (Aṭṭhakathā: .att, Ṭīkā: .tik) from every source: the CST Pāli commentaries and the translated ones.";
                         info_dialog.open();
                     }
                 }

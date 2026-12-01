@@ -116,6 +116,7 @@ fn render(opened_uid: &str, columns: &[&str], layout: SuttaLayout) -> String {
         columns: columns.iter().map(|s| s.to_string()).collect(),
         repeat_pali: RepeatPali::Off,
         show_references: false,
+        romanize_thai_pali: false,
     };
     app_data.render_sutta_content_block(&sutta, &options).expect("render")
 }

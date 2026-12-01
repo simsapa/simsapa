@@ -129,21 +129,36 @@ export function ensure_current_columns_present(): void {
 }
 
 /**
- * The "+" button's suggestion: the Pāli text if not shown, else the first
- * unshown translation in list order. Only options the dropdowns would allow
- * are suggested (option_disabled_reason is the shared rule): in the Lines
- * layout texts that cannot be aligned are skipped — the server would silently
- * drop them (PRD FR 8). Null when nothing selectable remains (the button is
- * disabled then, FR 23).
+ * The "+" button's suggestion: a Pāli text when no Pāli is shown, else the
+ * first unshown translation in list order, else another Pāli edition. Only
+ * options the dropdowns would allow are suggested (option_disabled_reason is
+ * the shared rule): in the Lines layout texts that cannot be aligned are
+ * skipped — the server would silently drop them (PRD FR 8). Null when nothing
+ * selectable remains (the button is disabled then, FR 23).
  */
 export function next_unshown(opts: TranslationOption[], shown_uids: string[], layout: string): TranslationOption | null {
   const selectable = (opt: TranslationOption) =>
     option_disabled_reason(opt, layout, shown_uids, "") === null;
+  const pali_is_shown = shown_uids.some((uid) => uid.split("/")[1] === "pli");
   const pali = opts.find((opt) => opt.is_pali && selectable(opt));
-  if (pali) {
+  if (pali && !pali_is_shown) {
     return pali;
   }
-  return opts.find((opt) => !opt.is_pali && selectable(opt)) || null;
+  return opts.find((opt) => !opt.is_pali && selectable(opt)) || pali || null;
+}
+
+/**
+ * The layout whose rules the bar applies. An opened text without segments
+ * (`SUTTA_DISPLAY.opened_segmented == false`, e.g. the Thai Tipiṭaka records)
+ * is shown in block columns in the Lines layout too, so the bar treats Lines
+ * as Columns there.
+ */
+export function bar_layout(sd: any): string {
+  const layout = (sd && sd.layout) || "linebyline";
+  if (layout === "linebyline" && sd && sd.opened_segmented === false) {
+    return "sidebyside";
+  }
+  return layout;
 }
 
 export const LINES_DISABLED_TITLE = "Cannot be shown line by line with this text — available in the Columns layout";
@@ -186,6 +201,7 @@ async function apply_columns(new_columns: ds.SuttaDisplayColumn[]): Promise<void
     new_columns.map((col) => col.uid),
     !!sd.show_references,
     sd.repeat_pali || "off",
+    !!sd.romanize_thai_pali,
   );
   if (!ok) {
     sd.columns = previous;
@@ -294,7 +310,7 @@ export function render_bar(): void {
 
   // In Solo layout the render shows only the opened sutta; the column state
   // is retained for switching back, but the bar is hidden.
-  const layout = sd.layout || "linebyline";
+  const layout = bar_layout(sd);
   bar.classList.toggle("show", layout !== "solo");
 
   ensure_current_columns_present();
@@ -370,8 +386,7 @@ export async function init_column_bar(): Promise<void> {
   add.addEventListener("click", () => {
     const columns = base_columns();
     const sd = sutta_display();
-    const layout = (sd && sd.layout) || "linebyline";
-    const suggestion = next_unshown(options, columns.map((col) => col.uid), layout);
+    const suggestion = next_unshown(options, columns.map((col) => col.uid), bar_layout(sd));
     if (!suggestion) {
       return;
     }

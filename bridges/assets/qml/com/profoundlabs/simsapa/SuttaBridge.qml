@@ -139,6 +139,18 @@ Item {
         return html;
     }
 
+    function sutta_page_will_romanize(uid: string): bool {
+        return false;
+    }
+
+    function find_query_for_sutta(uid: string, query: string): string {
+        return query;
+    }
+
+    function get_romanizing_html(): string {
+        return "<!doctype><html><body><p>Converting Thai script Pāli to Roman script...</p></body></html>";
+    }
+
     function get_word_html(window_id: string, uid: string): string {
         var html = "<!doctype><html><body><h1>%1</h1></body></html>".arg(uid);
         return html;
@@ -941,6 +953,18 @@ Item {
 
     function set_include_ms_mula_in_search_results(enabled: bool) {
         console.log("set_include_ms_mula_in_search_results():", enabled);
+    }
+
+    function get_include_siam_mula_in_search_results(): bool {
+        return true;
+    }
+
+    function set_include_siam_mula_in_search_results(enabled: bool) {
+        console.log("set_include_siam_mula_in_search_results():", enabled);
+    }
+
+    function has_siam_records(): bool {
+        return false;
     }
 
     function get_include_comm_bold_definitions_in_search_results(): bool {

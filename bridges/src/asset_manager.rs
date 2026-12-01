@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Whether import-me/user_dictionaries.sqlite3 existed before the last
 /// `export_user_data_for_removal()` started. See `discard_user_data_export()`.
 static DICT_SNAPSHOT_PREDATES_EXPORT: AtomicBool = AtomicBool::new(false);
-use simsapa_backend::asset_helpers::import_suttas_lang_to_appdata;
+use simsapa_backend::asset_helpers::{clear_replaced_sutta_index_dirs, import_suttas_lang_to_appdata};
 use simsapa_backend::logger::{info, error};
 use simsapa_backend::app_settings::LANGUAGES_JSON;
 
@@ -59,6 +59,17 @@ pub mod qobject {
 
         #[qinvokable]
         fn get_available_languages(self: Pin<&mut AssetManager>) -> QStringList;
+
+        /// The bundles described in the compiled `languages.json`, as a JSON
+        /// array of `{language, code, title, archive_bytes, installed_bytes, peak_bytes,
+        /// collections, collections_label}`. Read by LanguageBundleHelper.
+        #[qinvokable]
+        fn get_language_bundles(self: Pin<&mut AssetManager>) -> QString;
+
+        /// The codes of the bundles with records in the database. Needs the
+        /// app data, so not for the first-run download window.
+        #[qinvokable]
+        fn get_installed_bundles(self: Pin<&mut AssetManager>) -> QStringList;
 
         #[qinvokable]
         fn get_init_languages(self: Pin<&mut AssetManager>) -> QString;
@@ -301,6 +312,25 @@ impl qobject::AssetManager {
         }
 
         langs
+    }
+
+    fn get_language_bundles(self: Pin<&mut Self>) -> QString {
+        let bundles = simsapa_backend::sutta_bundles::language_bundles_from_json(LANGUAGES_JSON);
+        match serde_json::to_string(&bundles) {
+            Ok(json) => QString::from(&json),
+            Err(e) => {
+                error(&format!("get_language_bundles(): {}", e));
+                QString::from("[]")
+            }
+        }
+    }
+
+    fn get_installed_bundles(self: Pin<&mut Self>) -> QStringList {
+        let mut res = QStringList::default();
+        for code in simsapa_backend::get_app_data().dbm.installed_bundles() {
+            res.append(QString::from(&code));
+        }
+        res
     }
 
     /// Read download_languages.txt if it exists in app_assets_dir
@@ -643,8 +673,12 @@ impl qobject::AssetManager {
                     }
                 };
 
-                // Import language databases before moving files
-                if extraction_success && download_file_name.starts_with("suttas_lang_") && download_file_name.ends_with(".tar.bz2") {
+                // Import language and bundle databases before moving files
+                let is_sutta_archive = (download_file_name.starts_with("suttas_lang_")
+                    || download_file_name.starts_with("suttas_bundle_"))
+                    && download_file_name.ends_with(".tar.bz2");
+                let mut import_failed = false;
+                if extraction_success && is_sutta_archive {
                     let import_msg = QString::from(format!("Importing {}", &download_file_name));
                     crate::queue_or_log(&qt_thread, "asset_manager::download_urls_and_extract", move |mut qo| {
                         qo.as_mut().download_show_msg(import_msg);
@@ -666,6 +700,7 @@ impl qobject::AssetManager {
                             });
                         }
                         Err(e) => {
+                            import_failed = true;
                             error(&format!("Failed to import {}: {}", &download_file_name, e));
                             let error_msg = QString::from(format!("Import failed for {}: {}", &download_file_name, e));
                             crate::queue_or_log(&qt_thread, "asset_manager::download_urls_and_extract", move |mut qo| {
@@ -675,8 +710,15 @@ impl qobject::AssetManager {
                     }
                 }
 
-                // Move extracted contents to assets only if extraction was successful
-                if extraction_success {
+                // Move extracted contents to assets only if extraction was
+                // successful. A sutta archive whose database did not import
+                // is not moved: its index folder would describe records that
+                // are not in appdata, and the database would be left in
+                // app-assets/. The next archive starts with a fresh extract
+                // folder.
+                if extraction_success && !import_failed {
+                    // A sutta index folder is replaced whole, not merged.
+                    clear_replaced_sutta_index_dirs(&extract_temp_folder, &app_assets_folder);
                     match move_folder_contents(&extract_temp_folder, &app_assets_folder) {
                         Ok(_) => {}
                         Err(e) => {

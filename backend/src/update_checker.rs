@@ -763,13 +763,35 @@ pub fn compatible_assets_release() -> Option<ReleaseEntry> {
     let fallback_info = get_fallback_releases_info()?;
     match get_latest_app_compatible_assets_release(&fallback_info, &app_version) {
         Some(release) => {
-            info(&format!(
-                "compatible_assets_release(): no compatible assets release in the live releases info, using embedded fallback: {}",
-                release.version_tag
-            ));
+            // One download asks for the repo and the version tag separately,
+            // so log the fallback once per tag, not on every call.
+            if fallback_first_use(&release.version_tag) {
+                info(&format!(
+                    "compatible_assets_release(): no compatible assets release in the live releases info, using embedded fallback: {}",
+                    release.version_tag
+                ));
+            }
             Some(release.clone())
         }
         None => None,
+    }
+}
+
+/// Whether this is the first time in the process that `version_tag` is taken
+/// from the embedded fallback.
+fn fallback_first_use(version_tag: &str) -> bool {
+    use std::sync::Mutex;
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    match LOGGED.lock() {
+        Ok(mut logged) => {
+            if logged.iter().any(|t| t == version_tag) {
+                false
+            } else {
+                logged.push(version_tag.to_string());
+                true
+            }
+        }
+        Err(_) => true,
     }
 }
 
@@ -944,6 +966,18 @@ mod tests {
         let app = Version::new(0, 2, 0, None);
         let db = Version::new(0, 1, 0, None);
         assert!(!is_app_version_compatible_with_db_version(&app, &db));
+    }
+
+    /// A release entry written by a bootstrap with sutta bundles carries
+    /// `suttas_bundles`; the parser ignores the key.
+    #[test]
+    fn test_release_entry_with_suttas_bundles() {
+        let json = r#"{"version_tag": "v1.4.0", "github_repo": "simsapa/simsapa-assets",
+            "suttas_lang": ["de", "th"], "suttas_bundles": ["thai_tipitaka"],
+            "date": "2026-11-25T10:00:00", "title": "Updates", "description": ""}"#;
+        let entry: ReleaseEntry = serde_json::from_str(json).unwrap();
+        assert_eq!(entry.suttas_lang, ["de", "th"]);
+        assert_eq!(entry.version_tag, "v1.4.0");
     }
 
     // Tests for HTTP client functions

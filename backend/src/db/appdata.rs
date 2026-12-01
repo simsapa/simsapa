@@ -1721,7 +1721,16 @@ pub fn sort_suttas(res: Vec<Sutta>) -> Vec<Sutta> {
         (start.is_none(), start)
     };
     results.sort_by_cached_key(|s| (range_start(s), s.uid.clone()));
-    pli_others.sort_by_cached_key(|s| (sorts_as_commentary(&s.uid), numbered_first(s), s.uid.clone()));
+    // The Siam Rath edition (`/pli/siam`, Thai script) follows the CST records
+    // of its kind.
+    pli_others.sort_by_cached_key(|s| {
+        (
+            sorts_as_commentary(&s.uid),
+            crate::thai_pali::is_thai_script_pali_uid(&s.uid),
+            numbered_first(s),
+            s.uid.clone(),
+        )
+    });
     // Sort non-pli by language, with the AI English after the human translations
     // and its commentaries after its mūla records, then by sutta number and uid.
     remaining.sort_by_cached_key(|s| {
@@ -1753,6 +1762,54 @@ pub fn sort_translations(res: Vec<Sutta>) -> Vec<Sutta> {
     sorted
 }
 
+/// Delete the `suttas` rows that removing `lang_code` removes: every row of
+/// the language, and the rows of its bundle under other languages
+/// (`removal_other_language_sources()`). Never touches another source of those
+/// languages (`/pli/ms`, `/pli/cst`), nor `pali_edition_twins`, which holds no
+/// bundle rows. Returns the number of rows deleted.
+pub fn delete_sutta_language_rows(db_conn: &mut SqliteConnection, lang_code: &str) -> QueryResult<usize> {
+    use crate::db::appdata_schema::suttas;
+
+    let mut deleted = diesel::delete(suttas::table.filter(suttas::language.eq(lang_code)))
+        .execute(db_conn)?;
+    for (lang, source) in crate::sutta_bundles::removal_other_language_sources(lang_code) {
+        deleted += diesel::delete(
+            suttas::table
+                .filter(suttas::language.eq(lang))
+                .filter(suttas::source_uid.eq(source)),
+        )
+        .execute(db_conn)?;
+    }
+    Ok(deleted)
+}
+
+/// The codes of the bundles with any record in the database, in
+/// `SUTTA_BUNDLES` order.
+pub fn installed_bundle_codes(db_conn: &mut SqliteConnection) -> QueryResult<Vec<String>> {
+    use crate::db::appdata_schema::suttas;
+
+    let mut out = Vec::new();
+    for bundle in crate::sutta_bundles::SUTTA_BUNDLES {
+        let mut found = false;
+        for &(lang, source) in bundle.sources {
+            let hit = diesel::select(diesel::dsl::exists(
+                suttas::table
+                    .filter(suttas::language.eq(lang))
+                    .filter(suttas::source_uid.eq(source)),
+            ))
+            .get_result::<bool>(db_conn)?;
+            if hit {
+                found = true;
+                break;
+            }
+        }
+        if found {
+            out.push(bundle.code.to_string());
+        }
+    }
+    Ok(out)
+}
+
 impl AppdataDbHandle {
     /// Remove suttas and related data for specific language codes
     /// Returns true if deletion was successful
@@ -1761,8 +1818,6 @@ impl AppdataDbHandle {
     where
         F: FnMut(usize, usize, &str),
     {
-        use crate::db::appdata_schema;
-
         if language_codes.is_empty() {
             return Ok(true);
         }
@@ -1787,12 +1842,11 @@ impl AppdataDbHandle {
                 // 1. Foreign keys have ON DELETE CASCADE in the schema
                 // 2. Foreign keys are enabled via PRAGMA foreign_keys = ON (see ConnectionCustomizer)
                 // 3. Diesel's delete() executes standard SQL DELETE which respects CASCADE
-                let suttas_deleted = diesel::delete(
-                    appdata_schema::suttas::table
-                        .filter(appdata_schema::suttas::language.eq(lang_code))
-                ).execute(db_conn)?;
+                // A language with a bundle also removes the bundle's records
+                // of other languages (the Siam Rath `pli/siam` with `th`).
+                let suttas_deleted = delete_sutta_language_rows(db_conn, lang_code)?;
 
-                info(&format!("Deleted {} suttas for language {} (child records deleted via CASCADE)", suttas_deleted, lang_code));
+                info(&format!("Deleted {} suttas for language {} and its bundle (child records deleted via CASCADE)", suttas_deleted, lang_code));
 
                 Ok(suttas_deleted > 0)
             });
@@ -1811,11 +1865,13 @@ impl AppdataDbHandle {
                     // which Windows may not release yet. Without the cleanup
                     // the searcher would keep returning results for suttas
                     // that no longer exist in the database.
-                    if let Err(e) = crate::append_remove_lang_index_marker(lang_code) {
-                        error(&format!(
-                            "Failed to record language {} for index cleanup: {}",
-                            lang_code, e
-                        ));
+                    for folder in crate::sutta_bundles::removal_index_folders(lang_code) {
+                        if let Err(e) = crate::append_remove_lang_index_marker(&folder) {
+                            error(&format!(
+                                "Failed to record index folder {} for cleanup: {}",
+                                folder, e
+                            ));
+                        }
                     }
                 },
                 Err(e) => {
@@ -1831,6 +1887,12 @@ impl AppdataDbHandle {
         // search-bar language filter dropdown reflects the removal on the
         // next area switch.
         if any_deleted {
+            // Ask the next start to compact the database: the deleted rows'
+            // pages stay in the file until a VACUUM.
+            if let Err(e) = crate::write_vacuum_appdata_marker() {
+                error(&format!("Failed to record the appdata compaction for the next start: {}", e));
+            }
+
             std::thread::spawn(|| {
                 if let Some(app_data) = crate::try_get_app_data() {
                     app_data.refresh_language_caches();
@@ -1839,6 +1901,39 @@ impl AppdataDbHandle {
         }
 
         Ok(any_deleted)
+    }
+
+    /// The codes of the installed sutta bundles (any record of a bundle
+    /// source). An error is logged and reads as none installed.
+    pub fn installed_bundles(&self) -> Vec<String> {
+        match self.do_read(installed_bundle_codes) {
+            Ok(codes) => codes,
+            Err(e) => {
+                error(&format!("installed_bundles(): {}", e));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether any Siam Rath Pāli record (`pli`, source `siam`) is installed.
+    /// An error is logged and reads as none.
+    pub fn has_siam_records(&self) -> bool {
+        use crate::db::appdata_schema::suttas;
+        let res = self.do_read(|db_conn| {
+            diesel::select(diesel::dsl::exists(
+                suttas::table
+                    .filter(suttas::language.eq("pli"))
+                    .filter(suttas::source_uid.eq("siam")),
+            ))
+            .get_result::<bool>(db_conn)
+        });
+        match res {
+            Ok(found) => found,
+            Err(e) => {
+                error(&format!("has_siam_records(): {}", e));
+                false
+            }
+        }
     }
 
     /// Get sutta languages with their counts in format "code|Name|Count"

@@ -1,18 +1,25 @@
-//! Custom Tantivy tokenizer filters for Pāli text.
+//! Custom Tantivy tokenizer filters and the analyzers of the indexes.
 //!
-//! Provides two filters and a registration function:
 //! - `NiggahitaNormalizer`: normalizes ṃ→ṁ, strips √
-//! - `PaliStemmerFilter`: applies the Snowball Pāli stemmer
-//! - `register_tokenizers()`: registers `pali_stem` and `simple_fold` analyzers
+//! - `StemmerFilter`: applies a Snowball stemmer
+//! - `register_tokenizers()`: registers every analyzer an index may name
+//! - `analyzer_set_for_target()`: the analyzers a sutta index folder is built with
+//!
+//! **Never change the analyzer behind a registered name.** An index records the
+//! names in its schema, and a query is tokenized with whatever is registered
+//! under them today. A changed analyzer gets a new name, and the old one stays
+//! registered for the indexes built with it. See docs/thai-tipitaka-bundle.md §8.
 
 use std::mem;
 
 use tantivy::tokenizer::{
-    AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer, Token,
-    TokenFilter, TokenStream, Tokenizer,
+    AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, StopWordFilter, TextAnalyzer,
+    Token, TokenFilter, TokenStream, Tokenizer,
 };
 
 use crate::snowball::{self, Algorithm, Stemmer};
+
+use super::thai_segmenter::ThaiSeg1Tokenizer;
 
 // ---------------------------------------------------------------------------
 // NiggahitaNormalizer
@@ -174,16 +181,120 @@ impl<T: TokenStream> TokenStream for StemmerStream<'_, T> {
 }
 
 // ---------------------------------------------------------------------------
+// Analyzer sets
+// ---------------------------------------------------------------------------
+
+/// The analyzers of a sutta index's three text fields: `content`,
+/// `content_exact` and `title`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalyzerSet {
+    pub stem: String,
+    pub normalize: String,
+    pub fold: String,
+}
+
+/// The Thai analyzers: the `nlpo3` newmm segmenter with the `th_seg1` word
+/// lists, no stemmer. Used for every Thai sutta folder.
+pub const TH_SEG1_STEM: &str = "th_seg1_stem";
+pub const TH_SEG1_NORMALIZE: &str = "th_seg1_normalize";
+pub const TH_SEG1_FOLD: &str = "th_seg1_fold";
+
+/// The Siam Rath Pāli analyzers (Thai script, space separated): no Niggahita
+/// normalizer, ASCII folding or stemmer, which do nothing on Thai script.
+pub const PLI_THAI1_STEM: &str = "pli_thai1_stem";
+pub const PLI_THAI1_NORMALIZE: &str = "pli_thai1_normalize";
+
+/// `RemoveLongFilter` counts bytes, not characters. Thai script is 3 bytes a
+/// character, so the limit of 50 used for Roman script would drop every Thai
+/// token over 16 characters (`ปฏิจฺจสมุปฺปาทปจฺจยาการวิภงฺค` is 29 characters,
+/// 87 bytes).
+const THAI_SCRIPT_TOKEN_BYTE_LIMIT: usize = 150;
+
+/// Thai punctuation that Unicode counts as letters: `ฯ`, `ๆ`, `๏`, `๚`, `๛`.
+const THAI_PUNCTUATION_LETTERS: [&str; 5] = ["\u{0E2F}", "\u{0E46}", "\u{0E4F}", "\u{0E5A}", "\u{0E5B}"];
+
+/// The analyzers a sutta index folder is built with (`build_sutta_schema()`).
+///
+/// - `th`, `th.thai_tipitaka`: `th_seg1_*`
+/// - `pli.thai_tipitaka` (Siam Rath, Thai script): `pli_thai1_*`, titles
+///   `simple_fold`
+/// - every other folder: `{lang}_stem`, `{lang}_normalize`, `simple_fold`
+///
+/// Only the sutta schema reads this: the dictionary and library schemas keep
+/// `{lang}_*`, so the indexes users build in the app are unchanged.
+pub fn analyzer_set_for_target(language: &str, folder: &str) -> AnalyzerSet {
+    let bundle = crate::sutta_bundles::parse_index_folder_name(folder).and_then(|(_, b)| b);
+    match (language, bundle) {
+        ("th", _) => AnalyzerSet {
+            stem: TH_SEG1_STEM.to_string(),
+            normalize: TH_SEG1_NORMALIZE.to_string(),
+            fold: TH_SEG1_FOLD.to_string(),
+        },
+        ("pli", Some("thai_tipitaka")) => AnalyzerSet {
+            stem: PLI_THAI1_STEM.to_string(),
+            normalize: PLI_THAI1_NORMALIZE.to_string(),
+            fold: "simple_fold".to_string(),
+        },
+        _ => AnalyzerSet {
+            stem: format!("{language}_stem"),
+            normalize: format!("{language}_normalize"),
+            fold: "simple_fold".to_string(),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
 
-/// Register custom tokenizers with a Tantivy index for the given language.
+/// Register the versioned analyzers, which do not depend on the index's
+/// language. Registered on every index: cheap, since the Thai dictionary is
+/// built on first use only.
+fn register_versioned_analyzers(index: &tantivy::Index) {
+    let th_seg1 = || {
+        TextAnalyzer::builder(ThaiSeg1Tokenizer)
+            .filter(RemoveLongFilter::limit(THAI_SCRIPT_TOKEN_BYTE_LIMIT))
+            .filter(LowerCaser)
+            .build()
+    };
+    index.tokenizers().register(TH_SEG1_STEM, th_seg1());
+    index.tokenizers().register(TH_SEG1_NORMALIZE, th_seg1());
+    index.tokenizers().register(
+        TH_SEG1_FOLD,
+        TextAnalyzer::builder(ThaiSeg1Tokenizer)
+            .filter(LowerCaser)
+            .filter(AsciiFoldingFilter)
+            .build(),
+    );
+
+    // `SimpleTokenizer` keeps `ฯ` and `ๆ` as tokens (Unicode counts them as
+    // letters); `ฯ` ends every Siam Rath sentence.
+    let pli_thai1 = || {
+        TextAnalyzer::builder(SimpleTokenizer::default())
+            .filter(RemoveLongFilter::limit(THAI_SCRIPT_TOKEN_BYTE_LIMIT))
+            .filter(LowerCaser)
+            .filter(StopWordFilter::remove(THAI_PUNCTUATION_LETTERS.iter().map(|s| s.to_string())))
+            .build()
+    };
+    index.tokenizers().register(PLI_THAI1_STEM, pli_thai1());
+    index.tokenizers().register(PLI_THAI1_NORMALIZE, pli_thai1());
+}
+
+/// Register custom tokenizers with a Tantivy index for the given language
+/// (the language, never an index folder name such as `th.thai_tipitaka`).
 ///
-/// Registers three analyzers:
+/// Registers:
 /// - `{lang}_stem`: full stemming pipeline
 /// - `simple_fold`: lowercase + ASCII folding (no stemming)
 /// - `{lang}_normalize`: normalization without stemming
+/// - the versioned analyzers (`th_seg1_*`, `pli_thai1_*`)
+///
+/// `{lang}_*` stays registered for every language, `th` included: an index
+/// built before the versioned names, or a dictionary or library index a user
+/// built for `th`, names `th_stem` / `th_normalize`.
 pub fn register_tokenizers(index: &tantivy::Index, lang: &str) {
+    register_versioned_analyzers(index);
+
     let algorithm = snowball::lang_to_algorithm(lang);
 
     let lang_stem = TextAnalyzer::builder(SimpleTokenizer::default())
@@ -415,5 +526,69 @@ mod tests {
         let mut a = pali_stem_analyzer();
         let tokens = tokenize(&mut a, "dhamma");
         assert_eq!(tokens[0].text, "dhamma");
+    }
+
+    fn registered(name: &str) -> TextAnalyzer {
+        let index = tantivy::Index::create_in_ram(crate::search::schema::build_sutta_schema("pli"));
+        register_tokenizers(&index, "pli");
+        index.tokenizers().get(name).unwrap_or_else(|| panic!("{name} not registered"))
+    }
+
+    fn texts(analyzer: &mut TextAnalyzer, text: &str) -> Vec<String> {
+        tokenize(analyzer, text).into_iter().map(|t| t.text).collect()
+    }
+
+    #[test]
+    fn test_analyzer_set_for_target() {
+        let th = analyzer_set_for_target("th", "th");
+        assert_eq!((th.stem.as_str(), th.normalize.as_str(), th.fold.as_str()), (TH_SEG1_STEM, TH_SEG1_NORMALIZE, TH_SEG1_FOLD));
+        assert_eq!(analyzer_set_for_target("th", "th.thai_tipitaka"), th);
+        let siam = analyzer_set_for_target("pli", "pli.thai_tipitaka");
+        assert_eq!((siam.stem.as_str(), siam.normalize.as_str(), siam.fold.as_str()), (PLI_THAI1_STEM, PLI_THAI1_NORMALIZE, "simple_fold"));
+        let pli = analyzer_set_for_target("pli", "pli");
+        assert_eq!((pli.stem.as_str(), pli.normalize.as_str(), pli.fold.as_str()), ("pli_stem", "pli_normalize", "simple_fold"));
+        assert_eq!(analyzer_set_for_target("en", "en").stem, "en_stem");
+    }
+
+    #[test]
+    fn test_every_index_registers_the_versioned_and_legacy_names() {
+        let index = tantivy::Index::create_in_ram(crate::search::schema::build_sutta_schema("en"));
+        register_tokenizers(&index, "th");
+        for name in [TH_SEG1_STEM, TH_SEG1_NORMALIZE, TH_SEG1_FOLD, PLI_THAI1_STEM, PLI_THAI1_NORMALIZE, "th_stem", "th_normalize", "simple_fold"] {
+            assert!(index.tokenizers().get(name).is_some(), "{name} not registered");
+        }
+    }
+
+    #[test]
+    fn test_th_seg1_segments_thai_and_lowercases_latin() {
+        let mut a = registered(TH_SEG1_STEM);
+        assert_eq!(texts(&mut a, "ภิกษุทั้งหลาย"), vec!["ภิกษุ", "ทั้งหลาย"]);
+        let tokens = texts(&mut a, "มูลปริยายสูตร Sutta");
+        assert!(tokens.contains(&"sutta".to_string()), "{:?}", tokens);
+        // No stemmer: the normalize analyzer gives the same tokens.
+        let mut n = registered(TH_SEG1_NORMALIZE);
+        assert_eq!(texts(&mut n, "ภิกษุทั้งหลาย"), texts(&mut a, "ภิกษุทั้งหลาย"));
+    }
+
+    #[test]
+    fn test_th_seg1_keeps_thai_tokens_over_16_characters() {
+        // 20 characters, 60 bytes: over the limit of 50 bytes of `th_stem`.
+        let word = "เนวสัญญานาสัญญายตนะ";
+        assert!(word.len() > 50);
+        let mut a = registered(TH_SEG1_STEM);
+        assert_eq!(texts(&mut a, word), vec![word]);
+    }
+
+    #[test]
+    fn test_pli_thai1_keeps_phinthu_and_niggahita_and_long_compounds() {
+        let mut a = registered(PLI_THAI1_STEM);
+        assert_eq!(texts(&mut a, "เอวมฺเม สุตํ ฯ ปุนปฺปุนํ ๆ"), vec!["เอวมฺเม", "สุตํ", "ปุนปฺปุนํ"]);
+        // 29 characters, 87 bytes.
+        let compound = "ปฏิจฺจสมุปฺปาทปจฺจยาการวิภงฺค";
+        assert_eq!(compound.chars().count(), 29);
+        assert_eq!(texts(&mut a, compound), vec![compound]);
+        // `pli_stem` drops it: its byte limit is sized for Roman script.
+        let mut legacy = registered("pli_stem");
+        assert!(texts(&mut legacy, compound).is_empty());
     }
 }

@@ -1,7 +1,23 @@
 use tantivy::schema::{IndexRecordOption, Schema, TextFieldIndexing, TextOptions, INDEXED, STORED};
 
-/// Build the Tantivy schema for sutta indexing with the given language.
+use super::tokenizer::{analyzer_set_for_target, AnalyzerSet};
+
+/// Build the Tantivy schema of a language's own sutta index folder
+/// (`index/suttas/<lang>/`).
 pub fn build_sutta_schema(lang: &str) -> Schema {
+    build_sutta_schema_for_target(lang, lang)
+}
+
+/// Build the Tantivy schema of a sutta index folder, `<lang>` or
+/// `<lang>.<bundle>`, with the analyzers `analyzer_set_for_target()` gives it.
+pub fn build_sutta_schema_for_target(lang: &str, folder: &str) -> Schema {
+    build_sutta_schema_with(&analyzer_set_for_target(lang, folder))
+}
+
+/// Build the Tantivy schema of a sutta index with the given analyzers. The
+/// app builds through `build_sutta_schema_for_target()`; this one is for tests
+/// that need an index as an older version built it (`th_stem`).
+pub fn build_sutta_schema_with(analyzers: &AnalyzerSet) -> Schema {
     let mut builder = Schema::builder();
 
     let raw_opts = TextOptions::default()
@@ -20,10 +36,18 @@ pub fn build_sutta_schema(lang: &str) -> Schema {
         )
         .set_stored();
 
+    let title_opts = TextOptions::default()
+        .set_indexing_options(
+            TextFieldIndexing::default()
+                .set_tokenizer(&analyzers.fold)
+                .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+        )
+        .set_stored();
+
     let lang_stem_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_stem"))
+                .set_tokenizer(&analyzers.stem)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();
@@ -31,7 +55,7 @@ pub fn build_sutta_schema(lang: &str) -> Schema {
     let lang_normalize_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_normalize"))
+                .set_tokenizer(&analyzers.normalize)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();
@@ -39,7 +63,7 @@ pub fn build_sutta_schema(lang: &str) -> Schema {
     builder.add_text_field("uid", raw_opts.clone());
     // Reversed-uid (lowercased uid, character-reversed) for suffix push-down via prefix regex.
     builder.add_text_field("uid_rev", raw_opts.clone());
-    builder.add_text_field("title", simple_fold_opts.clone());
+    builder.add_text_field("title", title_opts);
     builder.add_text_field("language", raw_opts.clone());
     builder.add_text_field("source_uid", raw_opts.clone());
     builder.add_text_field("sutta_ref", simple_fold_opts);

@@ -29,6 +29,19 @@ ApplicationWindow {
 
     property var available_languages: []
     property var installed_languages_with_counts: []
+    // Installed languages are offered only for removal.
+    readonly property var downloadable_languages: bundle_helper.not_installed(
+        root.available_languages, root.installed_languages_with_counts)
+    // The bundles the compiled languages.json describes, and the codes of the
+    // installed ones; LanguageBundleHelper.
+    property var language_bundles: []
+    property var installed_bundles: []
+    readonly property var thai_tipitaka_bundle: bundle_helper.bundle_for_language(root.language_bundles, "th")
+    // Removal goes by what is installed, so it is offered even when this
+    // build's languages.json does not describe the bundle.
+    readonly property var installed_thai_tipitaka_bundle: root.installed_bundles.indexOf("thai_tipitaka") > -1
+        ? (root.thai_tipitaka_bundle || { language: "th", code: "thai_tipitaka", title: "Thai Tipiṭaka", collections_label: "" })
+        : null
     // Set at the end of Component.onCompleted; read by onVisibleChanged, which
     // runs before it on the first show.
     property bool is_initialized: false
@@ -40,6 +53,14 @@ ApplicationWindow {
     }
 
     AssetManager { id: manager }
+    LanguageBundleHelper { id: bundle_helper }
+
+    function load_language_lists() {
+        root.available_languages = manager.get_available_languages();
+        root.installed_languages_with_counts = SuttaBridge.get_sutta_language_labels_with_counts();
+        root.language_bundles = bundle_helper.parse_bundles(manager.get_language_bundles());
+        root.installed_bundles = manager.get_installed_bundles();
+    }
 
     property bool is_downloading: false
     // True while a language removal is running. Together with is_downloading it
@@ -121,8 +142,7 @@ ApplicationWindow {
         root.extra_top_margin = root.is_mobile ? SuttaBridge.get_mobile_extra_top_margin() : 0;
 
         // Populate language lists
-        available_languages = manager.get_available_languages();
-        installed_languages_with_counts = SuttaBridge.get_sutta_language_labels_with_counts();
+        root.load_language_lists();
 
         // Keep the screen on while this window is open on mobile. Held for the
         // window's lifetime, not for one operation, and released in
@@ -188,8 +208,7 @@ ApplicationWindow {
         if (root.is_downloading || root.is_removing) {
             return;
         }
-        root.available_languages = manager.get_available_languages();
-        root.installed_languages_with_counts = SuttaBridge.get_sutta_language_labels_with_counts();
+        root.load_language_lists();
         views_stack.currentIndex = 0;
     }
 
@@ -368,10 +387,25 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                             }
 
+                            // Synced with `th` in the selector below.
+                            LanguageBundleCheckBox {
+                                Layout.fillWidth: true
+                                bundle: root.thai_tipitaka_bundle
+                                is_installed: root.installed_thai_tipitaka_bundle !== null
+                                label_text: root.thai_tipitaka_bundle
+                                    ? root.thai_tipitaka_bundle.title + (root.installed_thai_tipitaka_bundle !== null ? " (installed)" : "") : ""
+                                selected_languages: download_selector.selected_languages
+                                font_point_size: root.pointSize
+                                onBundle_toggled: function(checked) {
+                                    download_selector.language_input.text = bundle_helper.toggled_input_text(
+                                        download_selector.language_input.text, "th", checked);
+                                }
+                            }
+
                             LanguageListSelector {
                                 id: download_selector
                                 Layout.fillWidth: true
-                                model: root.available_languages
+                                model: root.downloadable_languages
                                 section_title: "Select Languages to Download"
                                 instruction_text: "Type language codes below, or click to select/unselect."
                                 placeholder_text: "E.g.: it, fr, pt, th"
@@ -383,6 +417,9 @@ ApplicationWindow {
                             Button {
                                 text: "Download Selected Languages"
                                 enabled: download_selector.get_selected_languages().length > 0
+                                // Green once there is something to download: the next action.
+                                palette.button: enabled ? "#4CAF50" : root.palette.button
+                                palette.buttonText: enabled ? "white" : root.palette.buttonText
                                 Layout.alignment: Qt.AlignRight
                                 onClicked: {
                                     root.start_download();
@@ -399,6 +436,30 @@ ApplicationWindow {
                                 text: "Remove Languages"
                                 font.pointSize: root.largePointSize
                                 font.bold: true
+                            }
+
+                            // Ticked means "to be removed", as `th` selected in the
+                            // selector below, with which it is synced.
+                            LanguageBundleCheckBox {
+                                Layout.fillWidth: true
+                                bundle: root.installed_thai_tipitaka_bundle
+                                label_text: root.installed_thai_tipitaka_bundle
+                                    ? "Remove " + root.installed_thai_tipitaka_bundle.title : ""
+                                show_details: false
+                                selected_languages: removal_selector.selected_languages
+                                font_point_size: root.pointSize
+                                onBundle_toggled: function(checked) {
+                                    removal_selector.language_input.text = bundle_helper.toggled_input_text(
+                                        removal_selector.language_input.text, "th", checked);
+                                }
+                            }
+
+                            Label {
+                                visible: root.installed_thai_tipitaka_bundle !== null
+                                text: "Removing Thai (th) also removes the Thai Tipiṭaka, including the Siam Rath Pāli."
+                                font.pointSize: root.pointSize - 2
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
                             }
 
                             LanguageListSelector {
@@ -426,6 +487,9 @@ ApplicationWindow {
                             Button {
                                 text: "Remove Selected Languages"
                                 enabled: removal_selector.get_selected_languages().length > 0
+                                // Red once there is something to remove: the next action.
+                                palette.button: enabled ? "#F44336" : root.palette.button
+                                palette.buttonText: enabled ? "white" : root.palette.buttonText
                                 Layout.alignment: Qt.AlignRight
                                 onClicked: {
                                     root.show_removal_confirmation();
@@ -592,8 +656,15 @@ ApplicationWindow {
             return;
         }
 
-        // Validate that selected codes exist in available languages
-        const invalid_codes = validate_language_codes(selected_codes, root.available_languages);
+        // Validate that selected codes exist in available languages and are not installed
+        const installed_codes = bundle_helper.codes_of(root.installed_languages_with_counts);
+        const already_installed = selected_codes.filter(code => installed_codes.indexOf(code) > -1);
+        if (already_installed.length > 0) {
+            error_dialog.error_message = "Already installed:\n\n" + already_installed.join(", ");
+            error_dialog.open();
+            return;
+        }
+        const invalid_codes = validate_language_codes(selected_codes, root.downloadable_languages);
         if (invalid_codes.length > 0) {
             error_dialog.error_message = "Not available for download:\n\n" + invalid_codes.join(", ");
             error_dialog.open();
@@ -615,12 +686,8 @@ ApplicationWindow {
             version = "v" + version;
         }
 
-        let urls = [];
-
-        for (let i = 0; i < selected_codes.length; i++) {
-            const lang_url = `https://github.com/${github_repo}/releases/download/${version}/suttas_lang_${selected_codes[i]}.tar.bz2`;
-            urls.push(lang_url);
-        }
+        // Each language with the bundle it brings (th: the Thai Tipiṭaka).
+        const urls = bundle_helper.urls_for_languages(github_repo, version, selected_codes, root.language_bundles);
 
         logger.info("Starting download for: " + urls);
 
@@ -682,7 +749,8 @@ ApplicationWindow {
                 if (label.startsWith(code + "|")) {
                     const parts = label.split("|");
                     if (parts.length >= 2) {
-                        language_names.push(parts[1] + " (" + code + ")");
+                        const bundle = code === "th" ? root.installed_thai_tipitaka_bundle : null;
+                        language_names.push(bundle_helper.removal_label(parts[1], code, bundle));
                     }
                     break;
                 }

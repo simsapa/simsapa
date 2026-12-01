@@ -584,6 +584,22 @@ substantially.
   defects are 32 repeated verse numbers). The shared `anandajoti_epub/` module
   holds what the Dhammapada and Jātaka imports have in common; a third
   Ānandajoti epub needs only its own structure and class tables.
+- [Thai Tipiṭaka bundle](./thai-tipitaka-bundle.md) — the optional download
+  that comes with `th`: Siam Rath Pāli in Thai script (`<uid>/pli/siam`) and
+  the Royal, MCU and Mahamakut translations (`<uid>/th/royal|mcu|mbu`), and
+  the Mahamakut commentary merged into the CST aṭṭhakathā units
+  (`<unit>/th/mbu`, `mn1.att/th/mbu`), DN and MN so far. The data flow (D-tipitaka dumps → the separate
+  `thai-tipitaka-parser` alignment tool → the aligned database → the bootstrap
+  step), the per-collection rule that moves SuttaCentral's Royal texts out of
+  `suttas_lang_th`, the `--only-bundles` guard, the `bundle` object in
+  `languages.json` (patched by hand after a partial run), the import, removal
+  and `SUTTA_BUNDLES` registry. Rules: **each record is indexed in exactly one
+  folder** (`build_sutta_index()` leaves bundle records out of `pli/` and
+  `th/`), and **a `siam` record is never a Pāli edition twin**. The reader's
+  *Romanize* setting and the one-off menu action show a `siam` record in Roman
+  letters at render time (§6.3); the stored text stays in Thai script. How the
+  romanizer works, how it differs from tipitaka-md's Aksharamukha conversion
+  and which source errors it leaves as they are: §6.2.
 - [Releases info lookup and the embedded fallback JSON](./releases-info-and-fallback.md) —
   how the app obtains **releases info** (the `github_repo` / `version_tag` used
   to build GitHub asset download URLs for setup and language downloads). The live

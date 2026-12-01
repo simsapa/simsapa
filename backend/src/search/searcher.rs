@@ -16,7 +16,7 @@ use crate::query_task::SearchQueryTask;
 use crate::AppGlobalPaths;
 
 use super::lenient_directory::LenientLockMmapDirectory;
-use super::schema::{build_dict_schema, build_library_schema, build_sutta_schema};
+use super::schema::{build_dict_schema, build_library_schema, build_sutta_schema_for_target};
 use super::tokenizer::register_tokenizers;
 pub use super::types::SearchFilters;
 
@@ -37,7 +37,8 @@ enum IndexType {
 /// `crate::fulltext_status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FulltextAreaStatus {
-    /// Per-language indexes successfully opened for this area.
+    /// Index folders successfully opened for this area. A language can have
+    /// more than one (`th` and `th.thai_tipitaka`).
     pub opened: usize,
     /// Whether the area's index directory exists at all.
     pub dir_present: bool,
@@ -75,7 +76,9 @@ impl FulltextIndexCounts {
 /// kinds of doc share the dict schema and are distinguished by the
 /// `is_bold_definition: bool` field.
 pub struct FulltextSearcher {
-    /// Map of language → (Index, IndexReader) for sutta indexes
+    /// Map of index folder name → (Index, IndexReader) for sutta indexes. The
+    /// folder is `<lang>` or `<lang>.<bundle>` (`th.thai_tipitaka`); a language
+    /// filter selects every folder of its language (`folder_language()`).
     sutta_indexes: HashMap<String, (Index, IndexReader)>,
     /// Map of language → (Index, IndexReader) for dict_word indexes (also
     /// houses bold-definition docs under the "pli" key).
@@ -118,7 +121,7 @@ impl FulltextSearcher {
         let counts = FulltextIndexCounts { sutta, dict, library };
 
         info(&format!(
-            "FulltextSearcher opened: {} sutta language indexes, {} dict language indexes, {} library language indexes",
+            "FulltextSearcher opened: {} sutta index folders, {} dict language indexes, {} library language indexes",
             sutta_indexes.len(),
             dict_indexes.len(),
             library_indexes.len(),
@@ -202,14 +205,14 @@ impl FulltextSearcher {
                 continue;
             }
 
-            let lang = match path.file_name().and_then(|n| n.to_str()) {
+            let folder = match path.file_name().and_then(|n| n.to_str()) {
                 Some(name) => name.to_string(),
                 None => continue,
             };
 
-            match Self::open_single_index(&path, &lang, index_type) {
+            match Self::open_single_index(&path, &folder, index_type) {
                 Ok((index, reader)) => {
-                    map.insert(lang.clone(), (index, reader));
+                    map.insert(folder, (index, reader));
                 }
                 Err(e) => {
                     failed += 1;
@@ -232,9 +235,12 @@ impl FulltextSearcher {
         Ok((map, status))
     }
 
-    fn open_single_index(dir: &Path, lang: &str, index_type: IndexType) -> Result<(Index, IndexReader)> {
+    /// Open one index folder. `folder` is the folder name, `<lang>` or
+    /// `<lang>.<bundle>`; the tokenizers are registered for its language.
+    fn open_single_index(dir: &Path, folder: &str, index_type: IndexType) -> Result<(Index, IndexReader)> {
+        let lang = folder_language(folder);
         let schema = match index_type {
-            IndexType::Sutta => build_sutta_schema(lang),
+            IndexType::Sutta => build_sutta_schema_for_target(lang, folder),
             IndexType::Dict => build_dict_schema(lang),
             IndexType::Library => build_library_schema(lang),
         };
@@ -300,7 +306,7 @@ impl FulltextSearcher {
     ///
     /// For each relevant language index (respecting `filters.lang`) the report
     /// includes:
-    /// - tokenization results for both `{lang}_stem` and `{lang}_normalize`
+    /// - tokenization results with the analyzers of its `content` and `content_exact` fields
     /// - whether stemming changed any tokens
     /// - parsed query ASTs for `content` and `content_exact` fields
     /// - total document count
@@ -319,39 +325,35 @@ impl FulltextSearcher {
             });
         }
 
-        // Determine which languages to search (same logic as search_indexes)
-        let langs_to_search: Vec<&String> = if let Some(ref lang) = filters.lang {
-            if filters.lang_include && !lang.is_empty() && lang != "Language" {
-                indexes.keys().filter(|k| *k == lang).collect()
-            } else {
-                indexes.keys().collect()
-            }
-        } else {
-            indexes.keys().collect()
-        };
+        // Determine which index folders to search (same logic as search_indexes)
+        let mut sorted_folders: Vec<&String> = Self::folders_to_search(indexes, filters);
+        sorted_folders.sort();
 
-        let mut sorted_langs: Vec<&String> = langs_to_search;
-        sorted_langs.sort();
-
-        for lang in sorted_langs {
-            let Some((index, reader)) = indexes.get(lang) else {
+        for folder in sorted_folders {
+            let Some((index, reader)) = indexes.get(folder) else {
                 continue;
             };
 
-            writeln!(out, "=== Language: {} ===", lang)?;
+            if folder_language(folder) == folder.as_str() {
+                writeln!(out, "=== Language: {} ===", folder)?;
+            } else {
+                writeln!(out, "=== Language: {} (index folder {}) ===", folder_language(folder), folder)?;
+            }
             writeln!(out)?;
 
             // --- Tokenization ---
-            let stem_name = format!("{}_stem", lang);
-            let norm_name = format!("{}_normalize", lang);
+            // The analyzer names come from the index's own schema: they are
+            // versioned (`th_seg1_stem`), not always `{lang}_stem`.
+            let stem_name = field_tokenizer_name(index, "content").unwrap_or_default();
+            let norm_name = field_tokenizer_name(index, "content_exact").unwrap_or_default();
 
             let stem_tokens = Self::tokenize_to_string(index, &stem_name, query_text)
                 .unwrap_or_else(|e| format!("(error: {})", e));
             let norm_tokens = Self::tokenize_to_string(index, &norm_name, query_text)
                 .unwrap_or_else(|e| format!("(error: {})", e));
 
-            writeln!(out, "Tokens ({}_stem):      {}", lang, stem_tokens)?;
-            writeln!(out, "Tokens ({}_normalize): {}", lang, norm_tokens)?;
+            writeln!(out, "Tokens ({}):      {}", stem_name, stem_tokens)?;
+            writeln!(out, "Tokens ({}): {}", norm_name, norm_tokens)?;
 
             // Stemming effect analysis
             if stem_tokens != norm_tokens {
@@ -454,6 +456,20 @@ impl FulltextSearcher {
         !self.library_indexes.is_empty()
     }
 
+    /// The index folders a search covers: every folder of the filter's
+    /// language (`th` and `th.thai_tipitaka` for `th`), or all of them.
+    fn folders_to_search<'a>(
+        indexes: &'a HashMap<String, (Index, IndexReader)>,
+        filters: &SearchFilters,
+    ) -> Vec<&'a String> {
+        match filters.lang {
+            Some(ref lang) if filters.lang_include && !lang.is_empty() && lang != "Language" => {
+                indexes.keys().filter(|k| folder_language(k) == lang).collect()
+            }
+            _ => indexes.keys().collect(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search_indexes(
         &self,
@@ -469,17 +485,8 @@ impl FulltextSearcher {
             return Ok((0, Vec::new()));
         }
 
-        // Determine which languages to search
-        let langs_to_search: Vec<&String> = if let Some(ref lang) = filters.lang {
-            if filters.lang_include && !lang.is_empty() && lang != "Language" {
-                // Only search the specified language
-                indexes.keys().filter(|k| *k == lang).collect()
-            } else {
-                indexes.keys().collect()
-            }
-        } else {
-            indexes.keys().collect()
-        };
+        // Determine which index folders to search
+        let langs_to_search: Vec<&String> = Self::folders_to_search(indexes, filters);
 
         // Fetch enough results from each index to cover all pages up to the requested one
         let limit = (page_num + 1) * page_len;
@@ -501,7 +508,7 @@ impl FulltextSearcher {
                         }
                     }
                     Err(e) => {
-                        warn(&format!("Fulltext search error for lang {}: {}", lang, e));
+                        warn(&format!("Fulltext search error for index folder {}: {}", lang, e));
                     }
                 }
             }
@@ -533,10 +540,10 @@ impl FulltextSearcher {
             for (_score, lang, addr, base) in sliced {
                 match indexes.get(&lang) {
                     Some((index, reader)) => {
-                        match Self::expand_doc_occurrences(query_text, &lang, index, reader, addr, &base, all_chars_before, all_chars_after) {
+                        match Self::expand_doc_occurrences(query_text, index, reader, addr, &base, all_chars_before, all_chars_after) {
                             Ok(mut rows) => out.append(&mut rows),
                             Err(e) => {
-                                warn(&format!("Snippet expansion error for lang {}: {}", lang, e));
+                                warn(&format!("Snippet expansion error for index folder {}: {}", lang, e));
                                 out.push(base);
                             }
                         }
@@ -553,18 +560,19 @@ impl FulltextSearcher {
     }
 
     /// Enumerate every match byte range of the query terms in `content` by
-    /// re-tokenizing it with the index's `{lang}_stem` analyzer and keeping
+    /// re-tokenizing it with the analyzer of the index's `content` field
+    /// (`{lang}_stem`, `th_seg1_stem`, …, read from its schema) and keeping
     /// each token whose stem equals a query term's stem. This is what surfaces
     /// inflected forms (query `pajahati` → content `pajahitvā`) and, for AND
     /// queries, covers every term. Returns ranges in document order. See
     /// docs/search-snippet-highlight-pipeline.md.
     fn enumerate_match_ranges(
         index: &Index,
-        lang: &str,
         content: &str,
         query_text: &str,
     ) -> Result<Vec<std::ops::Range<usize>>> {
-        let tokenizer_name = format!("{lang}_stem");
+        let tokenizer_name = field_tokenizer_name(index, "content")
+            .ok_or_else(|| anyhow::anyhow!("index has no tokenized content field"))?;
         let mut tokenizer = index
             .tokenizers()
             .get(&tokenizer_name)
@@ -605,7 +613,6 @@ impl FulltextSearcher {
     /// docs/search-snippet-highlight-pipeline.md.
     fn expand_doc_occurrences(
         query_text: &str,
-        lang: &str,
         index: &Index,
         reader: &IndexReader,
         doc_address: tantivy::DocAddress,
@@ -621,7 +628,7 @@ impl FulltextSearcher {
             return Ok(vec![base.clone()]);
         }
 
-        let ranges = Self::enumerate_match_ranges(index, lang, &content, query_text)?;
+        let ranges = Self::enumerate_match_ranges(index, &content, query_text)?;
         if ranges.is_empty() {
             return Ok(vec![base.clone()]);
         }
@@ -819,6 +826,13 @@ impl FulltextSearcher {
                 (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(source_field, "ms"), IndexRecordOption::Basic))),
             ]);
             subqueries.push((Occur::MustNot, Box::new(ms_mula_query)));
+        }
+
+        // Siam Rath exclusion: every `siam` record is mūla, so the source alone
+        // decides, as in the SQL paths.
+        if !filters.include_siam_mula {
+            let source_field = schema.get_field("source_uid")?;
+            subqueries.push((Occur::MustNot, Box::new(TermQuery::new(Term::from_field_text(source_field, "siam"), IndexRecordOption::Basic))));
         }
 
         // Edition preference: hide the other edition's records that are in both
@@ -1157,6 +1171,26 @@ impl FulltextSearcher {
     }
 }
 
+/// The language of an index folder: `th` for `th` and `th.thai_tipitaka`. A
+/// name that is not a valid folder name is its own language, as before
+/// bundle folders existed.
+pub fn folder_language(folder: &str) -> &str {
+    crate::sutta_bundles::parse_index_folder_name(folder)
+        .map(|(lang, _)| lang)
+        .unwrap_or(folder)
+}
+
+/// The name of the analyzer a text field is indexed with, from the index's
+/// own schema. Never built from the language: the names are versioned.
+pub fn field_tokenizer_name(index: &Index, field_name: &str) -> Option<String> {
+    let schema = index.schema();
+    let field = schema.get_field(field_name).ok()?;
+    match schema.get_field_entry(field).field_type() {
+        tantivy::schema::FieldType::Str(opts) => opts.get_indexing_options().map(|o| o.tokenizer().to_string()),
+        _ => None,
+    }
+}
+
 /// Get the path to the sutta index dir for inspection (e.g., checking if indexes exist).
 pub fn sutta_index_dir(paths: &AppGlobalPaths) -> &PathBuf {
     &paths.suttas_index_dir
@@ -1402,6 +1436,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1447,6 +1482,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1491,6 +1527,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1531,6 +1568,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1575,6 +1613,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1647,6 +1686,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1682,6 +1722,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1764,6 +1805,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1817,6 +1859,7 @@ mod tests {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,
@@ -1900,6 +1943,7 @@ mod tests {
             include_cst_mula,
             include_cst_commentary,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,

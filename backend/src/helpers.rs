@@ -557,7 +557,12 @@ pub struct CommentaryStatus {
 /// record of the same reference is preferred, then one whose span shares a
 /// sutta with it ([`sutta_refs_are_related`]: `an5.91` → `an5.91-100.tik`).
 /// Among those: the same language and source as the opened record, then
-/// `pli/cst`, `pli/ms`, any Pāli record, anything, and the lowest span first.
+/// another source of the opened record's bundle in the same language
+/// ([`crate::sutta_bundles::same_bundle_family`]: from `mn1/th/royal` the Thai
+/// commentary `mn1.att/th/mbu`), then a source of that bundle in another
+/// language ([`crate::sutta_bundles::same_bundle`]: from `mn1/pli/siam` the
+/// same Thai commentary), then `pli/cst`, `pli/ms`, any Roman-script
+/// Pāli record (not `pli/siam`), anything, and the lowest span first.
 ///
 /// When nothing is found, the text is [`RelatedTextLookup::Missing`] if CST
 /// has no text of this kind for the collection at all
@@ -594,14 +599,18 @@ pub fn related_text_lookup(
         let lang_source = candidate.split_once('/').map(|(_, s)| s).unwrap_or("");
         if lang_source == opened_lang_source {
             0
-        } else if lang_source == "pli/cst" {
+        } else if crate::sutta_bundles::same_bundle_family(lang_source, opened_lang_source) {
             1
-        } else if lang_source == "pli/ms" {
+        } else if crate::sutta_bundles::same_bundle(lang_source, opened_lang_source) {
             2
-        } else if lang_source.starts_with("pli/") {
+        } else if lang_source == "pli/cst" {
             3
-        } else {
+        } else if lang_source == "pli/ms" {
             4
+        } else if lang_source.starts_with("pli/") && !crate::thai_pali::is_thai_script_pali_uid(candidate) {
+            5
+        } else {
+            6
         }
     };
 
@@ -1706,6 +1715,15 @@ pub fn normalize_dpd_query_split(text: &str) -> String {
     }
     let text = join_mid_word_apostrophes(&normalize_plain_text(text));
     normalize_query_text(Some(text))
+}
+
+/// The DPD stream's query on the Dictionary search page: a Thai-script query
+/// is romanized as Thai-script Pāli first (`dpd_search_query_to_roman()`),
+/// then split as `normalize_dpd_query_split`. `SearchQueryTask::dpd_query_text`
+/// and the result page's break-down selector both use this, so their grouped
+/// lookups agree. The other streams take the query as typed.
+pub fn normalize_dpd_search_query_split(text: &str) -> String {
+    normalize_dpd_query_split(&crate::thai_pali_lookup::dpd_search_query_to_roman(text))
 }
 
 /// Join a word written with quote marks inside it, for the steps that need one

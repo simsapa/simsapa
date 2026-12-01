@@ -107,6 +107,18 @@ describe("column_bar helpers", () => {
     expect(cb.option_text(opt("an5.91-100/pli/ms"))).toBe("Pāli (ms)");
   });
 
+  test("option_text labels the Thai Tipiṭaka records", () => {
+    const opt = (uid: string) => cb.to_option({
+      item_uid: uid, language: uid.split("/")[1], author: uid.split("/")[2],
+    });
+    expect(cb.option_text(opt("mn1/pli/siam"))).toBe("Pāli (siam)");
+    expect(cb.option_text(opt("mn1/th/royal"))).toBe("royal (th)");
+    expect(cb.option_text(opt("mn1/th/mcu"))).toBe("mcu (th)");
+    expect(cb.option_text(opt("mn1/th/mbu"))).toBe("mbu (th)");
+    expect(cb.option_text(opt("mn1.att/th/mbu"))).toBe("mbu (th, comm)");
+    expect(cb.option_text(opt("an1.1-10.att/th/mbu"))).toBe("mbu (th, comm)");
+  });
+
   test("next_unshown suggests the Pāli first, then unshown translations in order", () => {
     expect(cb.next_unshown(options, ["mn1/en/sujato"], "sidebyside")!.uid).toBe("mn1/pli/ms");
     expect(cb.next_unshown(options, ["mn1/en/sujato", "mn1/pli/ms"], "sidebyside")!.uid).toBe("mn1/en/bodhi");
@@ -115,6 +127,23 @@ describe("column_bar helpers", () => {
       ["mn1/en/sujato", "mn1/pli/ms", "mn1/en/bodhi", "mn1/hu/gambhiro"],
       "sidebyside",
     )).toBeNull();
+  });
+
+  test("next_unshown suggests a translation before a second Pāli edition", () => {
+    const with_cst = [...options, cb.to_option({
+      item_uid: "mn1/pli/cst", language: "pli", author: "cst", has_content_json: true,
+    })];
+    const shown = ["mn1/en/sujato", "mn1/pli/ms"];
+    expect(cb.next_unshown(with_cst, shown, "sidebyside")!.uid).toBe("mn1/en/bodhi");
+    expect(cb.next_unshown(with_cst, [...shown, "mn1/en/bodhi", "mn1/hu/gambhiro"], "sidebyside")!.uid)
+      .toBe("mn1/pli/cst");
+  });
+
+  test("bar_layout treats Lines as Columns when the opened text has no segments", () => {
+    expect(cb.bar_layout({ layout: "linebyline", opened_segmented: false })).toBe("sidebyside");
+    expect(cb.bar_layout({ layout: "linebyline", opened_segmented: true })).toBe("linebyline");
+    expect(cb.bar_layout({ layout: "linebyline" })).toBe("linebyline");
+    expect(cb.bar_layout({ layout: "solo", opened_segmented: false })).toBe("solo");
   });
 
   test("next_unshown skips non-segmented texts in the Lines layout", () => {

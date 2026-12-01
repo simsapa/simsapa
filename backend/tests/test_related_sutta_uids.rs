@@ -548,6 +548,54 @@ mod related_text_lookup_tests {
         assert_eq!(related_text_lookup("snp1.1/pli/ms", ATT, &none_uids, &[none(TIK)]), RelatedTextLookup::Unknown);
     }
 
+    fn thai_tipitaka_candidates() -> Vec<String> {
+        uids(&[
+            "mn1/pli/ms", "mn1/pli/cst", "mn1/pli/siam", "mn1/en/sujato",
+            "mn1/th/royal", "mn1/th/mcu", "mn1/th/mbu",
+            "mn1.att/pli/cst", "mn1.att/th/mbu",
+            "an1.5/pli/ms", "an1.5/th/mcu", "an1.1-10.att/pli/cst", "an1.1-10.att/th/mbu",
+        ])
+    }
+
+    #[test]
+    fn a_thai_tipitaka_record_opens_the_thai_commentary() {
+        let c = thai_tipitaka_candidates();
+        assert_eq!(related_text_lookup("mn1/th/royal", ATT, &c, &[]), found("mn1.att/th/mbu"));
+        assert_eq!(related_text_lookup("an1.5/th/mcu", ATT, &c, &[]), found("an1.1-10.att/th/mbu"));
+        // Through the commentary table too: the Thai translation of the row's record.
+        let row = [has(ATT, "mn1.att/pli/cst")];
+        assert_eq!(related_text_lookup("mn1/th/royal", ATT, &c, &row), found("mn1.att/th/mbu"));
+        // Back from the Thai commentary, a Thai Tipiṭaka sutta.
+        assert_eq!(related_text_lookup("mn1.att/th/mbu", MULA, &c, &[]), found("mn1/th/mbu"));
+        let c = uids(&["mn1/pli/ms", "mn1/pli/siam", "mn1/th/royal", "mn1.att/th/mbu"]);
+        assert_eq!(related_text_lookup("mn1.att/th/mbu", MULA, &c, &[]), found("mn1/th/royal"));
+    }
+
+    #[test]
+    fn siam_rath_pali_opens_the_thai_commentary() {
+        let c = thai_tipitaka_candidates();
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &[]), found("mn1.att/th/mbu"));
+        let row = [has(ATT, "mn1.att/pli/cst")];
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &row), found("mn1.att/th/mbu"));
+        // Without the Thai commentary, the Pāli one.
+        let c = uids(&["mn1/pli/siam", "mn1/th/royal", "mn1.att/pli/cst"]);
+        assert_eq!(related_text_lookup("mn1/pli/siam", ATT, &c, &[]), found("mn1.att/pli/cst"));
+    }
+
+    #[test]
+    fn other_translations_keep_the_pali_commentary() {
+        let c = thai_tipitaka_candidates();
+        assert_eq!(related_text_lookup("mn1/en/sujato", ATT, &c, &[]), found("mn1.att/pli/cst"));
+        assert_eq!(related_text_lookup("mn1/pli/ms", ATT, &c, &[]), found("mn1.att/pli/cst"));
+    }
+
+    #[test]
+    fn siam_rath_pali_is_not_in_the_any_pali_tier() {
+        // Thai-script Pāli ranks with "anything", so a Roman-script edition wins.
+        let c = uids(&["mn1/pli/siam", "mn1/pli/zz", "mn1.att/de/someone"]);
+        assert_eq!(related_text_lookup("mn1.att/de/someone", MULA, &c, &[]), found("mn1/pli/zz"));
+    }
+
     #[test]
     fn a_kankhavitarani_record_is_its_own_kind_and_grays_out_nothing() {
         use simsapa_backend::helpers::{split_sutta_ref_kind, sutta_range_from_ref};

@@ -333,5 +333,18 @@ body.dark {
             background: var(--item-bullet);
             border-radius: 50%;
         }
+
+        // Not applicable on this page: grayed out, no hover feedback.
+        &.disabled {
+            opacity: 0.45;
+            cursor: default;
+
+            &:hover,
+            &:active {
+                background: none;
+                border-left: none;
+                box-shadow: none;
+            }
+        }
     }
 }

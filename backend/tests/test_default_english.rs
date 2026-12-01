@@ -137,6 +137,7 @@ fn default_columns(opened: &str) -> Vec<String> {
         columns: None,
         repeat_pali: Some(RepeatPali::Off),
         show_references: Some(false),
+        romanize_thai_pali: None,
     };
     app_data.resolve_sutta_display_options(&sutta, &overrides).columns
 }

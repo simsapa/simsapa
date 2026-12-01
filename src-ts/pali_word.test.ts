@@ -4,7 +4,7 @@
  * SuttaCentral `”ti` / `’ti` / `’”ti` / `”’ti`, CST `’’ti` / `‘‘ti` / `'nti`.
  */
 
-import { word_at_offset, expand_selection_to_word } from "./pali_word";
+import { word_at_offset, expand_selection_to_word, source_uid_of_node, selection_source_uid } from "./pali_word";
 
 /** All words of `text`, in order, as the tap handler would find them. */
 function words(text: string): string[] {
@@ -150,5 +150,43 @@ describe("a word at the start of a verse line", () => {
     selection.setBaseAndExtent(line, 0, line, 3);
     expand_selection_to_word();
     expect(selection.toString()).toBe("akaraṇaṁ");
+  });
+});
+
+describe("source_uid_of_node", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    delete (window as any).SUTTA_UID;
+  });
+
+  test("a word in a column takes the column's uid", () => {
+    (window as any).SUTTA_UID = "mn1/th/royal";
+    document.body.innerHTML =
+      "<div class='sbs-col col-0 translated' data-uid='mn1/th/royal'><p id='th'>ปุถุชน</p></div>" +
+      "<div class='sbs-col col-1 pali' data-uid='mn1/pli/siam'><p id='siam'>ปุถุชฺชโน</p></div>";
+    const siam_text = document.getElementById("siam")!.firstChild;
+    const th_text = document.getElementById("th")!.firstChild;
+    expect(source_uid_of_node(siam_text)).toBe("mn1/pli/siam");
+    expect(source_uid_of_node(th_text)).toBe("mn1/th/royal");
+  });
+
+  test("outside a column the page's uid is used", () => {
+    (window as any).SUTTA_UID = "mn1/pli/siam";
+    document.body.innerHTML = "<p id='p'>ปุถุชฺชโน</p>";
+    expect(source_uid_of_node(document.getElementById("p")!.firstChild)).toBe("mn1/pli/siam");
+    expect(source_uid_of_node(null)).toBe("mn1/pli/siam");
+  });
+
+  test("no column and no page uid gives an empty uid", () => {
+    document.body.innerHTML = "<p id='p'>word</p>";
+    expect(source_uid_of_node(document.getElementById("p")!.firstChild)).toBe("");
+  });
+
+  test("the selection's record", () => {
+    document.body.innerHTML =
+      "<span class='colcell col-1 pali' data-uid='mn1/pli/siam'><span id='w'>ปุถุชฺชโน</span></span>";
+    const node = document.getElementById("w")!.firstChild as Text;
+    document.getSelection()!.setBaseAndExtent(node, 0, node, 3);
+    expect(selection_source_uid()).toBe("mn1/pli/siam");
   });
 });

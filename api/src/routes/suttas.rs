@@ -209,7 +209,7 @@ fn ssp_columns_header(columns_json: &serde_json::Value) -> rocket::http::Header<
     rocket::http::Header::new("X-SSP-Columns", encoded)
 }
 
-/// GET /sutta_content_block?<uid>&<layout>&<columns>&<show_references>
+/// GET /sutta_content_block?<uid>&<layout>&<columns>&<show_references>&<repeat_pali>&<romanize_thai_pali>
 /// Returns just the sutta content-block HTML (the `<div class='suttacentral
 /// bilara-text …'>` wrapper incl. the Columns-mode header row) without page
 /// chrome, for in-page layout/column re-renders (the cogwheel menu and the
@@ -220,8 +220,10 @@ fn ssp_columns_header(columns_json: &serde_json::Value) -> rocket::http::Header<
 /// header on the 200 response carries the resolved column list so the client
 /// can adopt it (and notice the drop). No `window_id`: the block carries no
 /// window-specific JS (`WINDOW_ID` is page-level `js_extra`).
-#[get("/sutta_content_block?<uid>&<layout>&<columns>&<show_references>&<repeat_pali>")]
-pub fn get_sutta_content_block(uid: &str, layout: Option<&str>, columns: Option<&str>, show_references: Option<bool>, repeat_pali: Option<&str>, dbm: &State<Arc<DbManager>>) -> Result<ContentBlockResponse, (Status, RawHtml<String>)> {
+/// `romanize_thai_pali` shows a Siam Rath Pāli record (`/pli/siam`)
+/// romanized; absent → the persisted default.
+#[get("/sutta_content_block?<uid>&<layout>&<columns>&<show_references>&<repeat_pali>&<romanize_thai_pali>")]
+pub fn get_sutta_content_block(uid: &str, layout: Option<&str>, columns: Option<&str>, show_references: Option<bool>, repeat_pali: Option<&str>, romanize_thai_pali: Option<bool>, dbm: &State<Arc<DbManager>>) -> Result<ContentBlockResponse, (Status, RawHtml<String>)> {
     info(&format!("get_sutta_content_block(): uid: {}, layout: {:?}, columns: {:?}, repeat_pali: {:?}", uid, layout, columns, repeat_pali));
 
     let mut overrides = match parse_display_overrides(layout, columns, repeat_pali) {
@@ -232,6 +234,7 @@ pub fn get_sutta_content_block(uid: &str, layout: Option<&str>, columns: Option<
     // value, so an explicit parameter wins over the persisted default — this
     // is how a reader turns the references off on an anchor-opened page.
     overrides.show_references = show_references;
+    overrides.romanize_thai_pali = romanize_thai_pali;
 
     let app_data = get_app_data();
     let processed_uid = convert_verse_ref_to_sutta_uid(uid);

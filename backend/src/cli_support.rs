@@ -45,6 +45,7 @@ pub fn get_query_results(query: &str, area: SearchArea) -> Result<Vec<SearchResu
         uid_prefix: None,
         uid_suffix: None,
         include_ms_mula: true,
+        include_siam_mula: true,
         // The query is English-only, so no Pāli edition is hidden.
         pali_edition: PaliEditionPreference::Both,
         include_comm_bold_definitions: true,
@@ -129,6 +130,7 @@ pub fn fulltext_search(
         include_cst_mula: true,
         include_cst_commentary: true,
         include_ms_mula: true,
+        include_siam_mula: true,
         pali_edition,
         include_bold_definitions: true,
         dict_source_uids: None,
@@ -153,22 +155,45 @@ pub enum IndexArea {
 }
 
 /// The index directories an area / language filter selects. With neither
-/// filter, the whole index folder.
+/// filter, the whole index folder. A language's sutta directories include its
+/// bundle folders (`th` and `th.thai_tipitaka`).
 pub fn index_dirs_for(paths: &AppGlobalPaths, area: Option<IndexArea>, lang: Option<&str>) -> Vec<PathBuf> {
     match (area, lang) {
         (None, None) => vec![paths.index_dir.clone()],
         (Some(IndexArea::Suttas), None) => vec![paths.suttas_index_dir.clone()],
         (Some(IndexArea::DictWords), None) => vec![paths.dict_words_index_dir.clone()],
         (Some(IndexArea::Library), None) => vec![paths.library_index_dir.clone()],
-        (None, Some(l)) => vec![
-            paths.suttas_index_dir.join(l),
-            paths.dict_words_index_dir.join(l),
-            paths.library_index_dir.join(l),
-        ],
-        (Some(IndexArea::Suttas), Some(l)) => vec![paths.suttas_index_dir.join(l)],
+        (None, Some(l)) => {
+            let mut dirs = sutta_index_dirs_for_language(paths, l);
+            dirs.push(paths.dict_words_index_dir.join(l));
+            dirs.push(paths.library_index_dir.join(l));
+            dirs
+        }
+        (Some(IndexArea::Suttas), Some(l)) => sutta_index_dirs_for_language(paths, l),
         (Some(IndexArea::DictWords), Some(l)) => vec![paths.dict_words_index_dir.join(l)],
         (Some(IndexArea::Library), Some(l)) => vec![paths.library_index_dir.join(l)],
     }
+}
+
+/// `index/suttas/<lang>/` and every existing `index/suttas/<lang>.<bundle>/`.
+fn sutta_index_dirs_for_language(paths: &AppGlobalPaths, lang: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![paths.suttas_index_dir.join(lang)];
+    if let Ok(entries) = fs::read_dir(&paths.suttas_index_dir) {
+        let mut bundle_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                matches!(
+                    name.to_str().and_then(crate::sutta_bundles::parse_index_folder_name),
+                    Some((l, Some(_))) if l == lang
+                )
+            })
+            .map(|e| e.path())
+            .collect();
+        bundle_dirs.sort();
+        dirs.extend(bundle_dirs);
+    }
+    dirs
 }
 
 /// Delete the index directories selected by `area` / `lang`. Each removed
@@ -209,11 +234,11 @@ fn step_matches(step: &indexer::IndexStep, area: Option<IndexArea>, lang: Option
 /// area has no step there.
 pub fn filtered_index_steps(dbm: &DbManager, area: Option<IndexArea>, lang: Option<&str>) -> Result<Vec<indexer::IndexStep>> {
     let wants = |a: IndexArea| area.is_none() || area == Some(a);
-    let sutta_langs = if wants(IndexArea::Suttas) { indexer::get_sutta_languages(&dbm.appdata)? } else { Vec::new() };
+    let sutta_targets = if wants(IndexArea::Suttas) { indexer::get_sutta_index_targets(&dbm.appdata)? } else { Vec::new() };
     let dict_langs = if wants(IndexArea::DictWords) { indexer::get_dict_word_languages(&dbm.dictionaries)? } else { Vec::new() };
     let library_langs = if wants(IndexArea::Library) { indexer::get_library_languages(&dbm.appdata)? } else { Vec::new() };
 
-    Ok(indexer::plan_index_steps(&sutta_langs, &dict_langs, &library_langs)
+    Ok(indexer::plan_index_steps(&sutta_targets, &dict_langs, &library_langs)
         .into_iter()
         .filter(|s| step_matches(s, area, lang))
         .collect())
@@ -471,7 +496,7 @@ mod tests {
     use crate::search::indexer::{IndexBuildAreaSummary, IndexBuildSummary, IndexStep, IndexStepArea};
 
     fn step(area: IndexStepArea, lang: &str) -> IndexStep {
-        IndexStep { area, lang: lang.to_string() }
+        IndexStep::new(area, lang)
     }
 
     #[test]

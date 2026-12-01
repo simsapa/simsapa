@@ -363,9 +363,12 @@ Which *kinds* are listed is decided separately, by the two settings:
 `.att` is an aṭṭhakathā and one ending in `.tik` a ṭīkā, whoever made it:
 `dhp21-32.att/en/anandajoti` and `dhp21-32.att/en/daw` follow
 `include_cst_commentary` exactly as `dhp21-32.att/pli/cst` does, as do the
-`ja<N>.att/en/anandajoti` Jātaka pages, here and in search
+`ja<N>.att/en/anandajoti` Jātaka pages and the Thai Tipiṭaka's Mahamakut
+commentary (`mn1.att/th/mbu`, one record per CST aṭṭhakathā unit), here and in
+search
 ([dhammapada-commentary-anandajoti.md](./dhammapada-commentary-anandajoti.md) §2,
-[jataka-commentary-anandajoti.md](./jataka-commentary-anandajoti.md) §2).
+[jataka-commentary-anandajoti.md](./jataka-commentary-anandajoti.md) §2,
+[thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §2).
 
 The lookup runs in two steps. A `LIKE` on the group prefix
 (`related_sutta_uids_like_pattern()`: `an5.%`, `mn%`) reads **uids only**, the
@@ -452,7 +455,12 @@ The kind the tab already shows is pressed and does nothing: `text_kind_of_uid()`
 which also reads a division record's kind from its file name
 (`abh01a.att0.xml` is an aṭṭhakathā; an `.nrf` division is none of the three).
 Among several matches the same language and source as the opened record wins,
-then `pli/cst`, `pli/ms`, any Pāli record, and the lowest span.
+then another source of the same bundle and language (`same_bundle_family()`:
+from `mn1/th/royal`, the Thai commentary `mn1.att/th/mbu`), then a source of
+the same bundle in another language (`same_bundle()`: from `mn1/pli/siam`, the
+same Thai commentary), then `pli/cst`, `pli/ms`, any Roman-script Pāli record,
+and the lowest span. The Siam Rath `pli/siam` is Thai script, so outside its
+bundle it ranks with the other languages.
 
 **Which commentaries CST has at all** comes from `CST_COLLECTIONS` in
 `backend/src/cst_files.rs`: each SuttaCentral collection (`dhp`, `tha-ap`,

@@ -1,0 +1,40 @@
+# Words added to PyThaiNLP's words_th.txt for the Thai sutta index.
+#
+# Only proper names and fixed Pāli technical terms that words_th.txt splits
+# into fragments that do not match in context. A word listed here becomes one
+# token, so a part of it is no longer found by Fulltext search (Contains search
+# still finds it): never add a compound of words that are already in
+# words_th.txt, such as มหาสติปัฏฐาน.
+#
+# Changing this file changes the analyzer: it needs a new analyzer version
+# (th_segN), see README.md.
+#
+# Names
+อนาถบิณฑิก
+อนาถบิณฑิกะ
+ปเสนทิโกศล
+อุกกัฏฐา
+นาฏบุตร
+อัมพัฏฐะ
+โสณทัณฑะ
+กูฏทันตะ
+มหาลิ
+ชาลิยะ
+โปฏฐปาท
+โปฏฐปาทะ
+เกวัฏฏะ
+โลหิจจะ
+ปายาสิ
+จุนทะ
+อุทายี
+ปุณณะ
+ชีวก
+สุภัททะ
+# Terms
+ปฏิจจสมุปบาท
+อานาปานสติ
+อากาสานัญจายตนะ
+วิญญาณัญจายตนะ
+อากิญจัญญายตนะ
+เนวสัญญานาสัญญายตนะ
+สัญญาเวทยิตนิโรธ

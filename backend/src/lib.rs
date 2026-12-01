@@ -13,6 +13,10 @@ pub mod query_task;
 pub mod cst_files;
 pub mod opentipitaka;
 pub mod pali_edition;
+pub mod sutta_bundles;
+pub mod appdata_vacuum;
+pub mod thai_pali;
+pub mod thai_pali_lookup;
 pub mod sutta_uid_renames;
 pub mod footnotes;
 pub mod fulltext_status;
@@ -749,6 +753,11 @@ pub struct AppGlobalPaths {
     // written by the Sutta Languages window's language removal.
     pub remove_lang_index_dirs_marker: PathBuf,
 
+    // Marker file asking the next app start to compact appdata.sqlite3,
+    // written by the Sutta Languages window's language removal when it
+    // deleted rows. See `check_vacuum_appdata()`.
+    pub vacuum_appdata_marker: PathBuf,
+
     // Marker file holding the DPD release tag the user chose to install. The
     // next start runs the DPD upgrade window in place of the main app. See
     // docs/dpd-upgrades.md.
@@ -901,6 +910,7 @@ impl AppGlobalPaths {
         let delete_files_for_upgrade_marker = app_assets_dir.join("delete_files_for_upgrade.txt");
         let download_select_sanskrit_bundle_marker = app_assets_dir.join("download_select_sanskrit_bundle.txt");
         let remove_lang_index_dirs_marker = app_assets_dir.join("remove_lang_index_dirs.txt");
+        let vacuum_appdata_marker = app_assets_dir.join("vacuum_appdata.txt");
         let auto_start_dpd_upgrade_marker = app_assets_dir.join(crate::dpd_upgrade::marker::MARKER_FILE_NAME);
         let remove_app_assets_marker = simsapa_dir.join("remove_app_assets.txt");
 
@@ -933,6 +943,7 @@ impl AppGlobalPaths {
             delete_files_for_upgrade_marker,
             download_select_sanskrit_bundle_marker,
             remove_lang_index_dirs_marker,
+            vacuum_appdata_marker,
             auto_start_dpd_upgrade_marker,
             remove_app_assets_marker,
         }
@@ -1884,7 +1895,8 @@ pub fn append_remove_lang_index_marker(lang: &str) -> std::io::Result<()> {
 }
 
 /// Check for the remove_lang_index_dirs.txt marker file and remove the listed
-/// per-language fulltext index folders (index/suttas/<lang>).
+/// per-language fulltext index folders (index/suttas/<lang>, and a bundle's
+/// index/suttas/<lang>.<bundle>).
 ///
 /// This is called during app startup, before the fulltext searcher is opened,
 /// so no Tantivy readers hold the files (safe on Windows). The marker is
@@ -1921,9 +1933,9 @@ pub extern "C" fn check_remove_lang_index_dirs() {
     let mut all_ok = true;
 
     for lang in content.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        // Only accept plain language codes so a corrupted marker file cannot
-        // name a path outside index/suttas/.
-        if !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        // Only accept `<lang>` or `<lang>.<bundle>` folder names, so a
+        // corrupted marker file cannot name a path outside index/suttas/.
+        if crate::sutta_bundles::parse_index_folder_name(lang).is_none() {
             warn(&format!("Ignoring invalid language code in marker file: {}", lang));
             continue;
         }
@@ -1963,6 +1975,62 @@ pub extern "C" fn check_remove_lang_index_dirs() {
     } else {
         warn("Keeping remove_lang_index_dirs.txt marker file for retry on next start");
     }
+}
+
+/// Record that the next app start should compact appdata.sqlite3.
+///
+/// Called by `remove_sutta_languages()` when it deleted rows: SQLite keeps the
+/// freed pages in the file, so without this the space of a removed language
+/// (a few hundred MB for Thai with its bundle) is never returned to the device.
+pub fn write_vacuum_appdata_marker() -> std::io::Result<()> {
+    let marker_path = &get_app_globals().paths.vacuum_appdata_marker;
+    crate::appdata_vacuum::write_vacuum_marker(marker_path)?;
+    info(&format!("Recorded {} to compact appdata.sqlite3 on next start", marker_path.display()));
+    Ok(())
+}
+
+/// Whether the vacuum_appdata.txt marker asks the start to compact
+/// appdata.sqlite3. `gui.cpp` then shows `AppdataVacuumWindow.qml` while
+/// `check_vacuum_appdata()` runs on a worker thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn vacuum_appdata_pending_c() -> bool {
+    matches!(get_app_globals().paths.vacuum_appdata_marker.try_exists(), Ok(true))
+}
+
+/// Compact appdata.sqlite3 when the vacuum_appdata.txt marker asks for it.
+///
+/// Runs at startup before `init_app_data()`, when no database connection is
+/// open (`gui.cpp`, behind `AppdataVacuumWindow.qml`; the CLI's
+/// `run_headless_preamble()` right after `check_remove_lang_index_dirs()`). With too little free space, or on a failure,
+/// the marker is kept and the next start tries again; the database is replaced
+/// only by a complete, synced copy. See `appdata_vacuum.rs`.
+#[unsafe(no_mangle)]
+pub extern "C" fn check_vacuum_appdata() {
+    use crate::appdata_vacuum::{vacuum_appdata_if_marked, volume_available_space, VacuumOutcome};
+
+    let g = get_app_globals();
+    let marker_path = &g.paths.vacuum_appdata_marker;
+    if !matches!(marker_path.try_exists(), Ok(true)) {
+        return;
+    }
+
+    info("STARTUP-TRACE: check_vacuum_appdata() start");
+    let started = std::time::Instant::now();
+    let outcome = vacuum_appdata_if_marked(&g.paths.appdata_db_path, marker_path, volume_available_space);
+    match &outcome {
+        VacuumOutcome::NoMarker => {}
+        VacuumOutcome::NoDatabase => info("check_vacuum_appdata(): no appdata.sqlite3, removed the marker"),
+        VacuumOutcome::Vacuumed { bytes_before, bytes_after } => info(&format!(
+            "check_vacuum_appdata(): {} -> {} bytes", bytes_before, bytes_after
+        )),
+        VacuumOutcome::Skipped(reason) => warn(&format!(
+            "check_vacuum_appdata(): skipped, keeping the marker for the next start: {}", reason
+        )),
+        VacuumOutcome::Failed(reason) => error(&format!(
+            "check_vacuum_appdata(): failed, keeping the marker for the next start: {}", reason
+        )),
+    }
+    info(&format!("STARTUP-TRACE: check_vacuum_appdata() end, {:?}", started.elapsed()));
 }
 
 /// Marker file content asking `check_remove_app_assets()` to keep the user

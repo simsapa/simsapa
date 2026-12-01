@@ -43,7 +43,8 @@ use tar::Archive;
 
 use simsapa_backend::app_data::AppData;
 use simsapa_backend::app_settings::LANGUAGES_JSON;
-use simsapa_backend::asset_helpers::import_suttas_lang_to_appdata;
+use simsapa_backend::asset_helpers::{clear_replaced_sutta_index_dirs, import_suttas_lang_to_appdata, is_sutta_import_db_name};
+use simsapa_backend::sutta_bundles::{LanguageBundleEntry, language_bundles_from_json};
 use simsapa_backend::cips_update::status_is_retryable;
 use simsapa_backend::errln;
 use simsapa_backend::logger::{error, info, warn};
@@ -123,6 +124,10 @@ pub struct LanguageInfo {
     pub code: String,
     pub name: String,
     pub sutta_count: u64,
+    /// The bundle that selecting the language also downloads (`th`: the Thai
+    /// Tipiṭaka), when the embedded `languages.json` describes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<LanguageBundleEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,9 +164,15 @@ pub fn parse_language_input(input: &str) -> Vec<String> {
 }
 
 /// The downloadable languages from the embedded `languages.json`, without the
-/// base languages, sorted by code (as `AssetManager::get_available_languages`).
+/// base languages, sorted by code (as `AssetManager::get_available_languages`),
+/// each with the bundle it brings.
 pub fn available_languages() -> Vec<LanguageInfo> {
-    let list: Vec<serde_json::Value> = match serde_json::from_str(LANGUAGES_JSON) {
+    languages_from_json(LANGUAGES_JSON)
+}
+
+pub(crate) fn languages_from_json(languages_json: &str) -> Vec<LanguageInfo> {
+    let bundles = language_bundles_from_json(languages_json);
+    let list: Vec<serde_json::Value> = match serde_json::from_str(languages_json) {
         Ok(v) => v,
         Err(e) => {
             error(&format!("Failed to parse languages.json: {}", e));
@@ -179,6 +190,7 @@ pub fn available_languages() -> Vec<LanguageInfo> {
                 code: code.to_string(),
                 name: o.get("name")?.as_str()?.to_string(),
                 sutta_count: o.get("sutta_count")?.as_u64()?,
+                bundle: bundles.iter().find(|b| b.language == code).cloned(),
             })
         })
         .collect();
@@ -207,7 +219,16 @@ pub fn invalid_codes(codes: &[String], available: &[LanguageInfo]) -> Vec<String
 
 /// The download URLs, as `run_download()` builds them. The `v` prefix is added
 /// for language-only downloads too (the GUI adds it only for an initial setup).
-pub fn setup_urls(github_repo: &str, version_tag: &str, is_initial: bool, langs: &[String]) -> Vec<String> {
+/// A language with a bundle in `available` brings the bundle's archive after
+/// its own (`th`: `suttas_bundle_thai_tipitaka.tar.bz2`), as the GUI's
+/// `LanguageBundleHelper.urls_for_languages()` does.
+pub fn setup_urls(
+    github_repo: &str,
+    version_tag: &str,
+    is_initial: bool,
+    langs: &[String],
+    available: &[LanguageInfo],
+) -> Vec<String> {
     let version = if version_tag.starts_with('v') {
         version_tag.to_string()
     } else {
@@ -221,8 +242,32 @@ pub fn setup_urls(github_repo: &str, version_tag: &str, is_initial: bool, langs:
     }
     for lang in langs.iter().filter(|l| !BASE_LANGUAGES.contains(&l.as_str())) {
         urls.push(format!("{}suttas_lang_{}.tar.bz2", base, lang));
+        if let Some(bundle) = language_bundle(lang, available) {
+            urls.push(format!("{}suttas_bundle_{}.tar.bz2", base, bundle.code));
+        }
     }
     urls
+}
+
+fn language_bundle<'a>(lang: &str, available: &'a [LanguageInfo]) -> Option<&'a LanguageBundleEntry> {
+    available.iter().find(|l| l.code == lang).and_then(|l| l.bundle.as_ref())
+}
+
+/// One line per selected language that brings a bundle, for the archive list
+/// before the confirmation.
+pub fn bundle_notes(langs: &[String], available: &[LanguageInfo]) -> Vec<String> {
+    langs
+        .iter()
+        .filter_map(|lang| {
+            let b = language_bundle(lang, available)?;
+            let collections = if b.collections_label.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", b.collections_label)
+            };
+            Some(format!("Language {} includes the {}{}.", lang, b.title, collections))
+        })
+        .collect()
 }
 
 /// The last path segment of a URL, without a query or fragment.
@@ -232,8 +277,11 @@ pub fn archive_file_name(url: &str) -> Option<String> {
     if name.is_empty() { None } else { Some(name.to_string()) }
 }
 
+/// A language (`suttas_lang_*`) or bundle (`suttas_bundle_*`) archive, whose
+/// database is imported into `appdata.sqlite3`.
 fn is_language_archive(file_name: &str) -> bool {
-    file_name.starts_with("suttas_lang_") && file_name.ends_with(".tar.bz2")
+    (file_name.starts_with("suttas_lang_") || file_name.starts_with("suttas_bundle_"))
+        && file_name.ends_with(".tar.bz2")
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +360,14 @@ pub fn list_languages(json: bool) -> CliResult {
     }
     for l in &langs {
         outln!("{:<6}{}  ({} suttas)", l.code, l.name, l.sutta_count);
+        if let Some(b) = &l.bundle {
+            let collections = if b.collections_label.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", b.collections_label)
+            };
+            outln!("      + {}{}", b.title, collections);
+        }
     }
     Ok(())
 }
@@ -403,13 +459,16 @@ pub fn run(args: &SetupArgs, json: bool) -> CliResult {
     errln!("Looking up the database release for Simsapa {}…", get_app_version());
     let release = lookup_release(args.channel())?;
 
-    let urls = setup_urls(&release.github_repo, &release.version_tag, is_initial, &langs);
+    let urls = setup_urls(&release.github_repo, &release.version_tag, is_initial, &langs, &available);
     let file_names: Vec<String> = urls.iter().filter_map(|u| archive_file_name(u)).collect();
 
     errln!();
     errln!("Release {} from github.com/{}. Archives:", release.version_tag, release.github_repo);
     for name in &file_names {
         errln!("  {}", name);
+    }
+    for note in bundle_notes(&langs, &available) {
+        errln!("{}", note);
     }
     errln!("Destination: {}", paths.app_assets_dir.display());
     if is_initial {
@@ -724,20 +783,22 @@ fn install_archives(
             info(&format!("Successfully imported {}", file_name));
         }
 
-        // A language archive's own fulltext index (index/suttas/<lang>/) is
-        // merged into app-assets/index/ here.
+        // A language or bundle archive's own fulltext index
+        // (index/suttas/<folder>/) replaces the installed one whole: a merge
+        // would leave the old segment files beside the new meta.json.
+        clear_replaced_sutta_index_dirs(&folders.extract_temp, &folders.app_assets);
         move_folder_contents(&folders.extract_temp, &folders.app_assets)
             .map_err(|e| InstallError::Failed(format!("Failed to move files: {}", e)))?;
     }
     Ok(())
 }
 
-/// Import an extracted `suttas_lang_*` archive. `import_suttas_lang_to_appdata`
-/// logs a failed database import and still returns `Ok`, and returns `Ok` when
-/// it finds no database at all; it removes each database it did import. So the
-/// outcome is read from the folder: the archive must hold a language database,
-/// and none may be left afterwards. Otherwise the leftover database would be
-/// moved into `app-assets/` and setup would report success.
+/// Import an extracted `suttas_lang_*` or `suttas_bundle_*` archive.
+/// `import_suttas_lang_to_appdata` returns an error when a database failed to
+/// import, but `Ok` when it finds no database at all; it removes each database
+/// it did import. So the folder is checked as well: the archive must hold a
+/// language database, and none may be left afterwards. Otherwise the leftover
+/// database would be moved into `app-assets/` and setup would report success.
 fn import_language_archive(
     extract_dir: &Path,
     file_name: &str,
@@ -750,7 +811,7 @@ fn import_language_archive(
     };
 
     if databases("before the import")?.is_empty() {
-        return Err(failed("the archive contains no suttas_lang_*.sqlite3 database".to_string()));
+        return Err(failed("the archive contains no suttas_lang_*.sqlite3 or suttas_bundle_*.sqlite3 database".to_string()));
     }
     import_lang(extract_dir).map_err(failed)?;
 
@@ -761,8 +822,8 @@ fn import_language_archive(
     Ok(())
 }
 
-/// The `suttas_lang_*.sqlite3` files in `dir`, as `import_suttas_lang_to_appdata`
-/// selects them.
+/// The `suttas_lang_*.sqlite3` and `suttas_bundle_*.sqlite3` files in `dir`,
+/// as `import_suttas_lang_to_appdata` selects them.
 fn language_databases(dir: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -771,8 +832,7 @@ fn language_databases(dir: &Path) -> io::Result<Vec<String>> {
             continue;
         }
         if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && name.starts_with("suttas_lang_")
-            && name.ends_with(".sqlite3")
+            && is_sutta_import_db_name(name)
         {
             names.push(name.to_string());
         }
@@ -1058,8 +1118,8 @@ mod tests {
     #[test]
     fn test_split_available() {
         let available = vec![
-            LanguageInfo { code: "de".into(), name: "German".into(), sutta_count: 1 },
-            LanguageInfo { code: "hu".into(), name: "Hungarian".into(), sutta_count: 1 },
+            LanguageInfo { code: "de".into(), name: "German".into(), sutta_count: 1, bundle: None },
+            LanguageInfo { code: "hu".into(), name: "Hungarian".into(), sutta_count: 1, bundle: None },
         ];
         let codes: Vec<String> = ["hu", "xx", "en", "de"].iter().map(|s| s.to_string()).collect();
         let (kept, dropped) = split_available(&codes, &available);
@@ -1098,7 +1158,7 @@ mod tests {
 
     #[test]
     fn test_setup_urls_initial() {
-        let urls = setup_urls("simsapa/simsapa-ng-assets", "1.1.0", true, &codes(&["hu", "en"]));
+        let urls = setup_urls("simsapa/simsapa-ng-assets", "1.1.0", true, &codes(&["hu", "en"]), &available_languages());
         let base = "https://github.com/simsapa/simsapa-ng-assets/releases/download/v1.1.0/";
         assert_eq!(
             urls,
@@ -1114,7 +1174,7 @@ mod tests {
 
     #[test]
     fn test_setup_urls_languages_only_gets_the_v_prefix() {
-        let urls = setup_urls("r/a", "1.1.0", false, &codes(&["de", "pt"]));
+        let urls = setup_urls("r/a", "1.1.0", false, &codes(&["de", "pt"]), &available_languages());
         assert_eq!(
             urls,
             vec![
@@ -1122,8 +1182,45 @@ mod tests {
                 "https://github.com/r/a/releases/download/v1.1.0/suttas_lang_pt.tar.bz2",
             ]
         );
-        let urls = setup_urls("r/a", "v1.1.0", false, &codes(&["de"]));
+        let urls = setup_urls("r/a", "v1.1.0", false, &codes(&["de"]), &available_languages());
         assert_eq!(urls, vec!["https://github.com/r/a/releases/download/v1.1.0/suttas_lang_de.tar.bz2"]);
+    }
+
+    const BUNDLE_LANGUAGES_JSON: &str = r#"[
+      {"code": "de", "name": "Deutsch", "sutta_count": 5},
+      {"code": "th", "name": "ไทย", "sutta_count": 7,
+       "bundle": {"code": "thai_tipitaka", "title": "Thai Tipiṭaka", "archive_bytes": 10,
+                  "installed_bytes": 20, "counts": {"siam": 1, "royal": 2, "mcu": 3, "mbu": 4},
+                  "collections": ["dn", "mn"]}}
+    ]"#;
+
+    #[test]
+    fn test_setup_urls_with_and_without_the_bundle() {
+        let available = languages_from_json(BUNDLE_LANGUAGES_JSON);
+        let base = "https://github.com/r/a/releases/download/v1.1.0/";
+        assert_eq!(
+            setup_urls("r/a", "1.1.0", false, &codes(&["th", "de"]), &available),
+            vec![
+                format!("{base}suttas_lang_th.tar.bz2"),
+                format!("{base}suttas_bundle_thai_tipitaka.tar.bz2"),
+                format!("{base}suttas_lang_de.tar.bz2"),
+            ]
+        );
+        assert_eq!(
+            setup_urls("r/a", "1.1.0", false, &codes(&["de"]), &available),
+            vec![format!("{base}suttas_lang_de.tar.bz2")]
+        );
+        // A languages.json without the bundle object fetches the language only.
+        let without = languages_from_json(r#"[{"code": "th", "name": "ไทย", "sutta_count": 7}]"#);
+        assert_eq!(
+            setup_urls("r/a", "1.1.0", false, &codes(&["th"]), &without),
+            vec![format!("{base}suttas_lang_th.tar.bz2")]
+        );
+        assert_eq!(
+            bundle_notes(&codes(&["de", "th"]), &available),
+            vec!["Language th includes the Thai Tipiṭaka (DN, MN).".to_string()]
+        );
+        assert!(bundle_notes(&codes(&["th"]), &without).is_empty());
     }
 
     #[test]
@@ -1234,6 +1331,38 @@ mod tests {
                 ]),
             ),
         ]
+    }
+
+    #[test]
+    fn test_bundle_archive_is_imported_and_replaces_its_index_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = folders(dir.path());
+        let old = f.app_assets.join("index/suttas/xx.dummy_bundle");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("old.segment"), b"old").unwrap();
+        let archives = vec![(
+            "suttas_bundle_dummy_bundle.tar.bz2".to_string(),
+            tar_bz2(&[
+                ("suttas_bundle_dummy_bundle.sqlite3", b"bundle db"),
+                ("index/suttas/xx.dummy_bundle/meta.json", b"{}"),
+            ]),
+        )];
+        let (base, _) = serve(archives, Serve::Ok);
+        let urls = vec![format!("{base}/suttas_bundle_dummy_bundle.tar.bz2")];
+
+        let imported: Mutex<usize> = Mutex::new(0);
+        let import_lang = |d: &Path| {
+            fs::remove_file(d.join("suttas_bundle_dummy_bundle.sqlite3")).map_err(|e| e.to_string())?;
+            *imported.lock().unwrap() += 1;
+            Ok(())
+        };
+        let cancel = AtomicBool::new(false);
+        download_and_install(&urls, &f, false, &cancel, &no_wait(), &import_lang).unwrap();
+
+        assert_eq!(*imported.lock().unwrap(), 1);
+        assert!(old.join("meta.json").is_file());
+        assert!(!old.join("old.segment").exists(), "the old index files are removed, not merged");
+        assert!(!f.app_assets.join("suttas_bundle_dummy_bundle.sqlite3").exists());
     }
 
     #[test]

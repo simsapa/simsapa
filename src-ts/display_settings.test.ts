@@ -119,7 +119,7 @@ describe("display_settings scope semantics", () => {
     const handler = jest.fn();
     ds.set_rerender_handler(handler);
     ds.set_layout("sidebyside");
-    expect(handler).toHaveBeenCalledWith("sidebyside", "off", false);
+    expect(handler).toHaveBeenCalledWith("sidebyside", "off", false, false);
     jest.advanceTimersByTime(300);
     expect(save_settings_calls(fetch_mock).length).toBe(1);
     expect(ds.get_settings().layout).toBe("sidebyside");
@@ -130,7 +130,7 @@ describe("display_settings scope semantics", () => {
     ds.set_rerender_handler(handler);
     ds.on_scope_changed("this_view");
     ds.set_layout("sidebyside");
-    expect(handler).toHaveBeenCalledWith("sidebyside", "off", false);
+    expect(handler).toHaveBeenCalledWith("sidebyside", "off", false, false);
     jest.advanceTimersByTime(1000);
     expect(save_settings_calls(fetch_mock).length).toBe(0);
   });
@@ -147,7 +147,7 @@ describe("display_settings scope semantics", () => {
     const handler = jest.fn();
     ds.set_rerender_handler(handler);
     ds.set_repeat_pali("atend");
-    expect(handler).toHaveBeenCalledWith("linebyline", "atend", false);
+    expect(handler).toHaveBeenCalledWith("linebyline", "atend", false, false);
     jest.advanceTimersByTime(300);
     expect(save_settings_calls(fetch_mock).length).toBe(1);
     expect(ds.get_settings().repeat_pali).toBe("atend");
@@ -173,7 +173,7 @@ describe("display_settings scope semantics", () => {
     const handler = jest.fn();
     ds.set_rerender_handler(handler);
     ds.set_show_references(true);
-    expect(handler).toHaveBeenCalledWith("linebyline", "off", true);
+    expect(handler).toHaveBeenCalledWith("linebyline", "off", true, false);
     jest.advanceTimersByTime(300);
     const body = JSON.parse(save_settings_calls(fetch_mock)[0][1].body);
     expect(body.show_references).toBe(true);
@@ -190,7 +190,7 @@ describe("display_settings scope semantics", () => {
     ds.set_rerender_handler(handler);
     ds.on_scope_changed("this_view");
     ds.set_show_references(true);
-    expect(handler).toHaveBeenCalledWith("linebyline", "off", true);
+    expect(handler).toHaveBeenCalledWith("linebyline", "off", true, false);
     jest.advanceTimersByTime(1000);
     expect(save_settings_calls(fetch_mock).length).toBe(0);
   });
@@ -202,7 +202,7 @@ describe("display_settings scope semantics", () => {
     handler.mockClear();
     ds.reset_all();
     expect(ds.get_settings().show_references).toBe(false);
-    expect(handler).toHaveBeenCalledWith("linebyline", "off", false);
+    expect(handler).toHaveBeenCalledWith("linebyline", "off", false, false);
   });
 });
 
@@ -322,6 +322,156 @@ describe("show_references initial state", () => {
     ds.init_display_settings();
     expect(ds.get_settings().show_references).toBe(true);
     expect(active_reference_value()).toBe("on");
+  });
+});
+
+describe("Romanize Thai-script Pāli", () => {
+  let fetch_mock: jest.Mock;
+
+  function build_dom(): void {
+    document.body.innerHTML = `
+      <div class="menu-item disabled" data-action="romanize-thai-pali">Romanize Thai-script Pāli</div>
+      <button id="displaySettingsButton"></button>
+      <div id="displaySettingsPanel">
+        <div class="ds-segmented" data-setting="romanize-thai-pali">
+          <button type="button" class="ds-seg-btn" data-value="off">Off</button>
+          <button type="button" class="ds-seg-btn" data-value="on">On</button>
+        </div>
+      </div>`;
+  }
+
+  function menu_item(): HTMLElement {
+    return document.querySelector<HTMLElement>(".menu-item[data-action='romanize-thai-pali']")!;
+  }
+
+  function active_romanize_value(): string | undefined {
+    const active = document.querySelector<HTMLButtonElement>(
+      ".ds-segmented[data-setting='romanize-thai-pali'] .ds-seg-btn.active");
+    return active?.dataset.value;
+  }
+
+  function page(opened: string, layout: string, columns: string[], romanize: boolean): void {
+    (globalThis as any).SUTTA_UID = opened;
+    (globalThis as any).SUTTA_DISPLAY = {
+      layout,
+      columns: columns.map((uid) => ({ uid, label: uid, author: "a", is_pali: uid.includes("/pli/") })),
+      show_references: false,
+      romanize_thai_pali: romanize,
+      defaults: { layout, romanize_thai_pali: romanize },
+    };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    ds.reset_module_state_for_tests();
+    fetch_mock = jest.fn().mockResolvedValue({ ok: true, text: async () => "" });
+    (globalThis as any).fetch = fetch_mock;
+    (globalThis as any).API_URL = "http://localhost:4848";
+    build_dom();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    document.body.innerHTML = "";
+    delete (globalThis as any).SUTTA_UID;
+  });
+
+  test("off by default", () => {
+    expect(ds.built_in_defaults().romanize_thai_pali).toBe(false);
+  });
+
+  test("the menu item is enabled only when a Siam Rath Pāli text is shown", () => {
+    page("mn1/pli/siam", "solo", ["mn1/pli/siam", "mn1/th/royal"], false);
+    ds.init_display_settings();
+    expect(menu_item().classList.contains("disabled")).toBe(false);
+
+    // A Thai translation with the Siam Rath column beside it.
+    page("mn1/th/royal", "sidebyside", ["mn1/pli/siam", "mn1/th/royal"], false);
+    ds.sync_romanize_menu_item();
+    expect(menu_item().classList.contains("disabled")).toBe(false);
+
+    // Solo shows only the opened text.
+    page("mn1/th/royal", "solo", ["mn1/pli/siam", "mn1/th/royal"], false);
+    ds.sync_romanize_menu_item();
+    expect(menu_item().classList.contains("disabled")).toBe(true);
+
+    page("mn1/pli/ms", "linebyline", ["mn1/pli/ms", "mn1/en/sujato"], false);
+    ds.sync_romanize_menu_item();
+    expect(menu_item().classList.contains("disabled")).toBe(true);
+    expect(menu_item().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  test("the menu item is disabled on a page already romanized by the setting", () => {
+    page("mn1/pli/siam", "solo", ["mn1/pli/siam"], true);
+    ds.init_display_settings();
+    expect(ds.get_settings().romanize_thai_pali).toBe(true);
+    expect(active_romanize_value()).toBe("on");
+    expect(menu_item().classList.contains("disabled")).toBe(true);
+    jest.advanceTimersByTime(1000);
+    expect(save_settings_calls(fetch_mock).length).toBe(0);
+  });
+
+  test("the menu action romanizes this view once, without touching the setting", () => {
+    page("mn1/pli/siam", "solo", ["mn1/pli/siam"], false);
+    ds.init_display_settings();
+    // A second init must not add a second listener.
+    ds.init_display_settings();
+    const handler = jest.fn();
+    ds.set_rerender_handler(handler);
+
+    document.dispatchEvent(new CustomEvent("ssp-romanize-once"));
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith("solo", "off", false, true);
+    // The setting and its panel control are unchanged, and nothing is saved.
+    expect(ds.get_settings().romanize_thai_pali).toBe(false);
+    expect(active_romanize_value()).toBe("off");
+    jest.advanceTimersByTime(1000);
+    expect(save_settings_calls(fetch_mock).length).toBe(0);
+    // Done: the item is grayed out, and a second click does nothing.
+    expect(menu_item().classList.contains("disabled")).toBe(true);
+    document.dispatchEvent(new CustomEvent("ssp-romanize-once"));
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    // A later layout change keeps this view romanized.
+    ds.set_layout("sidebyside");
+    expect(handler).toHaveBeenLastCalledWith("sidebyside", "off", false, true);
+  });
+
+  test("a panel Romanize choice takes over from the one-off action", () => {
+    page("mn1/pli/siam", "solo", ["mn1/pli/siam"], false);
+    ds.init_display_settings();
+    const handler = jest.fn();
+    ds.set_rerender_handler(handler);
+    ds.romanize_once();
+    handler.mockClear();
+
+    // Off while the view is romanized once: back to Thai script.
+    ds.set_romanize_thai_pali(false);
+    expect(handler).toHaveBeenCalledWith("solo", "off", false, false);
+    expect(menu_item().classList.contains("disabled")).toBe(false);
+  });
+
+  test("the menu event does nothing on a page without a Siam Rath Pāli text", () => {
+    page("mn1/pli/ms", "solo", ["mn1/pli/ms"], false);
+    ds.init_display_settings();
+    const handler = jest.fn();
+    ds.set_rerender_handler(handler);
+    document.dispatchEvent(new CustomEvent("ssp-romanize-once"));
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  test("the panel control sets and persists the option", () => {
+    page("mn1/pli/siam", "solo", ["mn1/pli/siam"], false);
+    ds.init_display_settings();
+    const handler = jest.fn();
+    ds.set_rerender_handler(handler);
+    document.querySelector<HTMLButtonElement>(
+      ".ds-segmented[data-setting='romanize-thai-pali'] .ds-seg-btn[data-value='on']")!.click();
+    expect(ds.get_settings().romanize_thai_pali).toBe(true);
+    expect(handler).toHaveBeenCalledWith("solo", "off", false, true);
+    jest.advanceTimersByTime(300);
+    const body = JSON.parse(save_settings_calls(fetch_mock)[0][1].body);
+    expect(body.romanize_thai_pali).toBe(true);
   });
 });
 
@@ -519,6 +669,12 @@ describe("apply_css_vars", () => {
     // Idempotent: re-arranging an atend list under off collapses it.
     expect(ds.arrange_display_columns([pali, tr, pali], "off").map((c) => c.uid))
       .toEqual(["mn1/pli/ms", "mn1/en/sujato"]);
+    // A second Pāli edition is placed as a translation, not collapsed.
+    const siam = { uid: "mn1/pli/siam", label: "Pāli", author: "pali", is_pali: true };
+    expect(ds.arrange_display_columns([pali, tr, siam], "off").map((c) => c.uid))
+      .toEqual(["mn1/pli/ms", "mn1/en/sujato", "mn1/pli/siam"]);
+    expect(ds.arrange_display_columns([pali, siam, pali, tr], "off").map((c) => c.uid))
+      .toEqual(["mn1/pli/ms", "mn1/pli/siam", "mn1/en/sujato"]);
     // No Pāli column / no translations.
     expect(ds.arrange_display_columns([tr], "atend").map((c) => c.uid))
       .toEqual(["mn1/en/sujato"]);

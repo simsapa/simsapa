@@ -26,6 +26,7 @@ pub mod parse_cips_index;
 pub mod navigation_tree;
 pub mod preflight;
 pub mod source_paths;
+pub mod thai_tipitaka;
 
 use anyhow::{Result, Context};
 use chrono::{DateTime, Local};
@@ -135,6 +136,8 @@ pub struct BootstrapOptions {
     pub skip_dpd: bool,
     pub skip_languages: bool,
     pub only_languages: Option<String>,
+    /// `--only-bundles`: comma-separated bundle codes.
+    pub only_bundles: Option<String>,
     pub limit: Option<i32>,
     /// Also skips the `VACUUM` of each database: it only shrinks the files
     /// for their archives.
@@ -171,6 +174,7 @@ pub fn bootstrap(options: BootstrapOptions) -> Result<()> {
         skip_dpd,
         skip_languages,
         only_languages,
+        only_bundles,
         limit,
         skip_archives,
     } = options;
@@ -188,13 +192,26 @@ pub fn bootstrap(options: BootstrapOptions) -> Result<()> {
         logger::info("--skip-languages flag set: Additional languages bootstrap will be skipped ('en', 'pli' will be still included)");
     }
 
-    // Parse the only_languages parameter into a vector of language codes
-    let only_languages_vec: Option<Vec<String>> = only_languages.clone().map(|langs| {
-        langs.split(',')
-            .map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect()
-    });
+    let parse_codes = |codes: &Option<String>| -> Option<Vec<String>> {
+        codes.as_ref().map(|codes| {
+            codes.split(',')
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+    };
+    let only_bundles_vec = parse_codes(&only_bundles);
+    if let Some(ref codes) = only_bundles_vec {
+        for code in codes {
+            if simsapa_backend::sutta_bundles::bundle_by_code(code).is_none() {
+                anyhow::bail!("--only-bundles: unknown bundle code: {}", code);
+            }
+        }
+        logger::info(&format!("--only-bundles flag set: Building bundles: {:?}", codes));
+    }
+    // `--only-bundles` without `--only-languages` imports no language.
+    let only_languages_vec = preflight::language_filter(
+        parse_codes(&only_languages).as_deref(), only_bundles_vec.as_deref());
 
     if let Some(ref langs) = only_languages_vec {
         logger::info(&format!("--only-languages flag set: Only importing languages: {:?}", langs));
@@ -236,7 +253,7 @@ pub fn bootstrap(options: BootstrapOptions) -> Result<()> {
     // anything is written: `clean_and_create_folders()` below empties `dist/`,
     // so a source found missing later costs the previous build as well.
     let steps = preflight::PreflightSteps::from_flags(
-        skip_appdata, skip_dpd, skip_languages, only_languages_vec.as_deref());
+        skip_appdata, skip_dpd, skip_languages, only_languages_vec.as_deref(), only_bundles_vec.as_deref());
     let run_sc_languages = steps.sc_languages;
     preflight::run_preflight(&bootstrap_assets_dir, &steps)?;
 
@@ -722,6 +739,17 @@ RELEASE_CHANNEL=development
         }
     }
 
+    // The Thai Tipiṭaka aligned database is read before the languages: the
+    // `th` import leaves out the SuttaCentral Royal texts the bundle carries.
+    let aligned_db_path = bootstrap_assets_dir.join(source_paths::thai_tipitaka_aligned_db());
+    let thai_aligned = if steps.thai_tipitaka {
+        let mut conn = thai_tipitaka::open_aligned_db(&aligned_db_path)?;
+        Some(thai_tipitaka::read_aligned(&mut conn)?)
+    } else {
+        None
+    };
+    let bundled_royal_nikayas = thai_aligned.as_ref().map(thai_tipitaka::royal_nikayas).unwrap_or_default();
+
     logger::info("=== Bootstrap Languages from SuttaCentral ===");
 
     // Import suttas for each language from SuttaCentral ArangoDB. sc-data and
@@ -758,7 +786,8 @@ RELEASE_CHANNEL=development
                                 run_migrations(&mut lang_conn)?;
 
                                 // Import suttas for this language
-                                let mut importer = SuttaCentralImporter::new(sc_data_dir.clone(), lang, limit);
+                                let mut importer = SuttaCentralImporter::new(sc_data_dir.clone(), lang, limit)
+                                    .with_bundled_royal_nikayas(bundled_royal_nikayas.clone());
                                 match importer.import(&mut lang_conn) {
                                     Ok(_) => {
                                         // Check if any suttas were actually imported
@@ -810,7 +839,7 @@ RELEASE_CHANNEL=development
                                                 // The leftover index must go either way: see cleanup_language_index_dir().
                                                 cleanup_language_index_dir(&lang_index_dir, lang);
                                             } else {
-                                                match create_language_archive(&lang_db_path, &lang_index_dir, &assets_dir, &release_databases_dir) {
+                                                match create_language_archive(&lang_db_path, std::slice::from_ref(&lang_index_dir), &assets_dir, &release_databases_dir) {
                                                     Ok(_) => {
                                                         logger::info(&format!("Successfully created archive for language: {}", lang));
                                                         cleanup_language_index_dir(&lang_index_dir, lang);
@@ -888,7 +917,7 @@ RELEASE_CHANNEL=development
                 // Create archive with database and index directory
                 let lang_index_dir = globals.paths.suttas_index_dir.join(lang);
                 if !skip_archives {
-                    create_language_archive(&lang_db_path, &lang_index_dir, &assets_dir, &release_databases_dir)?;
+                    create_language_archive(&lang_db_path, std::slice::from_ref(&lang_index_dir), &assets_dir, &release_databases_dir)?;
                 }
                 cleanup_language_index_dir(&lang_index_dir, lang);
             } else {
@@ -900,6 +929,46 @@ RELEASE_CHANNEL=development
         }
     } else {
         logger::info("Skipping Hungarian from Buddha Ujja bootstrap");
+    }
+
+    logger::info("=== Bootstrap the Thai Tipiṭaka bundle ===");
+
+    if let Some(ref aligned) = thai_aligned {
+        let db = suttacentral::connect_to_arangodb()
+            .context("Failed to connect to ArangoDB for the Pāli titles")?;
+        let pali_titles = suttacentral::get_titles(&db, "pli")?;
+        // The CST aṭṭhakathā units the Mahamakut commentary is merged into.
+        let att_units = tipitaka_xml::att_units(&cst_fragments_db_path)?;
+        // The same folder as `AppGlobalPaths::suttas_index_dir`, which is
+        // `<app-assets>/index/suttas`.
+        let suttas_index_dir = assets_dir.join("index").join("suttas");
+        thai_tipitaka::bootstrap_bundle(
+            aligned,
+            &pali_titles,
+            &att_units,
+            &thai_tipitaka::BundleStepPaths {
+                aligned_db: &aligned_db_path,
+                assets_dir: &assets_dir,
+                release_databases_dir: &release_databases_dir,
+                suttas_index_dir: &suttas_index_dir,
+            },
+            skip_archives,
+        )?;
+
+        // The release must not carry the Royal texts twice.
+        let lang_th_db = assets_dir.join("suttas_lang_th.sqlite3");
+        if matches!(lang_th_db.try_exists(), Ok(true)) {
+            thai_tipitaka::check_lang_th_without_bundled_royal(&lang_th_db, &bundled_royal_nikayas)?;
+        } else {
+            logger::warn(&format!(
+                "This release has the Thai Tipiṭaka bundle but no suttas_lang_th: release it only with a \
+                 suttas_lang_th built together with this bundle, which leaves out the SuttaCentral Royal \
+                 texts of {:?}",
+                bundled_royal_nikayas
+            ));
+        }
+    } else {
+        logger::info("Skipping the Thai Tipiṭaka bundle");
     }
 
     // Per-language sutta DBs above were imported into separate
@@ -915,9 +984,9 @@ RELEASE_CHANNEL=development
 
     logger::info("=== Release Info ===");
 
-    write_release_info(&assets_dir, &release_dir)?;
+    write_release_info(&assets_dir, &release_dir, &release_databases_dir)?;
 
-    if !skip_languages && only_languages.is_none() {
+    if !skip_languages && only_languages_vec.is_none() {
         logger::info("=== Copy languages.json to assets/ ===");
 
         // Copy languages.json from release_dir to the Simsapa project's assets/ folder
@@ -1044,7 +1113,7 @@ pub fn clean_and_create_folders(
 /// is made before anything opens the file (`dpd::prepare_dpd_output()`), since
 /// it needs an exclusive lock. A leftover `-journal` means a write is still
 /// open or was interrupted.
-fn ensure_archivable_db(db_path: &Path) -> Result<()> {
+pub(crate) fn ensure_archivable_db(db_path: &Path) -> Result<()> {
     let mode = journal_mode(db_path)?;
     if mode == "wal" {
         anyhow::bail!(
@@ -1181,14 +1250,16 @@ pub fn create_index_archive(assets_dir: &Path, release_databases_dir: &Path) -> 
     Ok(())
 }
 
-/// Create a per-language archive containing the .sqlite3 file and the sutta index directory.
+/// Create a per-language archive containing the .sqlite3 file and its sutta
+/// index directories.
 ///
 /// The archive is named after the database (e.g., `suttas_lang_hu.tar.bz2`) and contains:
 /// - `suttas_lang_hu.sqlite3`
-/// - `index/suttas/hu/` (if the index directory exists)
+/// - each of `index_dirs` that exists, relative to `assets_dir`: `index/suttas/hu/`,
+///   or for a bundle `index/suttas/th.thai_tipitaka/` and `index/suttas/pli.thai_tipitaka/`
 pub fn create_language_archive(
     db_path: &Path,
-    lang_index_dir: &Path,
+    index_dirs: &[PathBuf],
     assets_dir: &Path,
     release_databases_dir: &Path,
 ) -> Result<()> {
@@ -1207,11 +1278,18 @@ pub fn create_language_archive(
         .arg(&tar_name)
         .arg(db_name);
 
-    // Include the index directory if it exists (relative to assets_dir)
-    if let Ok(true) = lang_index_dir.try_exists() {
-        // Get the relative path from assets_dir to the index dir
-        if let Ok(rel_path) = lang_index_dir.strip_prefix(assets_dir) {
-            cmd.arg(rel_path.to_str().unwrap_or(""));
+    // Include each index directory that exists (relative to assets_dir)
+    for index_dir in index_dirs {
+        if let Ok(true) = index_dir.try_exists() {
+            match index_dir.strip_prefix(assets_dir) {
+                Ok(rel_path) => {
+                    cmd.arg(rel_path.to_str().unwrap_or(""));
+                }
+                Err(_) => anyhow::bail!(
+                    "{} is not under {}: it cannot go into {}",
+                    index_dir.display(), assets_dir.display(), tar_name
+                ),
+            }
         }
     }
 
@@ -1271,12 +1349,98 @@ pub fn cleanup_language_index_dir(lang_index_dir: &Path, lang: &str) {
     }
 }
 
-/// Language information with sutta count
+/// Language information with sutta count, one entry of `languages.json`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct LanguageInfo {
     pub code: String,
     pub name: String,
     pub sutta_count: usize,
+    /// The sutta bundle the language brings, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<BundleInfo>,
+}
+
+/// The `bundle` object of a `languages.json` entry: what the download and
+/// language lists show beside the language.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct BundleInfo {
+    pub code: String,
+    pub title: String,
+    pub archive_bytes: u64,
+    pub installed_bytes: u64,
+    /// The free space the install needs at its peak (`BundleSidecar::peak_bytes()`).
+    #[serde(default)]
+    pub peak_bytes: u64,
+    /// Records per source (`siam`, `royal`, `mcu`, `mbu`), every source of
+    /// the bundle listed.
+    pub counts: indexmap::IndexMap<String, i64>,
+    /// The collections the bundle holds in any edition, in canon order.
+    pub collections: Vec<String>,
+}
+
+/// The display title of a bundle in `languages.json`.
+fn bundle_title(code: &str) -> &'static str {
+    match code {
+        "thai_tipitaka" => "Thai Tipiṭaka",
+        _ => "",
+    }
+}
+
+/// The bundles built in this run (`suttas_bundle_*.sqlite3` in `assets_dir`),
+/// as `languages.json` describes them, sorted by code.
+fn bundle_infos(assets_dir: &Path, release_databases_dir: &Path) -> Result<Vec<(String, BundleInfo)>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(assets_dir)? {
+        let path = entry?.path();
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(code) = thai_tipitaka::bundle_code_from_db_file_name(file_name) else { continue };
+        let bundle = simsapa_backend::sutta_bundles::bundle_by_code(code)
+            .ok_or_else(|| anyhow::anyhow!("{} is not a bundle in SUTTA_BUNDLES", file_name))?;
+
+        let sidecar = thai_tipitaka::read_sidecar(&path)?;
+        let found = thai_tipitaka::source_counts(&path)?;
+        let counts = bundle.sources.iter()
+            .map(|&(_, source)| (source.to_string(), found.get(source).copied().unwrap_or(0)))
+            .collect();
+        let archive = release_databases_dir.join(file_name.replace(".sqlite3", ".tar.bz2"));
+        let archive_bytes = match archive.try_exists() {
+            Ok(true) => fs::metadata(&archive)?.len(),
+            _ => 0,
+        };
+        out.push((bundle.language.to_string(), BundleInfo {
+            code: code.to_string(),
+            title: bundle_title(code).to_string(),
+            archive_bytes,
+            installed_bytes: sidecar.installed_bytes(),
+            peak_bytes: sidecar.peak_bytes(),
+            counts,
+            collections: sidecar.collections,
+        }));
+    }
+    out.sort_by(|a, b| a.1.code.cmp(&b.1.code));
+    Ok(out)
+}
+
+/// Adds the bundles to their languages' entries. A bundle built without its
+/// language (`--only-bundles`) gets the language's entry from the app's
+/// compiled `languages.json`, so the file is still whole when copied by hand.
+fn attach_bundles(language_infos: &mut Vec<LanguageInfo>, bundles: Vec<(String, BundleInfo)>, compiled_languages_json: &str) {
+    for (lang, info) in bundles {
+        if let Some(entry) = language_infos.iter_mut().find(|l| l.code == lang) {
+            entry.bundle = Some(info);
+            continue;
+        }
+        let compiled: Vec<LanguageInfo> = serde_json::from_str(compiled_languages_json).unwrap_or_default();
+        let (name, sutta_count) = compiled.iter().find(|l| l.code == lang)
+            .map(|l| (l.name.clone(), l.sutta_count))
+            .unwrap_or_else(|| (lang.clone(), 0));
+        logger::warn(&format!(
+            "languages.json: the {} bundle was built without {}; its entry takes the sutta_count {} from assets/languages.json",
+            info.code, lang, sutta_count
+        ));
+        language_infos.push(LanguageInfo { code: lang, name, sutta_count, bundle: Some(info) });
+    }
+    language_infos.sort_by(|a, b| a.code.cmp(&b.code));
 }
 
 /// Write release info TOML file and languages.json
@@ -1284,7 +1448,7 @@ struct LanguageInfo {
 /// Collects language database information and writes:
 /// 1. release_info.toml with version, date, and available languages
 /// 2. languages.json with language code, name, and sutta count
-pub fn write_release_info(assets_dir: &Path, release_dir: &Path) -> Result<()> {
+pub fn write_release_info(assets_dir: &Path, release_dir: &Path, release_databases_dir: &Path) -> Result<()> {
     use simsapa_backend::lookup::LANG_CODE_TO_NAME;
 
     // Helper struct for raw SQL count query
@@ -1335,6 +1499,7 @@ pub fn write_release_info(assets_dir: &Path, release_dir: &Path) -> Result<()> {
                             code: lang_code.to_string(),
                             name: lang_name.to_string(),
                             sutta_count: count_result.count as usize,
+                            bundle: None,
                         });
                     }
                 }
@@ -1345,6 +1510,10 @@ pub fn write_release_info(assets_dir: &Path, release_dir: &Path) -> Result<()> {
     language_infos.sort_by(|a, b| a.code.cmp(&b.code));
 
     let suttas_lang = suttas_lang_list.join(", ");
+
+    let bundles = bundle_infos(assets_dir, release_databases_dir)?;
+    let suttas_bundles = bundles.iter().map(|(_, b)| format!("\"{}\"", b.code)).collect::<Vec<_>>().join(", ");
+    attach_bundles(&mut language_infos, bundles, simsapa_backend::app_settings::LANGUAGES_JSON);
 
     // Format datetime in ISO 8601 format
     let now = Local::now();
@@ -1357,12 +1526,14 @@ date = "{}"
 version_tag = "v{}"
 github_repo = "simsapa/simsapa-assets"
 suttas_lang = [{}]
+suttas_bundles = [{}]
 title = "Updates"
 description = ""
 "#,
         date,
         DB_VERSION,
-        suttas_lang
+        suttas_lang,
+        suttas_bundles
     );
 
     logger::info(&release_info);
@@ -1431,4 +1602,49 @@ fn import_stardict_zip_bootstrap(zip_path: &Path, label: &str, lang: &str) -> Re
     .map_err(|e| anyhow::anyhow!("Failed to import StarDict zip {}: {}", zip_path.display(), e))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thai_bundle() -> (String, BundleInfo) {
+        ("th".to_string(), BundleInfo {
+            code: "thai_tipitaka".to_string(),
+            title: bundle_title("thai_tipitaka").to_string(),
+            archive_bytes: 10,
+            installed_bytes: 20,
+            peak_bytes: 30,
+            counts: [("siam", 1), ("royal", 2), ("mcu", 3), ("mbu", 4)].iter().map(|(s, n)| (s.to_string(), *n)).collect(),
+            collections: vec!["dn".to_string(), "mn".to_string()],
+        })
+    }
+
+    fn info(code: &str, count: usize) -> LanguageInfo {
+        LanguageInfo { code: code.to_string(), name: code.to_string(), sutta_count: count, bundle: None }
+    }
+
+    #[test]
+    fn test_languages_json_bundle_object() {
+        let mut infos = vec![info("de", 5), info("th", 7)];
+        attach_bundles(&mut infos, vec![thai_bundle()], "[]");
+        let json = serde_json::to_string(&infos).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"code":"de","name":"de","sutta_count":5},{"code":"th","name":"th","sutta_count":7,"bundle":{"code":"thai_tipitaka","title":"Thai Tipiṭaka","archive_bytes":10,"installed_bytes":20,"peak_bytes":30,"counts":{"siam":1,"royal":2,"mcu":3,"mbu":4},"collections":["dn","mn"]}}]"#
+        );
+        // The old entry shape still parses.
+        let parsed: Vec<LanguageInfo> = serde_json::from_str(r#"[{"code":"th","name":"ไทย","sutta_count":3}]"#).unwrap();
+        assert!(parsed[0].bundle.is_none());
+    }
+
+    #[test]
+    fn test_bundle_without_its_language_takes_the_compiled_entry() {
+        let mut infos = vec![info("de", 5)];
+        attach_bundles(&mut infos, vec![thai_bundle()], r#"[{"code":"th","name":"ไทย","sutta_count":3239}]"#);
+        let th = infos.iter().find(|l| l.code == "th").unwrap();
+        assert_eq!((th.name.as_str(), th.sutta_count), ("ไทย", 3239));
+        assert!(th.bundle.is_some());
+        assert_eq!(infos.iter().map(|l| l.code.as_str()).collect::<Vec<_>>(), ["de", "th"]);
+    }
 }

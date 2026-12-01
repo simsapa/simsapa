@@ -39,6 +39,11 @@ exist only during startup, inside their own dedicated `app.exec()` which the app
 them on close would be meaningless and risks running destruction during
 teardown. Leave them alone.
 
+`DictionaryIndexProgressWindow` and `AppdataVacuumWindow` are startup progress
+windows, also outside the families: `gui.cpp` loads each in a local
+`QQmlApplicationEngine`, waits on a `QEventLoop`, and the engine going out of
+scope destroys the window before startup goes on.
+
 ## 1. Why closing only hides — pooled windows
 
 Each window owns a `QQmlApplicationEngine` (`cpp/sutta_search_window.cpp`:

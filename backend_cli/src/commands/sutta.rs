@@ -101,6 +101,9 @@ pub fn run(args: &SuttaArgs, json: bool) -> CliResult {
         layout: Some(SuttaLayout::Solo),
         columns: Some(vec![sutta.uid.clone()]),
         show_references: Some(false),
+        // The record as stored: a Siam Rath text stays in Thai script,
+        // whatever the GUI's Romanize setting is.
+        romanize_thai_pali: Some(false),
         ..Default::default()
     };
     let options = app_data.resolve_sutta_display_options(&sutta, &overrides);

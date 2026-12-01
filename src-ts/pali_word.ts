@@ -65,3 +65,32 @@ export function expand_selection_to_word(): void {
 
   selection.setBaseAndExtent(node, found.start, node, found.end);
 }
+
+/**
+ * The uid of the record a node of the page is in: the `data-uid` of its
+ * column in the multi-column views, else the page's `SUTTA_UID`, else "".
+ *
+ * Lookups send it with the selected text, and the backend romanizes a
+ * selection from a Siam Rath record (`…/pli/siam`, Pāli in Thai script)
+ * before the DPD lookup. The page never romanizes: there is one romanizer,
+ * in the backend.
+ */
+export function source_uid_of_node(node: Node | null | undefined): string {
+  let el: Element | null = null;
+  if (node) {
+    el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  }
+  const column = el ? el.closest("[data-uid]") : null;
+  const column_uid = column ? column.getAttribute("data-uid") : null;
+  if (column_uid) {
+    return column_uid;
+  }
+  const page_uid = (window as any).SUTTA_UID;
+  return typeof page_uid === "string" ? page_uid : "";
+}
+
+/** `source_uid_of_node()` for the start of the current selection. */
+export function selection_source_uid(): string {
+  const selection = document.getSelection();
+  return source_uid_of_node(selection ? selection.anchorNode : null);
+}

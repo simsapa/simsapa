@@ -27,7 +27,10 @@ Three layouts (`SuttaLayout` in `backend/src/app_settings.rs`):
 Persisted defaults live in `AppSettings.sutta_display`
 (`SuttaDisplayDefaults`): layout, Repeat Pāli (`off` / `alternate` /
 `atend`), **Show references** (`show_references`, default **off**),
-reading-measure width percent, two font groups (Pāli /
+**Romanize** (`romanize_thai_pali`, default **off**: a Siam Rath Pāli
+`/pli/siam` text in Roman letters, rendered by the server; see
+[thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §6.3), reading-measure
+width percent, two font groups (Pāli /
 translation: serif|sans, size %, line-height %, bold, italic), and two color
 maps keyed **by author** (`author_ink_colors`, `author_bg_colors`; the Pāli
 column uses the key `"pali"`). Sizes are integer percents so the struct
@@ -153,7 +156,10 @@ a re-jump and the wrapper's own scroll path read.
 - applies the **Repeat Pāli arrangement** (`arrange_repeat_pali`): the first
   Pāli column anchors first, translations keep their order; `alternate` =
   Pāli before each translation, `atend` = Pāli first and once more last.
-  Idempotent — an already-arranged list collapses back to one anchor.
+  Idempotent — an already-arranged list collapses back to one anchor. Only
+  repeats of the anchor collapse: a second Pāli edition (`/pli/cst` or
+  `/pli/siam` beside `/pli/ms`) is a column of its own, placed like a
+  translation.
   The client does **not** mirror the arrangement — it adopts the server's
   resolved list from the `X-SSP-Columns` response header (§4); the only TS
   twin that must stay in sync is the bar's *base-set collapse*
@@ -164,7 +170,10 @@ a re-jump and the wrapper's own scroll path read.
   `content_json`) and texts of another family (§9). This happens at
   resolution, so the renderer never sees them, and the API and the UI (which
   disables such entries in the bar) behave identically. A non-segmented
-  *opened* sutta reduces to a single column. On a content-block fetch the
+  *opened* sutta keeps its columns, and Lines shows them as block columns,
+  as Columns does (the Thai Tipiṭaka records have no segments, and Lines is
+  the default layout); the page state's `opened_segmented: false` tells the
+  bar to apply the Columns rules, and a switch to Lines shows a notice. On a content-block fetch the
   client learns of the drop from `X-SSP-Columns` and shows a transient
   notice (§6). **A single column renders that column, not the opened text**,
   because the bar can replace or remove the opened text; only Solo always
@@ -309,7 +318,7 @@ untouched.
 Details and JSON shapes in
 [simsapa-cli-and-localhost-api.md](./simsapa-cli-and-localhost-api.md) §14.5.
 
-- `GET /sutta_content_block?uid=…&layout=…&columns=<enc-uid>|<enc-uid>&show_references=…&repeat_pali=…`
+- `GET /sutta_content_block?uid=…&layout=…&columns=<enc-uid>|<enc-uid>&show_references=…&repeat_pali=…&romanize_thai_pali=…`
   → the wrapper div only (no page chrome; no `window_id` — the block
   contains no window-specific JS). 400 unknown layout, 404 unknown
   sutta/column uid. The 200 response carries an **`X-SSP-Columns` header**:
@@ -344,7 +353,7 @@ Details and JSON shapes in
 Page init: `render_sutta_content` injects `const SUTTA_DISPLAY = {…}` via
 `js_extra` next to `SUTTA_UID`/`WINDOW_ID`: the effective `layout`,
 `repeat_pali`, `columns` (uid, label, author key, `is_pali`),
-`show_references`, and `defaults` (the persisted `SuttaDisplayDefaults`).
+`show_references`, `romanize_thai_pali`, and `defaults` (the persisted `SuttaDisplayDefaults`).
 `</` is escaped so a value can never terminate the script block. **Note the
 js_extra trap:** consts in `js_extra` are not globals in the webpack
 bundle's world — the injection also sets `window.SUTTA_DISPLAY`.
@@ -387,13 +396,20 @@ book and blank pages stay chrome-free (empty defaults).
   (`flush_pending_post(true)` with `keepalive: true` so the fetch survives
   page teardown — prev/next navigation replaces the page).
 - Typography/colors apply as CSS custom properties only (no re-render);
-  layout / Repeat Pāli / Show references changes go through a re-render
-  handler wired in `simsapa.ts` to `content_reload.refetch_with_params`.
-  The handler is `(layout, repeat_pali, show_references)` and
-  `refetch_with_params` takes `show_references` **as a parameter** rather
-  than reading it back from `SUTTA_DISPLAY` — otherwise a toggle would
+  layout / Repeat Pāli / Show references / Romanize changes go through a
+  re-render handler wired in `simsapa.ts` to
+  `content_reload.refetch_with_params`. The handler is
+  `(layout, repeat_pali, show_references, romanize_thai_pali)` and
+  `refetch_with_params` takes the two booleans **as parameters** rather
+  than reading them back from `SUTTA_DISPLAY` — otherwise a toggle would
   re-send the pre-toggle value and the user's choice would not survive its
   own re-render.
+- The hamburger menu's *Romanize Thai-script Pāli* item is a one-off action
+  (`ssp-romanize-once`, `romanize_once()`): it romanizes this page view and
+  leaves the Romanize setting alone, so the re-render handler gets the
+  *effective* value (`effective_romanize_thai_pali()`), not the setting.
+  `sync_romanize_menu_item()` keeps it disabled unless an unromanized
+  `/pli/siam` text is shown, and re-runs on `ssp-content-swapped`.
 - Color rows: one per author key (Pāli row keyed `"pali"`), with an inline
   swatch palette + custom HSV picker — the native `<input type="color">`
   dialog is unreliable in the embedded WebEngineView.
@@ -413,8 +429,9 @@ arrangement mirroring. A missing/unparsable header falls back to keeping the
 client's own list (with a logged warning). If the adopted list is shorter
 than the requested one (the Lines-mode non-segmented drop, FR 8), a
 transient notice strip (`#sspDropNotice`, 6 s auto-dismiss, styles in
-`_display_settings.scss`) names the dropped text: "*<label>* has no
-segmented text — shown only in the Columns layout".
+`_display_settings.scss`) names the dropped text: "*<label>* cannot be shown
+line by line with this text — shown only in the Columns layout" (a Pāli text
+as "Pāli (*edition*)").
 
 **Re-init contract** — what is bound to content *nodes* and must re-run
 after a swap (page chrome lives outside `#ssp_content` and survives):
@@ -461,8 +478,9 @@ re-renders on it (an event rather than an import, to avoid a module cycle:
   anandajoti (en, comm), daw (en, comm), …, opentipitaka (en), opentipitaka
   (en, comm)), where search results (`sort_suttas()`) list every mūla text
   first.
-- Rules: minimum one column (last "×" disabled); "+" suggests the Pāli
-  first, then the next unshown translation; options displayed in another
+- Rules: minimum one column (last "×" disabled); "+" suggests a Pāli text
+  when none is shown, then the next unshown translation, then another Pāli
+  edition; options displayed in another
   column are disabled; in Lines mode `has_content_json == false` entries,
   which are non-segmented or of another text family (§9), are disabled with
   the notice title ("Cannot be shown line by line with this
@@ -513,7 +531,9 @@ succeed.
   of `span.segment` (§3). The old `flex: 0 0 100%; order: -1` rule was the
   workaround for having them as a cell sibling and is gone; so is the
   `flex-wrap` it needed.
-- `get_pali_for_translated` resolves **only `<ref>/pli/ms`**.
+- `get_pali_for_translated` resolves `<ref>/pli/siam` for a Thai translation
+  without segments (when installed), `<ref>/pli/cst` for the OpenTipitaka
+  English, and `<ref>/pli/ms` for everything else.
 - Segmented rendering requires **all** columns segmented; one non-segmented
   column switches the whole block to the `sbs-blocks` fallback — which is
   why the fallback's `.sbs-col` divs must also carry the `pali`/`translated`
@@ -675,6 +695,14 @@ The CST family is a uid ending in `/pli/cst` or `/en/opentipitaka`
 is in the family, or all are, with one base (`mn1.att/en/opentipitaka` does not
 align with `mn1/pli/cst`).
 
+A bundle's records are a third family (`text_family()`, by
+`sutta_bundles::bundle_for_source()`), across the bundle's languages: the Thai
+Tipiṭaka's `mn1/pli/siam`, `mn1/th/royal`, `mn1/th/mcu` and `mn1/th/mbu` share
+the Siam Rath paragraph numbers, not SuttaCentral's or CST's segment keys. They
+align only with each other, on one base. They have no `content_json` today, so
+they always take the block fallback. The SuttaCentral Thai translations
+(`/th/dhiranando`) stay in the SuttaCentral family.
+
 > **Trap: the opened uid is a member even when it is not a column.** The aligned
 > view uses the *opened* text's template, and the column bar can remove or
 > replace the opened text. Opening `mn1/en/sujato` and showing `mn1/pli/cst` +
@@ -695,6 +723,8 @@ uses this function too:
 `default_english_for_pali` picks the column:
 
 - a `/pli/cst` text takes `<base>/en/opentipitaka`, and nothing else;
+- a Siam Rath text (`/pli/siam`) takes `<base>/th/royal`, the translation of
+  its own edition, when it is installed, and otherwise the English as below;
 - any other Pāli text takes Sujato's segmented English; without it, in
   `sort_suttas` order and leaving out `opentipitaka`, the first segmented
   English imported from SuttaCentral (`source_info` NULL), then any other

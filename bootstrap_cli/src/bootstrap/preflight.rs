@@ -59,37 +59,63 @@ pub struct PreflightSteps {
     pub sc_languages: bool,
     /// The Hungarian import from Buddha Ujja.
     pub hungarian: bool,
+    /// The Thai Tipiṭaka bundle (`suttas_bundle_thai_tipitaka`).
+    pub thai_tipitaka: bool,
 }
 
 impl PreflightSteps {
     /// The steps `bootstrap()` runs for these command-line flags.
-    /// `only_languages` holds lowercased codes.
+    /// `only_languages` and `only_bundles` hold lowercased codes, as returned
+    /// by [`language_filter`].
     ///
     /// The SuttaCentral language step is selected only when `only_languages`
     /// names a code the ArangoDB list can return: `--only-languages hu` imports
     /// no SuttaCentral language, so it needs neither ArangoDB nor sc-data.
+    ///
+    /// A bundle is selected with its language (`th` brings `thai_tipitaka`,
+    /// since the app always fetches them together) or by `--only-bundles`.
     pub fn from_flags(
         skip_appdata: bool,
         skip_dpd: bool,
         skip_languages: bool,
         only_languages: Option<&[String]>,
+        only_bundles: Option<&[String]>,
     ) -> Self {
         let selects = |pred: &dyn Fn(&str) -> bool| {
             only_languages.is_none_or(|langs| langs.iter().any(|l| pred(l)))
         };
+        let thai_bundle = simsapa_backend::sutta_bundles::bundle_by_code("thai_tipitaka")
+            .expect("thai_tipitaka is in SUTTA_BUNDLES");
         PreflightSteps {
             appdata: !skip_appdata,
             dpd: !skip_dpd,
             sc_languages: !skip_languages
                 && selects(&|l| !suttacentral::LANGUAGES_NOT_IN_LIST.contains(&l)),
             hungarian: !skip_languages && selects(&|l| l == "hu"),
+            thai_tipitaka: !skip_languages
+                && (selects(&|l| l == thai_bundle.language)
+                    || only_bundles.is_some_and(|b| b.iter().any(|c| c == thai_bundle.code))),
         }
     }
 
     /// ArangoDB is read by the en/pli SuttaCentral import, the SC navigation
-    /// spine (titles from `names`) and the per-language imports.
+    /// spine (titles from `names`), the per-language imports and the Thai
+    /// Tipiṭaka bundle (the Pāli titles).
     pub fn needs_arangodb(&self) -> bool {
-        self.appdata || self.sc_languages
+        self.appdata || self.sc_languages || self.thai_tipitaka
+    }
+}
+
+/// The language filter of a run: `--only-languages` as given, or, when only
+/// `--only-bundles` is given, no language at all (the bundles alone).
+pub fn language_filter(
+    only_languages: Option<&[String]>,
+    only_bundles: Option<&[String]>,
+) -> Option<Vec<String>> {
+    match (only_languages, only_bundles) {
+        (Some(langs), _) => Some(langs.to_vec()),
+        (None, Some(_)) => Some(Vec::new()),
+        (None, None) => None,
     }
 }
 
@@ -147,6 +173,15 @@ pub fn bootstrap_sources(steps: &PreflightSteps) -> Vec<Source> {
 
     if steps.hungarian {
         sources.push(optional("Buddha Ujja DB (Hungarian)", paths::BUDDHA_UJJA_DB, File));
+    }
+
+    if steps.thai_tipitaka {
+        sources.push(required("Thai Tipiṭaka aligned DB (thai-tipitaka-parser)", paths::thai_tipitaka_aligned_db(), File));
+        // The CST aṭṭhakathā units (`cst_commentaries`) the Mahamakut
+        // commentary is merged into; the appdata step lists it already.
+        if !steps.appdata {
+            sources.push(required("CST fragments DB (aṭṭhakathā units of the Thai commentary)", paths::CST_FRAGMENTS_DB, File));
+        }
     }
 
     sources
@@ -270,7 +305,7 @@ mod tests {
     use super::*;
 
     fn all_steps() -> PreflightSteps {
-        PreflightSteps { appdata: true, dpd: true, sc_languages: true, hungarian: true }
+        PreflightSteps { appdata: true, dpd: true, sc_languages: true, hungarian: true, thai_tipitaka: true }
     }
 
     fn langs(codes: &[&str]) -> Vec<String> {
@@ -279,32 +314,61 @@ mod tests {
 
     #[test]
     fn test_from_flags_language_selection() {
-        let all = PreflightSteps::from_flags(false, false, false, None);
+        let all = PreflightSteps::from_flags(false, false, false, None, None);
         assert!(all.sc_languages && all.hungarian);
 
         let hu = langs(&["hu"]);
-        let only_hu = PreflightSteps::from_flags(true, true, false, Some(&hu));
+        let only_hu = PreflightSteps::from_flags(true, true, false, Some(&hu), None);
         assert!(!only_hu.sc_languages && only_hu.hungarian);
         assert!(!only_hu.needs_arangodb());
 
         let de = langs(&["de"]);
-        let only_de = PreflightSteps::from_flags(true, true, false, Some(&de));
+        let only_de = PreflightSteps::from_flags(true, true, false, Some(&de), None);
         assert!(only_de.sc_languages && !only_de.hungarian);
 
-        let skipped = PreflightSteps::from_flags(false, false, true, Some(&hu));
+        let skipped = PreflightSteps::from_flags(false, false, true, Some(&hu), None);
         assert!(!skipped.sc_languages && !skipped.hungarian);
     }
 
     #[test]
+    fn test_from_flags_bundle_selection() {
+        let bundles = langs(&["thai_tipitaka"]);
+        let th = langs(&["th"]);
+        let de = langs(&["de"]);
+
+        // A full run, and `--only-languages th`, bring the bundle.
+        assert!(PreflightSteps::from_flags(false, false, false, None, None).thai_tipitaka);
+        let only_th = PreflightSteps::from_flags(true, true, false, Some(&th), None);
+        assert!(only_th.thai_tipitaka && only_th.sc_languages);
+        assert!(!PreflightSteps::from_flags(true, true, false, Some(&de), None).thai_tipitaka);
+
+        // `--only-bundles` alone: the bundle and no language.
+        let filter = language_filter(None, Some(&bundles));
+        assert_eq!(filter, Some(vec![]));
+        let only_bundle = PreflightSteps::from_flags(true, true, false, filter.as_deref(), Some(&bundles));
+        assert!(only_bundle.thai_tipitaka && !only_bundle.sc_languages && !only_bundle.hungarian);
+        assert!(only_bundle.needs_arangodb());
+        let rel_paths: Vec<_> = bootstrap_sources(&only_bundle).into_iter().map(|s| s.rel_path).collect();
+        assert_eq!(rel_paths, vec![paths::thai_tipitaka_aligned_db(), PathBuf::from(paths::CST_FRAGMENTS_DB)]);
+
+        // `--only-languages de --only-bundles thai_tipitaka`: both.
+        let both = PreflightSteps::from_flags(true, true, false, language_filter(Some(&de), Some(&bundles)).as_deref(), Some(&bundles));
+        assert!(both.thai_tipitaka && both.sc_languages);
+
+        // `--skip-languages` skips the bundle too.
+        assert!(!PreflightSteps::from_flags(false, false, true, None, None).thai_tipitaka);
+    }
+
+    #[test]
     fn test_skipped_steps_need_no_sources() {
-        let steps = PreflightSteps { appdata: false, dpd: false, sc_languages: false, hungarian: false };
+        let steps = PreflightSteps { appdata: false, dpd: false, sc_languages: false, hungarian: false, thai_tipitaka: false };
         assert!(bootstrap_sources(&steps).is_empty());
         assert!(!steps.needs_arangodb());
     }
 
     #[test]
     fn test_dpd_only_needs_dpd_sources_and_no_arangodb() {
-        let steps = PreflightSteps { appdata: false, dpd: true, sc_languages: false, hungarian: false };
+        let steps = PreflightSteps { appdata: false, dpd: true, sc_languages: false, hungarian: false, thai_tipitaka: false };
         let rel_paths: Vec<_> = bootstrap_sources(&steps).into_iter().map(|s| s.rel_path).collect();
         assert!(rel_paths.contains(&PathBuf::from(paths::DPD_DB)));
         assert!(rel_paths.contains(&PathBuf::from(paths::DPD_RES_DIR)));
@@ -320,7 +384,7 @@ mod tests {
             assert!(err.contains(rel), "{rel} missing from: {err}");
         }
         // The DPD step of the bootstrap reads the same three, plus the DPPN.
-        let steps = PreflightSteps { appdata: false, dpd: true, sc_languages: false, hungarian: false };
+        let steps = PreflightSteps { appdata: false, dpd: true, sc_languages: false, hungarian: false, thai_tipitaka: false };
         let bootstrap: Vec<_> = bootstrap_sources(&steps).into_iter().map(|s| s.rel_path).collect();
         for s in dpd_release_sources() {
             assert!(bootstrap.contains(&s.rel_path));
@@ -329,7 +393,7 @@ mod tests {
 
     #[test]
     fn test_languages_only_needs_sc_data_and_arangodb() {
-        let steps = PreflightSteps { appdata: false, dpd: false, sc_languages: true, hungarian: false };
+        let steps = PreflightSteps { appdata: false, dpd: false, sc_languages: true, hungarian: false, thai_tipitaka: false };
         let rel_paths: Vec<_> = bootstrap_sources(&steps).into_iter().map(|s| s.rel_path).collect();
         assert_eq!(rel_paths, vec![Path::new(paths::SC_DATA_DIR).join(paths::SC_BILARA_DATA_SUBDIR)]);
         assert!(steps.needs_arangodb());

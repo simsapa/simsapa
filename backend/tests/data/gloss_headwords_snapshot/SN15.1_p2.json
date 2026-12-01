@@ -3203,11 +3203,11 @@
               "summary": "<i>(fem)</i> (gram) nominative case   <i>fem</i>"
             }
           ],
-          "selected_index": 0,
+          "selected_index": 2,
           "stem": "paṭhamaṁ 1",
           "example_sentence": "<b>paṭhamaṁ</b>.",
           "context_hash": "5259bd923da059719c1b4766c5e534a05663e06ec90f77865b9c0b2b98cc1333",
-          "resolution": null,
+          "resolution": "built-in-agent-checked",
           "deconstructions": [],
           "direct_uids": [
             "41468/dpd",

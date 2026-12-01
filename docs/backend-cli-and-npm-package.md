@@ -350,9 +350,13 @@ The procedure, in the CLI's order:
    never the snapshot, which holds one channel's releases.
 8. Build the URLs as `run_download()` does: `https://github.com/<repo>/releases/download/<v-tag>/`
    + `appdata`, `dictionaries`, `dpd`, `index` `.tar.bz2` (initial only), then
-   `suttas_lang_<code>.tar.bz2` per language. The CLI adds the `v` prefix in
-   both modes.
-9. List the archives and the destination, note the 4.8 GB, ask
+   `suttas_lang_<code>.tar.bz2` per language, each followed by
+   `suttas_bundle_<bundle>.tar.bz2` when the embedded `languages.json` gives
+   the language a `bundle` object (`th`: the Thai Tipiṭaka), as the GUI's
+   `LanguageBundleHelper.urls_for_languages()` does. The CLI adds the `v`
+   prefix in both modes.
+9. List the archives (with a line naming each selected language's bundle)
+   and the destination, note the 4.8 GB, ask
    `Continue? [y/N]` (for an upgrade, "Install the new databases and migrate
    your user data now?").
 10. Upgrade only: `export_user_data_to_assets()`. On an export error, list
@@ -367,10 +371,11 @@ The procedure, in the CLI's order:
 11. Per archive: re-create `temp-download/temp-extract/`; download with a 30 s
    connect timeout and no overall timeout, up to 5 attempts with 2/4/8/16 s
    back-off; extract the `.tar.bz2` into `temp-extract/`; delete the archive;
-   for `suttas_lang_*` run `import_suttas_lang_to_appdata()`; then
-   `move_folder_contents(temp-extract, app-assets)`. A language archive brings
-   its own `index/suttas/<lang>/`, which the move merges in, so no sutta index
-   is built afterwards. One `indicatif` bar per archive on stderr,
+   for `suttas_lang_*` and `suttas_bundle_*` run
+   `import_suttas_lang_to_appdata()`; then `clear_replaced_sutta_index_dirs()`
+   and `move_folder_contents(temp-extract, app-assets)`. A language or bundle
+   archive brings its own `index/suttas/<folder>/`, which replaces the
+   installed one whole, so no sutta index is built afterwards. One `indicatif` bar per archive on stderr,
    `Downloading <file>` / `Extracting <file>`.
 12. Delete `temp-download/`, **then consume the markers**, then run the full
     preamble (user-data import, first-start settings, index reconciliation) so

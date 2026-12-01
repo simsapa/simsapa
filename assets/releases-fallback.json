@@ -111,6 +111,20 @@
   "assets": {
     "releases": [
       {
+        "date": "2026-11-26T07:01:16",
+        "description": "",
+        "github_repo": "simsapa/simsapa-assets",
+        "suttas_lang": [
+          "hu",
+          "th"
+        ],
+        "suttas_bundles": [
+          "thai_tipitaka"
+        ],
+        "title": "Updates",
+        "version_tag": "v1.4.0-alpha.1"
+      },
+      {
         "date": "2026-11-18T13:16:19",
         "description": "",
         "github_repo": "simsapa/simsapa-assets",

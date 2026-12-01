@@ -19,9 +19,11 @@ use crate::sutta_display::{columns_can_align, pali_uid_for_translation, uid_base
 use crate::opentipitaka::{is_ot_english_uid, ot_footer_html};
 use crate::global_hotkeys::GlobalHotkeysConfig;
 use crate::footnotes::{definitions_html, footnote_id_prefix};
+use crate::thai_pali::is_thai_script_pali_uid;
+use crate::thai_pali_lookup::{thai_pali_html_to_roman, thai_pali_text_to_roman};
 use crate::helpers::{bilara_text_to_segments, bilara_content_json_to_html_full, BilaraSegments, bilara_multi_column_html, multi_column_html_blocks, ColumnSource, introduction_html, insert_introduction, thebuddhaswords_net_convert_links_in_html, word_uid_sanitize, normalize_human_word_uid, GlossWordCacheExportEntry};
 use crate::db::dictionaries_models::DictWord;
-use crate::html_content::{blank_html_page, sutta_html_page};
+use crate::html_content::{blank_html_page, romanizing_html_page, romanizing_notice_html, sutta_html_page};
 use crate::{get_app_globals, init_app_globals};
 
 static DICTIONARY_JS: &str = include_str!("../../assets/js/dictionary.js");
@@ -306,6 +308,23 @@ impl AppData {
 
         let db_conn = &mut self.dbm.appdata.get_conn().expect("No appdata conn");
 
+        // A Thai translation without segments (the bundle's Royal, MCU and
+        // Mahamakut, SuttaCentral's `siam_rath` Royal) is read beside the Siam
+        // Rath Pāli, when it is installed. A segmented Thai translation keeps
+        // the MS Pāli, which it can be aligned with line by line.
+        let is_segmented = sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false);
+        if sutta.language == "th" && !is_segmented {
+            let siam = suttas
+                .select(Sutta::as_select())
+                .filter(uid.eq(format!("{}/pli/siam", uid_base(&sutta.uid))))
+                .first(db_conn)
+                .optional()
+                .context("Database query failed for the Siam Rath Pāli of a Thai text")?;
+            if siam.is_some() {
+                return Ok(siam);
+            }
+        }
+
         // Segment keys compare only within one text family, so the counterpart
         // is the Pāli of the translation's own family.
         let res = suttas
@@ -327,7 +346,8 @@ impl AppData {
     /// before `…/en/sujato` by uid (SuttaCentral's Suddhāso, suttas-core's Bodhi
     /// or PTS translators, Munindo, Nyanadipa) do not displace Sujato's. A
     /// column that cannot be shown is handled like a requested one: dropped in
-    /// Lines, a block in Columns.
+    /// Lines, a block in Columns. A Siam Rath text (`/pli/siam`) takes
+    /// `<base>/th/royal` when it exists, else the English as above.
     ///
     /// Reads uids over an indexed range, never the full rows. All of these have
     /// one base and one language, so uid order is `sort_suttas()` order.
@@ -339,6 +359,22 @@ impl AppData {
         let db_conn = &mut self.dbm.appdata.get_conn().expect("No appdata conn");
 
         let base = uid_base(&sutta.uid);
+
+        // Siam Rath Pāli is read beside the Royal Thai translation of the same
+        // edition (same paragraph numbers), when it is installed.
+        if crate::thai_pali::is_thai_script_pali_uid(&sutta.uid) {
+            let royal_uid = format!("{}/th/royal", base);
+            let royal: Option<String> = suttas
+                .filter(uid.eq(&royal_uid))
+                .select(uid)
+                .first(db_conn)
+                .optional()
+                .context("Database query failed for the Royal Thai of a Siam Rath text")?;
+            if royal.is_some() {
+                return Ok(royal);
+            }
+        }
+
         let english: Vec<(String, Option<bool>, Option<String>)> = suttas
             .filter(uid.ge(format!("{}/en/", base)))
             .filter(uid.lt(format!("{}/en0", base)))
@@ -480,8 +516,9 @@ impl AppData {
         // never sees them. The UI disables such entries in the bottom-bar
         // dropdowns while in Lines mode; an API request that includes one
         // simply drops that column (no error), so UI and API behave
-        // identically. When the opened sutta itself is non-segmented, it
-        // renders alone via the standard whole-document path.
+        // identically. When the opened sutta itself is non-segmented, nothing
+        // can be read line by line: the columns are kept, and the renderer
+        // shows them as block columns, as Columns does.
         if options.layout == SuttaLayout::LineByLine {
             let opened_is_segmented = sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false);
             if opened_is_segmented {
@@ -497,8 +534,6 @@ impl AppData {
                         None => true, // unknown uids are reported by the renderer, not dropped
                     }
                 });
-            } else {
-                options.columns = vec![sutta.uid.clone()];
             }
         }
 
@@ -507,7 +542,8 @@ impl AppData {
 
     /// Applies the `repeat_pali` arrangement to a resolved column uid list.
     /// The first Pāli column (by the sutta's language) is the anchor; the
-    /// translations keep their order. Off: Pāli first, once. Alternate: Pāli
+    /// translations keep their order, and a second Pāli edition is placed as a
+    /// translation. Off: Pāli first, once. Alternate: Pāli
     /// before each translation. AtEnd: Pāli first and once more as the last
     /// column. Without a Pāli column (or with no translations) the list is
     /// returned with the Pāli-first normalization only. Unknown uids are kept
@@ -529,15 +565,18 @@ impl AppData {
             }
         };
 
+        // The first Pāli column is the anchor. Its repeats (e.g. an atend
+        // arrangement echoed back by the client) collapse to it. Another Pāli
+        // edition (`/pli/cst`, `/pli/siam` beside `/pli/ms`) is a column of its
+        // own and keeps its place among the translations.
         let mut pali: Option<String> = None;
         let mut translations: Vec<String> = Vec::new();
         for col_uid in columns {
-            if is_pali(col_uid) {
-                // Repeated Pāli entries (e.g. an atend arrangement echoed
-                // back by the client) collapse to one anchor.
-                if pali.is_none() {
-                    pali = Some(col_uid.clone());
-                }
+            if pali.as_deref() == Some(col_uid.as_str()) || translations.contains(col_uid) {
+                continue;
+            }
+            if pali.is_none() && is_pali(col_uid) {
+                pali = Some(col_uid.clone());
             } else {
                 translations.push(col_uid.clone());
             }
@@ -572,7 +611,11 @@ impl AppData {
     ///
     /// `column`: the index of the block column the body is rendered into, if
     /// any, which keeps footnote ids unique when one text fills two columns.
-    fn render_sutta_standard_body(&self, sutta: &Sutta, show_references: bool, column: Option<usize>) -> Result<String> {
+    ///
+    /// `romanize_thai_pali`: a Siam Rath Pāli record (`/pli/siam`) is
+    /// romanized, and wrapped in `div.thai-pali-romanized`, which takes the
+    /// Thai font off it (suttas.sass). Other records are unchanged.
+    fn render_sutta_standard_body(&self, sutta: &Sutta, show_references: bool, romanize_thai_pali: bool, column: Option<usize>) -> Result<String> {
         let body = if let Some(ref content_json_str) = sutta.content_json {
             if !content_json_str.is_empty() {
                 // Generate standard HTML view (using template within sutta_to_segments_json)
@@ -604,6 +647,9 @@ impl AppData {
         } else {
             "<div class='suttacentral bilara-text'><p>No content.</p></div>".to_string()
         };
+        if romanize_thai_pali && is_thai_script_pali_uid(&sutta.uid) {
+            return Ok(format!("<div class='thai-pali-romanized'>{}</div>", thai_pali_html_to_roman(&body)));
+        }
         Ok(body)
     }
 
@@ -666,6 +712,7 @@ impl AppData {
         options: &SuttaDisplayOptions,
     ) -> Result<String> {
         let show_references = options.show_references;
+        let romanize_thai_pali = options.romanize_thai_pali;
 
         let all_segmented = column_suttas.iter()
             .all(|s| s.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false));
@@ -675,7 +722,7 @@ impl AppData {
             // Solo: only the opened translation, via the standard
             // whole-document path — the resolved columns are page state for
             // switching back to Columns/Lines, not render input.
-            self.render_single_text_body(sutta, show_references)?
+            self.render_single_text_body(sutta, show_references, romanize_thai_pali)?
 
         } else if column_suttas.len() >= 2 && all_segmented && columns_can_align(&sutta.uid, &column_uids) {
             // Per-segment aligned multi-column view: each column's segments
@@ -722,7 +769,7 @@ impl AppData {
             // each text's standard whole-document rendering in one flex column.
             let mut cols: Vec<(String, String, bool, String)> = Vec::new();
             for (n, col) in column_suttas.iter().enumerate() {
-                let html = self.render_sutta_standard_body(col, show_references, Some(n))
+                let html = self.render_sutta_standard_body(col, show_references, romanize_thai_pali, Some(n))
                     .with_context(|| format!("Failed to render block column {}", col.uid))?;
                 cols.push((sutta_column_label(col), col.uid.clone(), col.language == "pli", html));
             }
@@ -730,7 +777,7 @@ impl AppData {
 
         } else {
             // One text in Lines/Columns: read alone, as in Solo.
-            self.render_single_text_body(column_suttas.first().unwrap_or(sutta), show_references)?
+            self.render_single_text_body(column_suttas.first().unwrap_or(sutta), show_references, romanize_thai_pali)?
         };
 
         Ok(content_html_body)
@@ -743,12 +790,12 @@ impl AppData {
     /// the standard markup marks every segment `span.root lang="pli"`
     /// whatever its language, and a non-segmented text is arbitrary HTML.
     /// The size logic: docs/sutta-display-settings-and-multi-column-view.md §1 "Text size".
-    fn render_single_text_body(&self, sutta: &Sutta, show_references: bool) -> Result<String> {
+    fn render_single_text_body(&self, sutta: &Sutta, show_references: bool, romanize_thai_pali: bool) -> Result<String> {
         let group = if sutta.language == "pli" { "pali" } else { "translated" };
         Ok(format!(
             "<div class='ssp-solo ssp-solo-{}'>{}</div>",
             group,
-            self.render_sutta_standard_body(sutta, show_references, None)?,
+            self.render_sutta_standard_body(sutta, show_references, romanize_thai_pali, None)?,
         ))
     }
 
@@ -757,7 +804,11 @@ impl AppData {
     /// layout, ordered column uids + labels, `show_references`) that the
     /// in-page display-settings menu and column bar read as their initial
     /// state and reproduce in content-block fetches.
-    fn sutta_display_js(&self, column_suttas: &[Sutta], options: &SuttaDisplayOptions) -> String {
+    ///
+    /// `opened_segmented` is false when the opened text has no segments: the
+    /// Lines layout then shows block columns, so the column bar applies the
+    /// Columns rules to it.
+    fn sutta_display_js(&self, sutta: &Sutta, column_suttas: &[Sutta], options: &SuttaDisplayOptions) -> String {
         let columns = display_columns_json(column_suttas);
         let defaults = {
             let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
@@ -768,6 +819,8 @@ impl AppData {
             "repeat_pali": options.repeat_pali.as_str(),
             "columns": columns,
             "show_references": options.show_references,
+            "romanize_thai_pali": options.romanize_thai_pali,
+            "opened_segmented": sutta.content_json.as_deref().map(|c| !c.is_empty()).unwrap_or(false),
             "defaults": defaults,
         });
         // Escape "</" so a value can never terminate the surrounding
@@ -802,7 +855,20 @@ impl AppData {
         };
 
         let column_suttas = self.resolve_column_suttas(sutta, options)?;
-        let content_html_body = self.render_content_block_for_columns(sutta, &column_suttas, options)?;
+        let mut content_html_body = self.render_content_block_for_columns(sutta, &column_suttas, options)?;
+
+        // A romanized Siam Rath text: the romanizing message is the first
+        // thing in the page, so it shows from the first paint, and the page's
+        // script hides it once the whole text has been laid out and painted,
+        // which is most of the wait on a long text and a slow phone.
+        let shows_romanized_siam = options.romanize_thai_pali && if options.layout == SuttaLayout::Solo {
+            is_thai_script_pali_uid(&sutta.uid)
+        } else {
+            column_suttas.iter().any(|col| is_thai_script_pali_uid(&col.uid))
+        };
+        if shows_romanized_siam {
+            content_html_body = format!("{}{}", romanizing_notice_html(), content_html_body);
+        }
 
         // Format CSS and JS extras. The reading measure is passed as CSS vars,
         // not a direct body max-width: body { max-width } reads
@@ -824,11 +890,17 @@ impl AppData {
         }
 
         js_extra.push_str(&format!(" const SHOW_BOOKMARKS = {};", show_bookmarks));
-        js_extra.push_str(&self.sutta_display_js(&column_suttas, options));
+        js_extra.push_str(&self.sutta_display_js(sutta, &column_suttas, options));
 
         if let Some(quote) = sutta_quote {
+            // A romanized Siam Rath page has no Thai text to find the quote in.
+            let quote_text = if options.romanize_thai_pali && is_thai_script_pali_uid(&sutta.uid) {
+                thai_pali_text_to_roman(&quote.quote)
+            } else {
+                quote.quote.clone()
+            };
             // Escape the quote text for JavaScript string literal
-            let escaped_text = quote.quote.replace('\\', "\\\\").replace('"', "\\\"");
+            let escaped_text = quote_text.replace('\\', "\\\\").replace('"', "\\\"");
             js_extra.push_str(&format!(r#" document.addEventListener("DOMContentLoaded", function(event) {{ highlight_and_scroll_to("{}"); }}); const SHOW_QUOTE = "{}";"#, escaped_text, escaped_text));
         }
 
@@ -913,6 +985,58 @@ impl AppData {
     /// resolved display options: `SuttaDisplayOverrides::show_references` when
     /// set (the API routes set it from an `anchor` parameter or an explicit
     /// request parameter), otherwise the persisted default.
+    /// Whether opening `sutta_uid` with the persisted display settings will
+    /// show a romanized Siam Rath Pāli text: *Romanize* is on, and the page
+    /// is a `/pli/siam` record, or (outside Solo) a Thai Tipiṭaka bundle
+    /// translation, which opens beside its Siam Rath Pāli
+    /// (`get_pali_for_translated()`). A sutta view then shows the romanizing
+    /// message while the page loads. Reads only the settings cache, so the QML
+    /// thread can call it before every load. It does not query the database:
+    /// for a bundle translation without a Siam Rath record it is true, and the
+    /// message only shows until the page arrives.
+    pub fn sutta_page_will_romanize(&self, sutta_uid: &str) -> bool {
+        let (romanize, layout) = {
+            let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
+            (app_settings.sutta_display.romanize_thai_pali, app_settings.sutta_display.layout)
+        };
+        if !romanize {
+            return false;
+        }
+        if is_thai_script_pali_uid(sutta_uid) {
+            return true;
+        }
+        let mut parts = sutta_uid.split('/').skip(1);
+        let is_bundle_translation = match (parts.next(), parts.next()) {
+            (Some(uid_language), Some(uid_source)) => uid_language != "pli"
+                && crate::sutta_bundles::bundle_for_source(uid_language, uid_source).is_some(),
+            _ => false,
+        };
+        is_bundle_translation && layout != SuttaLayout::Solo
+    }
+
+    /// The find query a search result opens `sutta_uid` with: a Thai-script
+    /// query is romanized when the opened record is a Siam Rath text that will
+    /// be shown romanized, or it would match nothing on the page. Only the
+    /// opened `/pli/siam` record counts: beside a Thai translation the query
+    /// may be meant for the translation's Thai text.
+    pub fn find_query_for_sutta_page(&self, sutta_uid: &str, query: &str) -> String {
+        let romanize = {
+            let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
+            app_settings.sutta_display.romanize_thai_pali
+        };
+        if romanize && is_thai_script_pali_uid(sutta_uid) && crate::thai_pali::has_thai_script(query) {
+            crate::thai_pali_lookup::thai_pali_query_to_roman(query)
+        } else {
+            query.to_string()
+        }
+    }
+
+    /// The romanizing placeholder page (`html_content::romanizing_html_page()`)
+    /// in the current theme.
+    pub fn render_romanizing_html(&self) -> String {
+        romanizing_html_page(Some(self.get_theme_name()))
+    }
+
     pub fn render_sutta_html_by_uid(&self, window_id: &str, sutta_uid: &str) -> String {
         self.render_sutta_html_by_uid_with_overrides(window_id, sutta_uid, &SuttaDisplayOverrides::default())
     }
@@ -2572,6 +2696,32 @@ impl AppData {
         }
     }
 
+    pub fn get_include_siam_mula_in_search_results(&self) -> bool {
+        let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
+        app_settings.include_siam_mula_in_search_results
+    }
+
+    pub fn set_include_siam_mula_in_search_results(&self, enabled: bool) {
+        use crate::db::appdata_schema::app_settings;
+
+        let mut app_settings = self.app_settings_cache.write().expect("Failed to write app settings");
+        app_settings.include_siam_mula_in_search_results = enabled;
+
+        let a = app_settings.clone();
+        let settings_json = serde_json::to_string(&a).expect("Can't encode JSON");
+
+        let db_conn = &mut self.dbm.appdata.get_conn().expect("Can't get db conn");
+
+        match diesel::update(app_settings::table)
+            .filter(app_settings::key.eq("app_settings"))
+            .set(app_settings::value.eq(Some(settings_json)))
+            .execute(db_conn)
+        {
+            Ok(_) => (),
+            Err(e) => error(&format!("Failed to update app settings: {}", e)),
+        }
+    }
+
     pub fn get_include_cst_commentary_in_search_results(&self) -> bool {
         let app_settings = self.app_settings_cache.read().expect("Failed to read app settings");
         app_settings.include_cst_commentary_in_search_results
@@ -3402,11 +3552,7 @@ impl AppData {
             info(&format!("Created download_select_sanskrit_bundle.txt at {}", sanskrit_path.display()));
         }
 
-        // Filter out default languages
-        let filtered_languages: Vec<String> = languages
-            .into_iter()
-            .filter(|lang| lang != "san" && lang != "en" && lang != "pli")
-            .collect();
+        let filtered_languages = download_languages_to_export(languages, &self.dbm.installed_bundles());
 
         if !filtered_languages.is_empty() {
             let languages_csv = filtered_languages.join(", ");
@@ -5361,6 +5507,23 @@ impl AppData {
 pub const USER_DICTIONARIES_SNAPSHOT_FILE: &str = "user_dictionaries.sqlite3";
 
 /// The `import-me` folder the upgrade export writes to and startup restores from.
+/// The languages `download_languages.txt` lists for the download after a
+/// database upgrade: the installed sutta languages and the language of each
+/// installed bundle (whose selection brings the bundle back), without the
+/// languages every install has (`en`, `pli`, `san`). Sorted, no duplicates.
+pub fn download_languages_to_export(installed_languages: Vec<String>, installed_bundles: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = installed_languages;
+    for code in installed_bundles {
+        if let Some(bundle) = crate::sutta_bundles::bundle_by_code(code) {
+            out.push(bundle.language.to_string());
+        }
+    }
+    out.retain(|lang| lang != "san" && lang != "en" && lang != "pli");
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn user_data_import_dir() -> std::path::PathBuf {
     get_app_globals().paths.app_assets_dir.join("import-me")
 }

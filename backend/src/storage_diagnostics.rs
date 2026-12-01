@@ -1534,9 +1534,10 @@ pub fn run_wrapper_open(area: IndexArea, lang: &str, dir: &Path) -> WrapperOpenR
     };
 
     // Before the `QueryParser` is constructed, not merely before the query
-    // runs: the parser resolves `{lang}_stem` / `{lang}_normalize` off this
-    // `Index` at parse time, and the schema read out of `meta.json` names them.
-    register_tokenizers(&index, lang);
+    // runs: the parser resolves the analyzers the schema read out of
+    // `meta.json` names (`{lang}_stem`, `th_seg1_stem`, …) off this `Index` at
+    // parse time. `lang` is the folder name; `th.thai_tipitaka` registers `th`.
+    register_tokenizers(&index, crate::search::searcher::folder_language(lang));
 
     let step_started = Instant::now();
     let reader = match index

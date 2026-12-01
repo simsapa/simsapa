@@ -17,6 +17,10 @@ pub struct SearchFilters {
     pub include_cst_mula: bool,
     pub include_cst_commentary: bool,
     pub include_ms_mula: bool,
+    /// Include the Siam Rath Pāli texts (`source_uid` `siam`). Not part of
+    /// `pali_edition`: a `siam` record is never a twin.
+    #[serde(default = "default_true")]
+    pub include_siam_mula: bool,
     /// Which edition to show of a text that is in both Pāli editions. Only
     /// consulted by the sutta path, and only when both mūla flags are true.
     #[serde(default)]
@@ -57,6 +61,7 @@ impl Default for SearchFilters {
             include_cst_mula: true,
             include_cst_commentary: true,
             include_ms_mula: true,
+            include_siam_mula: true,
             pali_edition: Default::default(),
             include_bold_definitions: true,
             dict_source_uids: None,

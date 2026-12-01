@@ -56,6 +56,8 @@ table**.
 | HTML book import            | `AppData::import_html_to_db` → `html_import::import_html_to_db`       | `appdata`        | wrapper in `app_data.rs` after the inner call returns `Ok`                    |
 | Book delete                 | `SuttaBridge::remove_book` → `appdata::delete_book_by_uid`            | `appdata`        | success arm of `remove_book` in `bridges/src/sutta_bridge.rs`                 |
 | Sutta language download     | `asset_helpers::import_suttas_lang_to_appdata`                        | `appdata`        | end of `import_suttas_lang_to_appdata` (one `ANALYZE` after the whole batch)  |
+| Sutta bundle download (`suttas_bundle_*`, e.g. Thai Tipiṭaka) | `asset_helpers::import_suttas_lang_to_appdata` (same pass as the languages) | `appdata` | same single `ANALYZE` as the language download |
+| Sutta language removal, compacted at the next start | `appdata::remove_sutta_languages` writes `vacuum_appdata.txt`; `check_vacuum_appdata()` → `appdata_vacuum::vacuum_appdata_if_marked` | `appdata` | none: the `VACUUM INTO` copy carries the `sqlite_stat*` tables |
 | Navigation-tree build       | `bootstrap_cli::bootstrap::navigation_tree::build_sc_spine` / `build_cst_spine` | `appdata`        | `navigation_tree::analyze_appdata`, at the end of each spine build            |
 | DPD upgrade                 | `dpd_upgrade::run_dpd_upgrade` (GUI startup window, `simsapa dpd upgrade`, `bootstrap_cli rebuild-dpd`) | `dictionaries`, `dpd` | `dpd_upgrade::reindex::reindex`, after the pages and `dpd.sqlite3` are replaced |
 

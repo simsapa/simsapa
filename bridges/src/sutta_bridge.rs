@@ -18,7 +18,7 @@ use simsapa_backend::types::{SearchArea, SearchMode, SearchParams, SearchResultP
 use simsapa_backend::theme_colors::ThemeColors;
 use simsapa_backend::{get_app_data, try_get_app_data, get_app_globals, get_create_simsapa_dir, save_to_file_checked, check_file_exists_print_err, with_fulltext_searcher};
 use simsapa_backend::dir_list::{generate_html_directory_listing, generate_plain_directory_listing};
-use simsapa_backend::helpers::{extract_words, normalize_dpd_query_split, normalize_fulltext_query, normalize_query_text, query_text_to_uid_field_query};
+use simsapa_backend::helpers::{extract_words, normalize_dpd_search_query_split, normalize_fulltext_query, normalize_query_text, query_text_to_uid_field_query};
 use simsapa_backend::prompt_utils::markdown_to_html;
 use simsapa_backend::provider_models_update::update_all_provider_models;
 use simsapa_backend::logger::{info, warn, error, debug, get_log_level_str, set_log_level_str};
@@ -1169,6 +1169,15 @@ pub mod qobject {
         fn get_sutta_html(self: &SuttaBridge, window_id: &QString, uid: &QString) -> QString;
 
         #[qinvokable]
+        fn sutta_page_will_romanize(self: &SuttaBridge, uid: &QString) -> bool;
+
+        #[qinvokable]
+        fn get_romanizing_html(self: &SuttaBridge) -> QString;
+
+        #[qinvokable]
+        fn find_query_for_sutta(self: &SuttaBridge, uid: &QString, query: &QString) -> QString;
+
+        #[qinvokable]
         fn get_word_html(self: &SuttaBridge, window_id: &QString, uid: &QString) -> QString;
 
         #[qinvokable]
@@ -1698,6 +1707,16 @@ pub mod qobject {
 
         #[qinvokable]
         fn set_include_ms_mula_in_search_results(self: Pin<&mut SuttaBridge>, enabled: bool);
+
+        #[qinvokable]
+        fn get_include_siam_mula_in_search_results(self: &SuttaBridge) -> bool;
+
+        #[qinvokable]
+        fn set_include_siam_mula_in_search_results(self: Pin<&mut SuttaBridge>, enabled: bool);
+
+        /// Whether the Siam Rath Pāli texts (Thai Tipiṭaka bundle) are installed.
+        #[qinvokable]
+        fn has_siam_records(self: &SuttaBridge) -> bool;
 
         #[qinvokable]
         fn get_include_comm_bold_definitions_in_search_results(self: &SuttaBridge) -> bool;
@@ -2467,6 +2486,7 @@ impl qobject::SuttaBridge {
                     uid_prefix: None,
                     uid_suffix: None,
                     include_ms_mula: true,
+                    include_siam_mula: true,
                     // Database Validation exercises the whole index.
                     pali_edition: PaliEditionPreference::Both,
                     include_comm_bold_definitions: true,
@@ -2846,7 +2866,7 @@ impl qobject::SuttaBridge {
             //
             // This goes through the shared memo with the *same arguments* the
             // query task's `dpd_lookup_full()` uses — the DPD query text
-            // (`normalize_dpd_query_split`, as `SearchQueryTask::dpd_query_text`)
+            // (`normalize_dpd_search_query_split`, as `SearchQueryTask::dpd_query_text`)
             // and the raw uid_prefix / uid_suffix (dpd_lookup_grouped builds
             // its own LIKE patterns; pre-built ones would be double-wrapped).
             // The break-downs the user sees and the uids the backend lock
@@ -2859,7 +2879,7 @@ impl qobject::SuttaBridge {
                 && matches!(parsed_params.mode, SearchMode::DpdLookup | SearchMode::Combined)
             {
                 let app_data = get_app_data();
-                let normalized_query = normalize_dpd_query_split(&query_text);
+                let normalized_query = normalize_dpd_search_query_split(&query_text);
                 match app_data.dbm.dpd.dpd_lookup_grouped_memo_cancellable(
                     &normalized_query,
                     false,
@@ -3145,6 +3165,7 @@ impl qobject::SuttaBridge {
                 include_cst_mula: params.include_cst_mula,
                 include_cst_commentary: params.include_cst_commentary,
                 include_ms_mula: params.include_ms_mula,
+                include_siam_mula: params.include_siam_mula,
                 pali_edition: params.pali_edition,
                 include_bold_definitions: params.include_comm_bold_definitions,
                 dict_source_uids: params.dict_source_uids.clone(),
@@ -3282,6 +3303,24 @@ impl qobject::SuttaBridge {
         // No overrides: the reference numbers follow the persisted default.
         let html = app_data.render_sutta_html_by_uid(&window_id.to_string(), &uid.to_string());
         QString::from(html)
+    }
+
+    /// Whether opening this sutta will show a romanized Siam Rath Pāli text,
+    /// so the view shows the romanizing message first. Settings only, no
+    /// rendering: cheap on the QML thread.
+    pub fn sutta_page_will_romanize(&self, uid: &QString) -> bool {
+        get_app_data().sutta_page_will_romanize(&uid.to_string())
+    }
+
+    /// The placeholder page with the romanizing message, for `loadHtml()`.
+    pub fn get_romanizing_html(&self) -> QString {
+        QString::from(get_app_data().render_romanizing_html())
+    }
+
+    /// A search result's find query for the page it opens: romanized for a
+    /// Siam Rath page shown romanized.
+    pub fn find_query_for_sutta(&self, uid: &QString, query: &QString) -> QString {
+        QString::from(get_app_data().find_query_for_sutta_page(&uid.to_string(), &query.to_string()))
     }
 
     pub fn get_word_html(&self, window_id: &QString, uid: &QString) -> QString {
@@ -5842,6 +5881,20 @@ impl qobject::SuttaBridge {
     pub fn set_include_ms_mula_in_search_results(self: Pin<&mut Self>, enabled: bool) {
         let app_data = get_app_data();
         app_data.set_include_ms_mula_in_search_results(enabled);
+    }
+
+    pub fn get_include_siam_mula_in_search_results(&self) -> bool {
+        let app_data = get_app_data();
+        app_data.get_include_siam_mula_in_search_results()
+    }
+
+    pub fn set_include_siam_mula_in_search_results(self: Pin<&mut Self>, enabled: bool) {
+        let app_data = get_app_data();
+        app_data.set_include_siam_mula_in_search_results(enabled);
+    }
+
+    pub fn has_siam_records(&self) -> bool {
+        get_app_data().dbm.appdata.has_siam_records()
     }
 
     pub fn get_include_comm_bold_definitions_in_search_results(&self) -> bool {

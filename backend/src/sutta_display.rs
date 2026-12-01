@@ -27,15 +27,41 @@ pub fn is_cst_family_uid(uid: &str) -> bool {
 /// different passages side by side with no error. The aligned view uses the
 /// opened text's template, and the column bar can take the opened text out of
 /// the columns, so the opened uid counts as a column.
+///
+/// The records of a bundle ([`crate::sutta_bundles`], the Thai Tipiṭaka's
+/// `pli/siam`, `th/royal`, …) are a family of their own, in every language of
+/// the bundle. They have no segments today, so the multi-column view shows
+/// them by the block fallback.
 pub fn columns_can_align(opened_uid: &str, column_uids: &[&str]) -> bool {
-    let is_opened_cst = is_cst_family_uid(opened_uid);
-    if !is_opened_cst {
-        return !column_uids.iter().any(|col_uid| is_cst_family_uid(col_uid));
+    let opened_family = text_family(opened_uid);
+    if opened_family == TextFamily::SuttaCentral {
+        return column_uids.iter().all(|col_uid| text_family(col_uid) == TextFamily::SuttaCentral);
     }
     let opened_base = uid_base(opened_uid);
     column_uids
         .iter()
-        .all(|col_uid| is_cst_family_uid(col_uid) && uid_base(col_uid) == opened_base)
+        .all(|col_uid| text_family(col_uid) == opened_family && uid_base(col_uid) == opened_base)
+}
+
+/// The text family whose segment keys a uid's segments use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextFamily {
+    SuttaCentral,
+    Cst,
+    Bundle(&'static str),
+}
+
+fn text_family(uid: &str) -> TextFamily {
+    if is_cst_family_uid(uid) {
+        return TextFamily::Cst;
+    }
+    let mut parts = uid.split('/').skip(1);
+    if let (Some(language), Some(source)) = (parts.next(), parts.next())
+        && let Some(bundle) = crate::sutta_bundles::bundle_for_source(language, source)
+    {
+        return TextFamily::Bundle(bundle.code);
+    }
+    TextFamily::SuttaCentral
 }
 
 /// The Pāli text a translation is read beside. `mn1/en/opentipitaka` gives
@@ -59,6 +85,10 @@ pub struct SuttaDisplayOverrides {
     /// the presence of an `anchor` parameter — see
     /// `docs/sutta-display-settings-and-multi-column-view.md`.
     pub show_references: Option<bool>,
+    /// Whether a Siam Rath Pāli record (`/pli/siam`) is shown romanized.
+    /// `None` = use the persisted default. Set only by the `romanize_thai_pali`
+    /// parameter of `/sutta_content_block`.
+    pub romanize_thai_pali: Option<bool>,
 }
 
 /// The resolved options the sutta content renderer receives.
@@ -74,6 +104,9 @@ pub struct SuttaDisplayOptions {
     pub repeat_pali: RepeatPali,
     /// Whether per-segment reference anchors are rendered.
     pub show_references: bool,
+    /// Whether the Siam Rath Pāli records (`/pli/siam`) among the rendered
+    /// texts are romanized.
+    pub romanize_thai_pali: bool,
 }
 
 impl SuttaDisplayOptions {
@@ -92,6 +125,8 @@ impl SuttaDisplayOptions {
         let repeat_pali = overrides.repeat_pali.unwrap_or(app_settings.sutta_display.repeat_pali);
         let show_references = overrides.show_references
             .unwrap_or(app_settings.sutta_display.show_references);
+        let romanize_thai_pali = overrides.romanize_thai_pali
+            .unwrap_or(app_settings.sutta_display.romanize_thai_pali);
 
         let columns = match &overrides.columns {
             Some(cols) if !cols.is_empty() => cols.clone(),
@@ -111,6 +146,7 @@ impl SuttaDisplayOptions {
             columns,
             repeat_pali,
             show_references,
+            romanize_thai_pali,
         }
     }
 }
@@ -171,7 +207,7 @@ pub fn parse_display_overrides(
     // (`/sutta_content_block`), so there is no string spelling to validate.
     // The routes set the field on the returned overrides themselves — the
     // full-page sutta routes from the presence of an `anchor` parameter.
-    Ok(SuttaDisplayOverrides { layout, columns, repeat_pali, show_references: None })
+    Ok(SuttaDisplayOverrides { layout, columns, repeat_pali, show_references: None, romanize_thai_pali: None })
 }
 
 #[cfg(test)]
@@ -201,6 +237,19 @@ mod tests {
         assert!(!columns_can_align("mn1/en/opentipitaka", &["mn1/en/sujato"]));
         assert!(!columns_can_align("mn1/pli/cst", &["mn1/pli/cst", "mn1.att/en/opentipitaka"]));
         assert!(!columns_can_align("vin02m4.mul0.xml/pli/cst", &["vin02m4.mul1.xml/en/opentipitaka"]));
+    }
+
+    #[test]
+    fn the_bundle_records_are_a_family_of_their_own() {
+        assert!(columns_can_align("mn1/pli/siam", &["mn1/pli/siam", "mn1/th/royal", "mn1/th/mcu"]));
+        assert!(columns_can_align("mn1/th/royal", &["mn1/th/mbu"]));
+        assert!(!columns_can_align("mn1/pli/siam", &["mn1/pli/ms"]));
+        assert!(!columns_can_align("mn1/th/royal", &["mn1/pli/cst"]));
+        assert!(!columns_can_align("mn1/th/royal", &["mn2/th/royal"]));
+        assert!(!columns_can_align("mn1/pli/ms", &["mn1/en/sujato", "mn1/th/royal"]));
+        assert!(!columns_can_align("mn1/pli/cst", &["mn1/pli/siam"]));
+        // The SuttaCentral Thai texts stay in the SuttaCentral family.
+        assert!(columns_can_align("mn1/pli/ms", &["mn1/th/dhiranando"]));
     }
 
     #[test]
@@ -323,12 +372,29 @@ mod tests {
             columns: Some(vec!["an4.1/pli/ms".to_string()]),
             repeat_pali: Some(RepeatPali::AtEnd),
             show_references: Some(true),
+            romanize_thai_pali: Some(true),
         };
         let o = SuttaDisplayOptions::resolve(&settings, "an4.1/en/sujato", Some("an4.1/pli/ms"), &overrides);
         assert_eq!(o.layout, SuttaLayout::SideBySide);
         assert_eq!(o.columns, vec!["an4.1/pli/ms".to_string()]);
         assert_eq!(o.repeat_pali, RepeatPali::AtEnd);
         assert!(o.show_references);
+        assert!(o.romanize_thai_pali);
+    }
+
+    #[test]
+    fn test_resolve_romanize_thai_pali_precedence() {
+        let mut settings = AppSettings::default();
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &SuttaDisplayOverrides::default());
+        assert!(!o.romanize_thai_pali, "off by default");
+
+        settings.sutta_display.romanize_thai_pali = true;
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &SuttaDisplayOverrides::default());
+        assert!(o.romanize_thai_pali);
+
+        let overrides = SuttaDisplayOverrides { romanize_thai_pali: Some(false), ..Default::default() };
+        let o = SuttaDisplayOptions::resolve(&settings, "mn1/pli/siam", None, &overrides);
+        assert!(!o.romanize_thai_pali);
     }
 
     #[test]

@@ -14,7 +14,7 @@ it finishes. Three rules hold:
 
 | Step | Where |
 |---|---|
-| A tap on the sutta page (`GET /summary_query/<window_id>/<text>` → `WindowManager::run_summary_query()`), the "lookup-selection" action, or the Gloss tab's `requestWordSummary` | `SuttaSearchWindow.qml` `set_summary_query()` |
+| A tap on the sutta page (`GET /summary_query/<window_id>/<text>?uid=<uid>` → `WindowManager::run_summary_query()`; a word from a Siam Rath record arrives romanized, see [thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §6.1), the "lookup-selection" action, or the Gloss tab's `requestWordSummary` | `SuttaSearchWindow.qml` `set_summary_query()` |
 | Opens the panel, then `word_summary.lookup_from_outside(query)` | `SuttaSearchWindow.qml` |
 | Rejects a word under 4 characters; sets the input text, stops the search-as-you-type timer, calls `request_lookup()` → `run_lookup()` | `WordSummary.qml` |
 | A fresh `current_query_id` and `current_query_text`; `is_loading = true`; `SuttaBridge.dpd_lookup_grouped_json_async(query_id, query)` | `WordSummary.qml` `run_lookup()` |

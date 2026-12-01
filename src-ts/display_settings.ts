@@ -31,6 +31,9 @@ export interface SuttaDisplaySettings {
   // navigation forces them on for that render regardless of this default;
   // see docs/sutta-display-settings-and-multi-column-view.md.
   show_references: boolean;
+  // Show a Siam Rath Pāli record (`/pli/siam`, Thai script) romanized. The
+  // server romanizes it; see docs/thai-tipitaka-bundle.md §6.3.
+  romanize_thai_pali: boolean;
   pali_font: SuttaFontGroup;
   translation_font: SuttaFontGroup;
   author_ink_colors: Record<string, string>;
@@ -56,6 +59,7 @@ export function built_in_defaults(): SuttaDisplaySettings {
     repeat_pali: "off",
     width_percent: 100,
     show_references: false,
+    romanize_thai_pali: false,
     pali_font: { family_kind: "sans", size_percent: 80, line_height_percent: 150, bold: false, italic: false },
     translation_font: { family_kind: "serif", size_percent: 100, line_height_percent: 150, bold: false, italic: false },
     author_ink_colors: {},
@@ -77,19 +81,37 @@ let scope: Scope = "save_default";
 // whether the reader has operated the control since. See settings_to_persist().
 let persisted_show_references = false;
 let show_references_user_set = false;
-let rerender_handler: ((layout: string, repeat_pali: string, show_references: boolean) => void) | null = null;
+// Set by the hamburger menu's one-off "Romanize Thai-script Pāli" action: this
+// page view is romanized, while the stored Romanize setting (and the panel
+// control) stay as they are. Lost on navigation; a panel Romanize choice or
+// Reset all clears it.
+let romanized_once = false;
+export type RerenderHandler = (
+  layout: string,
+  repeat_pali: string,
+  show_references: boolean,
+  romanize_thai_pali: boolean,
+) => void;
+
+let rerender_handler: RerenderHandler | null = null;
 
 // Wired in simsapa.ts init to content_reload.ts's content-block re-render.
-// Fired on render-affecting changes (layout, Repeat Pāli, Show references).
-// The re-fetch carries the client's current `show_references` so the user's
-// choice survives a later layout change (it is precedence rule 1 server-side).
-export function set_rerender_handler(handler: (layout: string, repeat_pali: string, show_references: boolean) => void): void {
+// Fired on render-affecting changes (layout, Repeat Pāli, Show references,
+// Romanize). The re-fetch carries the client's current `show_references` and
+// `romanize_thai_pali` so the user's choice survives a later layout change
+// (it is precedence rule 1 server-side).
+export function set_rerender_handler(handler: RerenderHandler): void {
   rerender_handler = handler;
+}
+
+/** Whether this page view is romanized: the setting, or the one-off action. */
+export function effective_romanize_thai_pali(): boolean {
+  return settings.romanize_thai_pali || romanized_once;
 }
 
 function request_rerender(): void {
   if (rerender_handler) {
-    rerender_handler(settings.layout, settings.repeat_pali, settings.show_references);
+    rerender_handler(settings.layout, settings.repeat_pali, settings.show_references, effective_romanize_thai_pali());
   }
 }
 
@@ -123,6 +145,9 @@ function merged_settings(defaults_json: any): SuttaDisplaySettings {
     show_references: typeof defaults_json.show_references === "boolean"
       ? defaults_json.show_references
       : base.show_references,
+    romanize_thai_pali: typeof defaults_json.romanize_thai_pali === "boolean"
+      ? defaults_json.romanize_thai_pali
+      : base.romanize_thai_pali,
     pali_font: { ...base.pali_font, ...(defaults_json.pali_font || {}) },
     translation_font: { ...base.translation_font, ...(defaults_json.translation_font || {}) },
     author_ink_colors: { ...(defaults_json.author_ink_colors || {}) },
@@ -379,20 +404,102 @@ export function set_show_references(show_references: boolean): void {
   }
 }
 
+export function set_romanize_thai_pali(romanize_thai_pali: boolean): void {
+  if (settings.romanize_thai_pali === romanize_thai_pali && !romanized_once) {
+    return;
+  }
+  const was_romanized = effective_romanize_thai_pali();
+  settings.romanize_thai_pali = romanize_thai_pali;
+  // The panel choice takes over from a one-off romanization.
+  romanized_once = false;
+  sync_controls();
+  sync_romanize_menu_item();
+  if (effective_romanize_thai_pali() !== was_romanized) {
+    request_rerender();
+  }
+  if (scope === "save_default") {
+    schedule_post();
+  }
+}
+
+/**
+ * The hamburger menu's one-off "Romanize Thai-script Pāli" action: re-render
+ * this page view romanized, without changing or persisting the Romanize
+ * setting. A no-op when the page shows no Siam Rath Pāli text or is already
+ * romanized.
+ */
+export function romanize_once(): void {
+  if (!page_shows_thai_script_pali() || effective_romanize_thai_pali()) {
+    return;
+  }
+  romanized_once = true;
+  sync_romanize_menu_item();
+  request_rerender();
+}
+
+
+/**
+ * The uids of the texts the page shows: the opened text in Solo, else the
+ * columns (a single column in Lines/Columns is rendered, not the opened text).
+ */
+function shown_uids(): string[] {
+  const g = globalThis as any;
+  const sd = g.SUTTA_DISPLAY;
+  const opened: string = typeof g.SUTTA_UID === "string" ? g.SUTTA_UID : "";
+  if (!sd || sd.layout === "solo") {
+    return opened ? [opened] : [];
+  }
+  const columns = current_columns().map((col) => col.uid);
+  return columns.length > 0 ? columns : (opened ? [opened] : []);
+}
+
+/**
+ * Whether the page shows a Siam Rath Pāli record (`/pli/siam`, Pāli in Thai
+ * script), the only text the Romanize option changes. Mirrors
+ * `is_thai_script_pali_uid()` in backend/src/thai_pali.rs.
+ */
+export function page_shows_thai_script_pali(): boolean {
+  return shown_uids().some((uid) => uid.endsWith("/pli/siam"));
+}
+
+/**
+ * The hamburger menu's "Romanize Thai-script Pāli" item (assets/templates/
+ * menu.html), a one-off action: disabled and grayed out unless the page shows
+ * a Siam Rath Pāli text that is not romanized yet. The item's click is
+ * handled by suttas.js, which dispatches `ssp-romanize-once`.
+ */
+export function sync_romanize_menu_item(): void {
+  const item = document.querySelector<HTMLElement>(".menu-item[data-action='romanize-thai-pali']");
+  if (!item) {
+    return;
+  }
+  const enabled = page_shows_thai_script_pali() && !effective_romanize_thai_pali();
+  item.classList.toggle("disabled", !enabled);
+  item.setAttribute("aria-disabled", String(!enabled));
+}
+
 /**
  * The Repeat Pāli column arrangement, mirroring the server's
  * `AppData::arrange_repeat_pali` (keep the two in sync): the first Pāli
- * column anchors, translations keep their order. Off = Pāli first, once;
- * alternate = Pāli before each translation; atend = Pāli first and once more
- * as the last column. Idempotent: re-arranging an arranged list collapses
- * the repeated Pāli entries back to one anchor first.
+ * column anchors, translations keep their order, and a second Pāli edition
+ * (`/pli/cst`, `/pli/siam` beside `/pli/ms`) is placed as a translation.
+ * Off = Pāli first, once; alternate = Pāli before each translation; atend =
+ * Pāli first and once more as the last column. Idempotent: re-arranging an
+ * arranged list collapses the repeated Pāli entries back to one anchor first.
  */
 export function arrange_display_columns(
   columns: SuttaDisplayColumn[],
   repeat_pali: string,
 ): SuttaDisplayColumn[] {
   const pali = columns.find((col) => col.is_pali) || null;
-  const translations = columns.filter((col) => !col.is_pali);
+  const seen = new Set<string>(pali ? [pali.uid] : []);
+  const translations = columns.filter((col) => {
+    if (seen.has(col.uid)) {
+      return false;
+    }
+    seen.add(col.uid);
+    return true;
+  });
   if (!pali) {
     return translations;
   }
@@ -412,7 +519,9 @@ export function reset_all(): void {
   const previous_layout = settings.layout;
   const previous_repeat_pali = settings.repeat_pali;
   const previous_show_references = settings.show_references;
+  const previous_romanize_thai_pali = effective_romanize_thai_pali();
   settings = built_in_defaults();
+  romanized_once = false;
   // An explicit "reset to defaults" is a user decision about the stored value,
   // so the built-in `false` is what should be persisted from here on — not the
   // default this page happened to be rendered against.
@@ -422,9 +531,11 @@ export function reset_all(): void {
   apply_css_vars();
   if (settings.layout !== previous_layout
       || settings.repeat_pali !== previous_repeat_pali
-      || settings.show_references !== previous_show_references) {
+      || settings.show_references !== previous_show_references
+      || effective_romanize_thai_pali() !== previous_romanize_thai_pali) {
     request_rerender();
   }
+  sync_romanize_menu_item();
   if (scope === "save_default") {
     post_now();
   }
@@ -501,6 +612,11 @@ function sync_controls(): void {
   const references_seg = panel.querySelector<HTMLElement>(".ds-segmented[data-setting='show-references']");
   if (references_seg) {
     set_segmented_active(references_seg, settings.show_references ? "on" : "off");
+  }
+
+  const romanize_seg = panel.querySelector<HTMLElement>(".ds-segmented[data-setting='romanize-thai-pali']");
+  if (romanize_seg) {
+    set_segmented_active(romanize_seg, settings.romanize_thai_pali ? "on" : "off");
   }
 
   const width = panel.querySelector<HTMLInputElement>("input.ds-width");
@@ -967,6 +1083,9 @@ function wire_panel(): void {
             // convert here so only a boolean is ever stored.
             set_show_references(value === "on");
             break;
+          case "romanize-thai-pali":
+            set_romanize_thai_pali(value === "on");
+            break;
           case "width-preset": {
             settings.width_percent = Number(value);
             const width_slider = panel.querySelector<HTMLInputElement>("input.ds-width");
@@ -1091,12 +1210,21 @@ export function init_display_settings(): void {
     // the state without going through set_show_references().
     settings.show_references = sd.show_references;
   }
+  romanized_once = false;
   scope = "save_default";
 
   wire_panel();
   sync_controls();
   render_color_rows();
   apply_css_vars();
+
+  // The hamburger menu's one-off Romanize action.
+  sync_romanize_menu_item();
+  // Module-level handlers: adding the same function twice is a no-op, so a
+  // second init cannot add a second listener.
+  document.addEventListener("ssp-romanize-once", romanize_once);
+  // The column bar can add or remove the Siam Rath column.
+  document.addEventListener("ssp-content-swapped", sync_romanize_menu_item);
 
   // Navigation away (incl. prev/next replacing the page) must not lose the
   // last debounced change; keepalive lets the POST outlive the page.
@@ -1111,6 +1239,7 @@ export function reset_module_state_for_tests(): void {
   scope = "save_default";
   persisted_show_references = false;
   show_references_user_set = false;
+  romanized_once = false;
   rerender_handler = null;
   if (post_timer !== null) {
     clearTimeout(post_timer);

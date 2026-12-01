@@ -47,9 +47,28 @@ Thai texts (§7.6).
 
 Every record is placed under the uids the app already uses.
 
+**Two phases.** Parsing D-tipitaka and aligning it to SuttaCentral uids is easy
+for some collections and hard for others (§4.3a, measured on the real dumps).
+So the feature ships in two phases:
+
+- **Phase 1: DN and MN** (Thai volumes 9–14), in all five texts, Mahamakut
+  commentary included. Every part of the feature after alignment is built and
+  tested on them: records, anchors, footnotes, the bundle database and archive,
+  the Thai tokenizer, import, upgrade, removal, the m | a | t buttons, search
+  options and romanized lookups. The bundle ships with DN and MN only.
+- **Phase 2: the other collections** (SN, AN, KN, Vinaya, Abhidhamma). Their
+  alignment is a sub-project of its own, in the **alignment tool** (§4.3a),
+  and gets its own task list. Each collection joins the bundle once it passes
+  the acceptance checks (item 17). Phase 2 changes no app code, only the tool,
+  its overrides and a re-bootstrap.
+
+From the start, alignment lives in the tool, not in the bootstrap. Phase 1 is
+the tool's first and easy pass, so the DN/MN rules are not written twice.
+
 ## 2. Goals
 
-1. **Bootstrap.** Produce `suttas_bundle_thai_tipitaka.tar.bz2`, which holds:
+0. **Alignment tool.** A separate tool parses the D-tipitaka dumps, aligns them to SuttaCentral uids, and writes an aligned database, the alignment report and the acceptance status of each collection (§4.3a). Phase 1 covers DN and MN.
+1. **Bootstrap.** From the aligned database, produce `suttas_bundle_thai_tipitaka.tar.bz2`, which holds:
    - the bundle database;
    - its prebuilt fulltext indexes;
    - Siam Rath Pāli, Royal, MCU and Mahamakut records under existing SuttaCentral uids (`mn1/th/royal`, `pli-tv-bu-vb-pj1/th/mcu`, `mn1/pli/siam`);
@@ -93,7 +112,9 @@ Every record is placed under the uids the app already uses.
 - As a Thai reader on 1.3 with `th` installed, I upgrade to the new database
   release. The download window comes up with `th` and Thai Tipiṭaka ticked.
   When it finishes I have the Royal, MCU, Mahamakut and Siam Rath texts, and no
-  `…/th/siam_rath` records.
+  `…/th/siam_rath` record for a collection the bundle covers. (In phase 1 the
+  bundle covers DN and MN. The SuttaCentral Royal SN and AN stay until phase 2
+  covers them.)
 - As the maintainer, I read the alignment report after a bootstrap. I see per
   collection and per edition how many suttas were placed, how, and what was
   left out. I see a list of SuttaCentral `sya` references that disagree with
@@ -108,12 +129,18 @@ Every record is placed under the uids the app already uses.
    - `thai_royal`: 45 volumes, 19,697 pages;
    - `thai_mcu`: 45 volumes, 25,155 pages, with `header` / `footer` / `display` columns;
    - `thai_mbu`: 91 volumes, 62,380 pages; `volumn_orig` maps each to its 45-volume number (the column name's misspelling is in the source and is kept verbatim).
-2. Store the four `.sql.bz2` files unchanged in `bootstrap-assets-resources/thai-tipitaka/`, with a `README.md` that records:
+2. Keep the four `.sql.bz2` files unchanged in a clone of the upstream repo at `bootstrap-assets-resources/thai-tipitaka/D-tipitaka/` (read from `1.2/`), with a `README.md` in `thai-tipitaka/` that records:
    - the upstream URL and the pinned commit SHA;
    - the sha256 of each file.
 
-   The bootstrap loads them into a temporary SQLite database (`bunzip2 | sqlite3`, or the equivalent in Rust).
-3. Write the folder path once, as `THAI_TIPITAKA_DIR` in `bootstrap_cli/src/bootstrap/source_paths.rs`. Add the four files to `bootstrap_sources()` in `preflight.rs` as **required whenever `th` is selected**. Run `cargo test test_full_bootstrap_sources -- --ignored`.
+   The alignment tool (§4.3a), not the bootstrap, loads them.
+   - **Loading is simple.** The files are SQLite dumps (`CREATE TABLE`, `INSERT INTO "pali_siam" VALUES(…)` in one transaction), not MySQL ones, so no statement rewriting is needed.
+   - `bzcat <file> | sqlite3 <db>` loads all four in seconds. The result is about 555 MB. In Rust, decompress with `bzip2` and run it with `execute_batch`.
+   - Table schemas (from `1.2/dtipitaka10.sql`): `pali_siam (volume, page, items, content)`, `thai_royal (volume, page, items, content)`, `thai_mcu (volume, page, items, header, footer, display, content)`, `thai_mbu (volume, volumn_orig, page, items, content)`. `items` lists the paragraph numbers on the page.
+3. **Sources of the bootstrap.** The bootstrap step reads the tool's aligned database, `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-aligned.sqlite3`, and not the dumps.
+   - Write the folder and file once, as `THAI_TIPITAKA_DIR` / `THAI_TIPITAKA_ALIGNED_DB` in `bootstrap_cli/src/bootstrap/source_paths.rs`.
+   - Add the aligned database to `bootstrap_sources()` in `preflight.rs` as **required whenever `th` is selected**. Run `cargo test test_full_bootstrap_sources -- --ignored`.
+   - The dumps, `README.md` and `alignment-overrides.toml` are the tool's inputs. They stay in the same folder.
    - **Why required and not optional.** Item 10 leaves SuttaCentral's Royal texts out of `suttas_lang_th`, and the app always fetches the bundle with `th`. A run that skipped the bundle would ship a `th` that lost the Royal translation, and an app that asks for a bundle archive the release does not have.
    - For the same reason, item 10's exclusion applies only when the bundle is built in the same run.
 4. **Report source defects, never repair them** (standing rule). Typos, missing paragraphs and wrong numbers in D-tipitaka, and wrong `sya` references in SuttaCentral, are kept and listed in the report (§4.3).
@@ -151,8 +178,11 @@ Every record is placed under the uids the app already uses.
 9. **Footnotes.**
    - Siam Rath variant-reading footnotes (at the end of each page) and MCU footnotes (`footer` column) become per-record endnotes. Each reference marker links to its note. The existing footnote rendering applies ([sutta-display-settings-and-multi-column-view.md](../docs/sutta-display-settings-and-multi-column-view.md) §10).
    - MCU's `header` and `display` columns are page chrome and are dropped.
-10. **Leave SuttaCentral's Royal texts out.** In `SuttaCentralImporter::import_for_language()` (`bootstrap_cli/src/bootstrap/suttacentral.rs`), skip the `siam_rath` texts when importing `th`. `suttas_lang_th` then keeps only Dhīranando and Jayasāro, and the bundle's Royal records are the only Royal copy.
-    - Nothing is lost, because `th` always brings the bundle with it (§4.5).
+10. **Leave SuttaCentral's Royal texts out, collection by collection.** In `SuttaCentralImporter::import_for_language()` (`bootstrap_cli/src/bootstrap/suttacentral.rs`), when importing `th`, skip a `siam_rath` text **only when the bundle includes Royal for its collection** (accepted in the aligned database, item 17).
+    - In phase 1, SuttaCentral's Royal DN and MN are dropped. Its Royal SN and AN (and the one Snp text) stay in `suttas_lang_th` as `…/th/siam_rath` until the bundle has accepted Royal SN and AN.
+    - Once every collection SuttaCentral has is accepted, `suttas_lang_th` keeps only Dhīranando and Jayasāro, and the bundle's Royal records are the only Royal copy.
+    - Nothing is lost, because `th` always brings the bundle with it (§4.5), and no Royal text is in both archives.
+    - The rule reads the same acceptance table as the bootstrap step, so the two cannot disagree.
     - Only `suttas_lang_th.tar.bz2` is changed. The other `suttas_lang_*` archives are built as before.
     - **Saved references are not renamed.** A bookmark or other saved reference to a `…/th/siam_rath` uid does not resolve after the upgrade. This is accepted (the app is new, with few or no Thai users yet), so no rename mapping is made.
 11. **Mahamakut commentary uids** follow the CST aṭṭhakathā units, so the existing related-text rules find them:
@@ -171,26 +201,41 @@ Every record is placed under the uids the app already uses.
       So from `mn1/th/royal`, `mn1.att/th/mbu` ranks 4, behind `mn1.att/pli/cst`, and the **a** button opens the Pāli commentary.
 
       Add a tier between 0 and 1: the candidate has the **same language** as the opened record, and both sources belong to the **same bundle** (`th/royal`, `th/mcu`, `th/mbu` are one family). It reads the same table as removal (item 29).
-      - **Both conditions are needed.** The bundle also holds `pli/siam`. With the bundle condition alone, `mn1.att/th/mbu` would rank above `mn1.att/pli/cst` from `mn1/pli/siam`. With the language condition as well, from `mn1/pli/siam` the Pāli commentary still opens.
+      - **A second tier, the same bundle in another language**, follows it. From `mn1/pli/siam` the **a** button opens `mn1.att/th/mbu`, the commentary that corresponds to the Thai page (decided 2026-11-30, after the phase-1 commentary import; an earlier draft kept `mn1.att/pli/cst` here). The language condition of the first tier still makes the **m** button from `mn1.att/th/mbu` prefer a Thai sutta to `mn1/pli/siam`.
       - Nothing outside a bundle changes: `mn1/en/sujato` keeps opening `mn1.att/pli/cst`, and `th/dhiranando` is not in the Thai family.
       - The uid scheme alone already makes the Thai commentary a candidate. `related_sutta_uids_like_pattern()` matches by range group, and the commentary-table branch adds every candidate whose base is a `cst_commentaries` unit. Only the rank changes.
-    - **Cut the sections.** Split the Mahamakut text at its commentary headings. Seen in the data: `อรรถกถา<title>สูตร`, `อรรถกถาสูตรที่ ๓`, `๒. อรรถกถา<title>ชาดก`, `อรรถกถา<title>สูตรเป็นต้น (๕-๑๐)` for a range, and the closing `จบอรรถกถา<title>`. Assign each section to its suttas by order and by the sutta number or title in the heading.
+    - **Cut the sections.** Split the Mahamakut text at its commentary headings, and assign each section to its suttas by order and by the sutta number or title in the heading.
+      - Opening headings seen in the data: `อรรถกถา<title>สูตร`, `อรรถกถาสูตรที่ ๓`, `๒. อรรถกถา<title>ชาดก`, `อรรถกถา<title>สูตรเป็นต้น (๕-๑๐)` for a range, `อรรถกถา<title>สังยุต` for a saṃyutta.
+      - **The closing line has at least three forms:** `จบอรรถกถา<title>` (MN, often followed by `ในอรรถกถามัชฌิมนิกาย ชื่อปปัญจสูทนี`), `จบ อรรถกถา<title>` / `จบ อรรถกถาแห่ง<title>` (a space, common in SN), and `อรรถกถา<title> จบ` (Kathāvatthu). A canon sutta closes with `จบ <title>สูตรที่ ๒` / `จบสูตรที่ ๒`.
+      - **Openings and closings do not pair in every volume.** Counted per `volumn_orig` (opening/closing): 12 → 51/52, 17 → 154/160, but 32 → 21/270, 34 → 53/2, 1 → 4/0. A volume whose counts differ uses other heading forms, which the tool has to find. Each volume's counts go in the report.
     - **Merge into units.** Concatenate, in order, the sections that fall in one CST unit into one record.
     - **Book and vagga introductions** (`อรรถกถาสังยุตตนิกาย นิทานวรรค`, `อรรถกถารูปาทิวรรคที่ ๑`) go at the start of the unit of the vagga's first sutta, as CST places them.
     - **A section that covers suttas of several CST units** goes in the unit of its first sutta. The report lists it.
-    - **Abhidhamma.** CST has no imported `.att` records for the Abhidhamma, and therefore no `att` rows. Use the uid scheme of §8 Q1, settled during implementation, and record the choice in the feature doc.
-    - **Where Mahamakut has no commentary.** The Vinaya volumes (1–10) have no commentary, and Yamaka and Paṭṭhāna appear to have none (no `จบอรรถกถา` markers in volumes 82–91). Confirm this, record it in the report, and create no record for them.
+    - **Abhidhamma** (phase 2). CST has no imported `.att` records for the Abhidhamma, and therefore no `att` rows. Use the uid scheme of §8 Q1, settled during implementation, and record the choice in the feature doc.
+    - **The Vinaya and the Abhidhamma have commentary too** (phase 2). An earlier draft said the Vinaya volumes had none. That count looked only for `จบอรรถกถา` without a space.
+      - The Vinaya volumes (`volumn_orig` 1–8, Mahamakut 1–10) hold the Samantapāsādikā translation: it names the Kurundī and the Mahāpaccarī. Its headings are not the sutta forms above (volume 1: 4 openings, 0 closings). Its heading forms are still to be found (phase 2).
+      - Vibhaṅga (35), Kathāvatthu (37), and Yamaka and Paṭṭhāna (38–45) also have commentary headings, few in the last group.
+      - CST has a Vinaya aṭṭhakathā (`cst_commentaries`) for Vinaya uids. The tool maps sections to it where it can and reports what it cannot.
+      - A volume where the tool finds no commentary is recorded in the report as such, not assumed.
 12. **Splitting the Mahamakut canon from its commentary.** In the 91 volumes, the canonical text and the commentary alternate. The canon goes to `<sc_uid>/th/mbu`, the commentary sections to §4.2 item 11. A paragraph that cannot be classified is reported and left out.
+    - In MN the pattern is regular: `๑. มูลปริยายสูตร (๑)`, the `[n]` paragraphs, `อรรถกถามูลปริยายสูตร`, the commentary, `จบอรรถกถามูลปริยายสูตร …`, `จบสูตรที่ ๑`, the next sutta's heading.
+    - **Footnotes in Mahamakut are inline lines** such as `๑. ปาฐะว่า … แต่ฉบับพม่าเป็น …`, `๑. ฉ. กินฺติ สทฺโท นตฺถิ.`, `๑. ในอรรถกถา เรียกสัพพาสวสูตร.` They have the same form as a numbered list in the commentary text (`๑. อัตตัชฌาสยะ …`, `๒. ปรัชฌาสยะ …`). Tell them apart by the footnote marker in the text above (`… สัพพาสวสังวรสูตร ๑`) and by the page position, not by form alone. A line the tool cannot place is reported.
 
 ### 4.3 Alignment to uids (the import is only as good as this)
 
-13. **Siam Rath Pāli is the hub.** Align it to SuttaCentral uids first. Then align each Thai edition to Siam Rath by the shared paragraph numbers. Royal uses `[n]`, MCU `{n}`, and Mahamakut `[n]` within `volumn_orig`.
-14. **Steps for Siam Rath, per volume:**
-    1. Parse the joined text into a sequence of headings and paragraphs `[n]`.
+All of §4.3 is done by the alignment tool (§4.3a). The bootstrap only reads its result.
+
+13. **The Siam Rath paragraph numbers are the shared key.** Royal `[n]`, MCU `{n}` and Mahamakut `[n]` (within `volumn_orig`) use the Siam Rath numbering, so a sutta's paragraph range found in one edition is its range in all four. Siam Rath is aligned to SuttaCentral uids first, and the Thai editions follow it by the shared numbers.
+    - **But Siam Rath does not mark sutta boundaries the same way in every collection** (measured, §4.3a). In DN and MN each sutta has a heading line (`มูลปริยายสุตฺตํ`) before its first `[n]`. In SN and AN, Siam Rath has **no sutta headings**: only vagga headings, a sutta ending with an ordinal line (`ปฐมํ ฯ`, `ทุติยํ ฯ`), and the titles only in the uddāna at the end of a vagga.
+    - **Royal has numbered, titled sutta headings everywhere checked** (`๑ เทศนาสูตร`, `๒ วิภังคสูตร`), closed by `จบสูตรที่ ๑`. Where Siam Rath has no heading, the boundaries come from the Royal headings and the Siam Rath ordinal end lines together. The title check uses the Royal heading (Thai) or the uddāna entry, not a romanized Siam Rath heading.
+    - Royal also has section headings inside a sutta (`กำหนดภูมินัยที่ ๑ ด้วยสามารถปุถุชน` in MN 1). A heading is a sutta heading only when it has the sutta number and a title ending in `สูตร` (or the collection's own term), or when it stands right before a `sya` paragraph.
+14. **Steps, per volume:**
+    1. Join the pages and parse the text into a sequence of headings, paragraphs `[n]`, end lines and footnotes.
     2. Take the SuttaCentral suttas of the volume in order. Their first `sya<vol>.<n>` reference comes from `sc-data/sc_bilara_data/reference/pli/ms/**/*_reference.json`.
-    3. Place each sutta at the heading before its `sya` paragraph. Check that the romanized Siam Rath heading matches the sutta's Pāli title, using the same romanizer as §4.7.
-    4. When the `sya` reference disagrees with the heading, or is missing, place the sutta by its title and its order between its neighbours. Log the disagreement.
-    5. Split suttas that share a paragraph number (SN repetition series, short AN and KN suttas) at their headings inside the paragraph. When the headings cannot be matched one to one, create one range record under the SuttaCentral range uid if there is one, else leave them out. Report it.
+    3. Place each sutta at the boundary before its `sya` paragraph: the Siam Rath heading in DN and MN, the Royal heading or the Siam Rath end line elsewhere. Check the title. For DN and MN, match the romanized Siam Rath heading to the sutta's Pāli title, with the same romanizer as §4.7.
+    4. When the `sya` reference disagrees with the boundary, or is missing, place the sutta by its title and its order between its neighbours. Log the disagreement.
+    5. Split suttas that share a paragraph number (SN repetition series, short AN and KN suttas) at their boundaries inside the paragraph. When the boundaries cannot be matched one to one, create one range record under the SuttaCentral range uid if there is one, else leave them out. Report it.
+    6. Vinaya and Abhidhamma uids are per rule or per section over continuous paragraphs. Their splitting rules are phase-2 work and are written down in the tool's own task list.
 15. **Measured before this PRD**, against `thai_royal` with the first `sya` reference of each SuttaCentral sutta:
     - Of 4,640 suttas with a `sya` reference, 4,274 hit a Royal paragraph directly.
     - MCU `{n}` hits 4,192, Mahamakut 4,157, Siam Rath 4,273.
@@ -198,7 +243,23 @@ Every record is placed under the uids the app already uses.
     - **The misses are SuttaCentral numbering offsets, not missing text.** For example, SuttaCentral has `mn47` = `sya12.576`, but Siam Rath and Royal have MN 47 (วีมังสกสูตร) at `[๕๓๕]`, in a volume that ends at 566. The same happens in AN 10, DN 23, Bv and Kd.
     - **AN volume 22** (Pañcaka- and Chakkanipāta) has no `sya` references at all and depends on step 14.4.
 
+    **Correction (task 3):** `sya<vol>.<n>` is the Siam Rath **page**, not the paragraph number (`mn2` has `sya12.12`–`sya12.20`, the pages of its paragraphs 10–19; all 4,640 first references name a page of `pali_siam`). The counts above read `<n>` as a paragraph number, so they do not measure placement, and MN 47's "offset" is a page offset (`sya12.576`, heading on page 574). The alignment places a sutta at a heading on its `sya` page; see the tool's `docs/alignment.md`.
+
     These numbers came from a throwaway script, which is not kept. The method is simple enough to rebuild as the regression test of §4.9: for each SuttaCentral `*_reference.json`, take the first `sya<vol>.<n>`, and check that paragraph `n` exists in the edition's volume `vol`. Royal uses `[n]`, MCU `{n}`, and Mahamakut `[n]` grouped by `volumn_orig`. Thai digits are converted.
+
+    **Per collection** (a second throwaway check, 2026-11-25). For each SuttaCentral file, it took the first `sya` paragraph and asked whether the paragraph exists and whether a short non-paragraph line stands right before it:
+
+    | Collection | SC files | no `sya` | Siam Rath: hit after a boundary line / hit, other line before / miss | Royal: same |
+    |---|---|---|---|---|
+    | DN | 34 | 0 | 30 / 3 / 1 | 28 / 5 / 1 |
+    | MN | 152 | 0 | 136 / 12 / 4 | 133 / 15 / 4 |
+    | SN | 1,816 | 574 | 1,177 / 65 / 0 | 1,153 / 89 / 0 |
+    | AN | 1,407 | 864 | 404 / 12 / 127 | 388 / 29 / 126 |
+
+    - In DN and MN, "other line before" is mostly a footnote line (`#๑ …`) or a page break between the heading and `[n]`. Joining pages and skipping footnotes removes most of them. The misses are the numbering offsets above (MN 47). A few overrides cover DN and MN.
+    - In SN, the "boundary line" before a paragraph is usually the ordinal end line of the previous sutta, not a heading. The 574 files without `sya` are the repetition series.
+    - In AN, 864 files have no `sya`, and 127 miss, mostly in volume 22.
+    - SuttaCentral files with a `sya` reference: Vinaya 371 of 419, Abhidhamma 773 of 1,102, KN 1,525 of 2,351.
 16. **Overrides.** Hand-made placement decisions go in `bootstrap-assets-resources/thai-tipitaka/alignment-overrides.toml`, keyed by edition, volume and uid. They are our mapping, not a repair of the sources. It follows the pattern of `navigation-blurb-overrides.toml`.
 17. **Acceptance per edition and collection.** A collection of an edition (for example MCU / SN) is included only if:
     - every placed record is in uid order;
@@ -206,20 +267,43 @@ Every record is placed under the uids the app already uses.
     - its coverage passes the threshold in the step's config. Start at 95% of the SuttaCentral suttas of that collection; the maintainer sets the final values.
 
     A collection that fails is left out of the bundle with a warning, and the report says why. Per your answer to Q1, an edition goes in "if it can be well aligned".
-18. **The report** is written to `dist/` next to the archive, as `thai-tipitaka-alignment-report.md` with a TSV beside it. It contains:
+    - The tool computes the acceptance and stores it per edition and collection in the aligned database. The bootstrap includes only the accepted ones and logs the rest.
+    - A collection the tool has not attempted yet (phase 2) is stored as `not_attempted`, which is not a failure.
+18. **The report** is written by the tool beside the aligned database, as `thai-tipitaka-alignment-report.md` with a TSV beside it. The bootstrap copies both to `dist/`, next to the archive, so a release carries the report of the data it shipped. It contains:
     - per edition and collection: suttas placed directly by `sya`, by title and order, by override, as ranges, and left out;
     - every `sya` disagreement (uid, SuttaCentral reference, the paragraph found), for the SuttaCentral issue tracker;
-    - unclassified Mahamakut paragraphs, and commentary sections spanning several CST units.
+    - unclassified Mahamakut paragraphs, and commentary sections spanning several CST units;
+    - per Mahamakut volume, the counts of commentary opening and closing headings, and the volumes where no commentary was found.
+
+### 4.3a Phases and the alignment tool
+
+18a. **Why a separate tool.** Phase 2 alignment needs many rounds of rule changes, overrides and report reading, and a full bootstrap per round is too slow for that. The `tipitaka-xml-parser` / `fragments.sqlite3` pattern fits: a tool writes an intermediate database, and the bootstrap reads it. `dhammapada-suttacentral/tools/` and `jataka-commentary-extract` are the smaller precedents.
+18b. **Where it lives.** `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-parser/` (settled, §8 Q11), its own git repo. It has its own `CLAUDE.md`, `tasks/` and tests.
+    - **Inputs:** the four dumps and `alignment-overrides.toml` in `bootstrap-assets-resources/thai-tipitaka/`; the SuttaCentral `sya` references and uid order from `sc-data`; the `/pli/ms` titles from the dist appdata (read only).
+    - **Output:** `bootstrap-assets-resources/thai-tipitaka/thai-tipitaka-aligned.sqlite3`, plus the report (item 18).
+    - The dumps are loaded into a temporary database in the tool's own temp folder, never in the dist folder.
+18c. **What the aligned database holds.** It holds structured text, not app HTML, so the app's markup conventions stay in the bootstrap (§4.4):
+    - `placements`: edition, collection, `sc_uid`, method (`sya`, `title_order`, `override`, `range`), volume, first and last paragraph, page span;
+    - `blocks`: per placement, in order, `heading` / `paragraph` (Siam Rath number, MCU's own number) / `end_line`, with the layout-normalized text (item 4) and footnote markers;
+    - `footnotes`: per placement, marker and text;
+    - `commentary_sections`: Mahamakut sections, each with the `sc_uid`s it covers in order, and a flag for book and vagga introductions. **Merging into CST units is done by the bootstrap**, which has `cst_commentaries` (item 11);
+    - `acceptance`: per edition and collection, `accepted` / `failed` (with reason) / `not_attempted`;
+    - `meta`: the dump sha256s, the sc-data commit, the tool version.
+
+    The table shapes are fixed in phase 1 and kept stable. Phase 2 adds rows, not columns, so the bootstrap step does not change.
+18d. **The romanizer has one copy.** The tool needs `thai_pali_to_roman()` for the title check (item 14.3). It includes `simsapa/backend/src/thai_pali.rs` by `#[path]`, so that file stays dependency-free (std only), and a test in the tool guards that it compiles alone.
+18e. **Phase 1 scope:** DN and MN (`volume` 9–14; Mahamakut `volumn_orig` 9–14), all four editions, the Mahamakut commentary on DN and MN. Every other collection is `not_attempted`. The acceptance threshold applies to DN and MN as to any collection.
+18f. **Phase 2 scope:** SN, AN, KN, Vinaya, Abhidhamma, in an order the maintainer chooses, each in the tool's task list. It covers the boundary rules of item 13, the repetition-series ranges (step 14.5), the Vinaya and Abhidhamma splitting (step 14.6), the Mahamakut heading forms per volume (item 11), and §8 Q1.
 
 ### 4.4 Bootstrap step and archive
 
-19. New module `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`. It runs after the SuttaCentral languages step and writes `dist/.../suttas_bundle_thai_tipitaka.sqlite3`:
+19. New module `bootstrap_cli/src/bootstrap/thai_tipitaka.rs`. It runs after the SuttaCentral languages step. It reads the aligned database (§4.3a) and, for the accepted collections, renders the records (items 6–9, 11: HTML, plain text, anchors, endnotes, CST-unit merging of the commentary). It writes `dist/.../suttas_bundle_thai_tipitaka.sqlite3`:
     - the database has the appdata schema, from `run_migrations`;
     - it holds only the bundle's `suttas` rows;
     - it has **no FTS5 table**, like the `suttas_lang_*` databases: the app's insert trigger builds the trigram index on import, so a `suttas_fts` table in the archive would be dead weight.
 
     It is selected when `--skip-languages` is not given, by `--only-languages th`, and by a new `--only-bundles thai_tipitaka`. `--only-languages th` builds both `suttas_lang_th` and the bundle, since the app always fetches them together.
-    - **Guard `--only-bundles` on its own.** If the `suttas_lang_th` in dist still holds `source_uid = 'siam_rath'` rows (built before item 10), the release would carry the Royal translation twice. The step checks that database and stops with a message to rebuild `th` as well.
+    - **Guard `--only-bundles` on its own.** If the `suttas_lang_th` in dist still holds `source_uid = 'siam_rath'` rows of a collection the bundle now includes in Royal (built before item 10, or before that collection was accepted), the release would carry that part of the Royal translation twice. The step checks that database and stops with a message to rebuild `th` as well.
     - `languages.json` is copied into `assets/` on a full run only (item 22). After a partial run, the maintainer runs the full bootstrap before an app release build.
 20. **Indexes.** Build the bundle's fulltext indexes into their own folders, `index/suttas/th.thai_tipitaka/` and `index/suttas/pli.thai_tipitaka/` (§4.6, item 31). Each takes only the bundle's rows of that language.
     - The Thai translations cannot share `index/suttas/th/`, because that folder ships in `suttas_lang_th.tar.bz2`, built from the SuttaCentral Thai texts only.
@@ -232,9 +316,11 @@ Every record is placed under the uids the app already uses.
       {"code": "th", "name": "ไทย", "sutta_count": 5,
        "bundle": {"code": "thai_tipitaka", "title": "Thai Tipiṭaka",
                   "archive_bytes": 0, "installed_bytes": 0,
-                  "counts": {"siam": 0, "royal": 0, "mcu": 0, "mbu": 0}}}
+                  "counts": {"siam": 0, "royal": 0, "mcu": 0, "mbu": 0},
+                  "collections": ["dn", "mn"]}}
       ```
-      `sutta_count` stays the `suttas_lang_th` count, which is about 5 once item 10 moves the Royal texts out. So the language lists must show the bundle's counts beside it, or Thai looks nearly empty.
+      `collections` lists the collections the bundle holds in any edition, in the canon's order.
+      `sutta_count` stays the `suttas_lang_th` count. That is about 5 once item 10 has moved every Royal text out; in phase 1 it still includes the SuttaCentral Royal SN and AN. So the language lists must show the bundle's counts beside it, or Thai looks nearly empty.
     - **Sizes are measured before the folders are cleaned up.** `write_release_info()` runs after `cleanup_language_index_dir()` has deleted the index folders. So the bundle step records the folder sizes in a sidecar file beside the bundle database (`suttas_bundle_thai_tipitaka.sizes.json`), which `write_release_info()` reads.
       - `installed_bytes` is the database size, plus the index folders, plus the trigram growth estimated from the measured ratio.
     - **No runtime `bundles.json`.** The checkbox is shown when the compiled entry has a `bundle`, as a language is listed when the compiled list has it.
@@ -254,7 +340,7 @@ Every record is placed under the uids the app already uses.
       - `onToggled` fires only on user interaction, so the binding update it causes does not call it back.
     - `validate_language_codes()` is unchanged: `th` is an ordinary code.
 24. **Download window** (`DownloadAppdataWindow.qml`, Idx 1). Under "General bundle (always included)", add a CheckBox **"Thai Tipiṭaka"** (the commented-out "Include additional texts" item is the slot for it):
-    - description line: "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries";
+    - description line: "Siam Rath Pāli in Thai script, with the Royal, MCU and Mahamakut Thai translations and the Mahamakut commentaries", followed by the collections it holds, as short labels (phase 1: "DN, MN"; settled 2026-11-30, so the line stays short as collections are added). Write the list into the `bundle` object of `languages.json` (`collections`), so it changes with a database release and needs no app code;
     - it shows its download size from the `bundle` object of the compiled `languages.json` (item 22);
     - unchecked by default, unless `download_languages.txt` pre-selects `th` (item 27);
     - shown only when the compiled `languages.json` describes the bundle;
@@ -310,9 +396,9 @@ Every record is placed under the uids the app already uses.
     - `remove_sutta_languages()` writes a marker, `vacuum_appdata.txt`, when it deleted any rows. Its path goes in `AppGlobalPaths` beside `remove_lang_index_dirs_marker`.
     - At the next start, `check_vacuum_appdata()` runs in `cpp/gui.cpp` right after `check_remove_lang_index_dirs()`: in the same storage-reachable branch and before any database connection or searcher is opened.
       - It checks the free space on the volume of `appdata.sqlite3` with `fs4::statvfs()`, as `import_staging.rs` does. `VACUUM` needs about the database size in temporary free space (SQLite builds a temporary copy).
-      - With room for it, it runs `VACUUM` and then deletes the marker.
-      - With too little room, or when `VACUUM` fails, it logs the reason and keeps the marker, and the next start tries again. The database is never left half done: SQLite's `VACUUM` is transactional.
-    - **Startup cost.** On a 1.1 GB database a `VACUUM` can take tens of seconds on a phone, and it happens before the window shows. Bracket it with `STARTUP-TRACE` logs and measure it on a device. If it is too slow, show a "Freeing disk space…" message during it, or move it to the end of the removal job, before the Quit screen.
+      - With room for it, it runs `VACUUM INTO` a file beside the database, syncs it, renames it over the database, and then deletes the marker. Not a plain `VACUUM`: the bundled SQLite is built with `SQLITE_TEMP_STORE=3` on Android, so a plain `VACUUM` builds its temporary copy in memory.
+      - With too little room, or when `VACUUM` fails, it logs the reason and keeps the marker, and the next start tries again. The database is never left half done: it is replaced only by a complete copy.
+    - **Startup cost.** On a 1.1 GB database a `VACUUM` can take tens of seconds on a phone. (Settled: it runs just before `init_app_data()`, on a thread behind a "Freeing disk space…" startup window, `AppdataVacuumWindow.qml`.) Bracket it with `STARTUP-TRACE` logs and measure it on a device. If it is too slow, show a "Freeing disk space…" message during it, or move it to the end of the removal job, before the Quit screen.
     - Add a row to the table in [user-data-and-sqlite-analyze.md](../docs/user-data-and-sqlite-analyze.md). `VACUUM` keeps the `sqlite_stat*` tables, so no `ANALYZE` is needed after it.
 
     The link between language and bundle (sources and index folders) is read from one table in the backend, not repeated in QML. Removing `th` must not touch any `/pli/ms` or `/pli/cst` row; test it. The "Remove Thai Tipiṭaka" checkbox and `th` in the remove selector lead to this one removal.
@@ -375,7 +461,7 @@ Every record is placed under the uids the app already uses.
 37. Add `thai_pali_to_roman()` (backend, pure function) for the Siam Rath orthography:
     - consonants with inherent `a`;
     - `ฺ` (pinthu) as virama;
-    - `ํ` as `ṃ`;
+    - `ํ` as `ṁ`, the app-wide niggahīta;
     - `ญฺ`/`ญ`, `ฏ`/`ฐ`/`ฑ`/`ฒ`/`ณ` retroflexes, and `ฬ`;
     - vowel signs including the pre-posed `เ` `โ` and `ไ`;
     - Thai digits.
@@ -396,7 +482,7 @@ Every record is placed under the uids the app already uses.
     - The Thai commentary is listed only when "Commentaries in Translations" is ticked (item 46b), which is off by default. The **a** button opens it either way: it goes through `related_text_lookup()`, which does not read that setting.
 42. `siam` records are Pāli records in another script. Wherever code assumes a Pāli record is in Roman script, exclude `siam` explicitly through one helper (`is_thai_script_pali_uid()`). Known places:
     - `default_english_for_pali` (a `siam` text takes `<base>/th/royal` as its default column);
-    - Repeat-Pāli column arrangement;
+    - ~~Repeat-Pāli column arrangement~~ (not excluded: `siam` is the Pāli column a Thai text opens beside, §8 Q6);
     - the "any Pāli record" step of `related_text_lookup()`'s source preference;
     - gloss and word selection (romanize, §4.7).
 43. `columns_can_align()` treats the bundle's records as their own family. They have no `content_json`, so the multi-column view uses the block fallback for them.
@@ -434,8 +520,8 @@ Every record is placed under the uids the app already uses.
 ### 4.9 Tests and documentation
 
 48. **Tests:**
-    - importer unit tests on fixture pages: page joining, line-break hyphen joining, `[n]`/`{n}` anchors, footnotes, Mahamakut canon/commentary split, heading patterns;
-    - the alignment numbers of §4.3 item 15 as a regression test against the real D-tipitaka files, ignored by default like the full-source tests;
+    - **in the alignment tool:** parser unit tests on fixture pages (page joining, line-break hyphen joining, `[n]`/`{n}` numbers, footnotes, the Mahamakut canon/commentary split, heading and end-line patterns); the alignment numbers of §4.3 item 15 as a regression test against the real dumps, ignored by default; a test that the DN and MN placements stay what phase 1 accepted (counts per method), so phase-2 rule changes cannot quietly move them;
+    - **in the bootstrap:** rendering from a fixture aligned database (anchors, endnotes, the CST-unit merge of commentary sections, only accepted collections included);
     - `thai_pali_to_roman()`;
     - Thai tokenizer tokens and snippets;
     - `open_indexes()` with `<lang>.<bundle>` folders;
@@ -446,7 +532,8 @@ Every record is placed under the uids the app already uses.
     - two indexes whose schemas name different analyzer sets (`th_seg1_*` and a test-only second set) are each searched correctly by one searcher (item 32);
     - a Thai token and a Siam Rath token over 16 characters (more than 50 bytes) are indexed, not dropped; `ฺ` and `ํ` stay in Siam Rath tokens (items 32–33);
     - snippet highlight ranges on a `th_seg1_*` index, and an index naming the legacy `th_stem` still opens and searches (item 32);
-    - `--only-bundles thai_tipitaka` stops when the dist `suttas_lang_th` still holds `siam_rath` rows (item 19);
+    - `--only-bundles thai_tipitaka` stops when the dist `suttas_lang_th` still holds `siam_rath` rows of a collection the bundle includes in Royal, and passes when only other collections' rows remain (item 19);
+    - the `th` import drops `siam_rath` texts exactly for the collections accepted in Royal (item 10);
     - removal writes `vacuum_appdata.txt`; `check_vacuum_appdata()` runs `VACUUM` and deletes the marker, and keeps the marker when the free-space check fails (item 29; on a temp copy of a database, never the dist one);
     - unticking "Commentaries in Search" hides `…att/th/mbu` records in Fulltext, Contains and Title search (item 46b);
     - the upgrade path (item 27): `export_download_languages()` writes `th` when only bundle rows are present and when only SuttaCentral `th` rows are present; the shared QML helper builds both URLs from a pre-filled `th`; `db_upgrade.rs` / `setup.rs` do the same from the marker file.
@@ -498,17 +585,20 @@ Every record is placed under the uids the app already uses.
    `visuddhinanda/thai-tipitaka` is worth reading as a cross-check of item 13.
 
    84000.org is behind a Cloudflare challenge and cannot be fetched by a script.
-8. **Bootstrap duration and memory.** Loading the four dumps creates about 550 MB of SQLite. Building three Tantivy indexes is a heavy job. Run it under the memory cap of the global rules.
+8. **Duration and memory.** Loading the four dumps takes seconds and creates about 555 MB of SQLite, in the tool, not the bootstrap. In the bootstrap, building the Tantivy indexes is the heavy job. Run both under the memory cap of the global rules.
+9. **Phase 1 sizes are smaller.** DN and MN are 6 of the 45 volumes, so the phase-1 archive and installed size are a fraction of §7.1's figures. `languages.json` carries the measured values of each release (item 22), so the phase-2 growth needs no app change. Only the mobile warning text grows with it.
 
 ## 8. Open Questions
 
-1. **Abhidhamma commentary uids.** CST has no imported `.att` records for the Abhidhamma. Should the Mahamakut Abhidhamma commentary use `<sc_uid>.att/th/mbu` per SuttaCentral Abhidhamma uid (`ds1.1.att`), or one record per Mahamakut section? Decide from the Mahamakut section boundaries during implementation.
+1. **Abhidhamma commentary uids** (phase 2). CST has no imported `.att` records for the Abhidhamma. Should the Mahamakut Abhidhamma commentary use `<sc_uid>.att/th/mbu` per SuttaCentral Abhidhamma uid (`ds1.1.att`), or one record per Mahamakut section? Decide from the Mahamakut section boundaries during implementation.
 2. **Edition of the MCU text.** Is D-tipitaka's MCU the B.E. 2539 printing or the revised B.E. 2552 one? Record the answer in the attribution.
-3. **Coverage thresholds** per collection (item 17): 95% is a starting value.
+3. ~~Coverage thresholds.~~ Settled (2026-11-30): 0.95 for DN and MN. Every edition is accepted with no override; MCU MN, the lowest, is 0.954 (its dump lacks MN 94–100). Phase-2 collections start at 0.95 and are reviewed with their reports.
 4. **Segmenter choice:** `icu_segmenter` or `nlpo3`, decided by the test in item 34, and the Android binary-size budget it may use.
 5. ~~`bundles.json` and the release lookup.~~ Settled in review: the bundle is described in the compiled `languages.json` (item 22). The releases info only has to tolerate the new `suttas_bundles` key.
-6. **Repeat-Pāli column default for a Thai reader.** On `mn1/th/royal`, should the default Pāli column be `mn1/pli/siam` (Thai script) or `mn1/pli/ms`? The proposal is `siam` when the bundle is installed.
+6. ~~Repeat-Pāli column default for a Thai reader.~~ Settled: a Thai text without segments (`royal`, `mcu`, `mbu`, SuttaCentral's `siam_rath`) opens beside `<base>/pli/siam` when it is installed, else `/pli/ms`; the segmented Thai translations keep `/pli/ms`. The Repeat-Pāli arrangement repeats whichever Pāli column is first, `siam` included, so `siam` is not excluded there.
 7. **Reporting upstream.** Where do the SuttaCentral `sya` disagreements go: an issue on `suttacentral/sc-data`, or a message to the maintainers? The report format may follow that.
 8. ~~Edition dropdown and `siam` twins.~~ Settled in review: Siam Rath gets its own checkbox only. The dropdown, `PaliEditionPreference`, the API's `pali_edition` values and `pali_edition_twins` are unchanged, and a `siam` record is never a twin (items 45–46).
 9. ~~Reclaiming space after removal.~~ Settled in review: `VACUUM` at the next start, behind a marker and a free-space check (item 29).
 10. ~~The commentary search option.~~ Settled in review: both commentary options cover every commentary, the Thai one included, and are relabelled "Commentaries in Search" / "Commentaries in Translations" (item 46b).
+11. ~~The alignment tool's name and home.~~ Settled: `thai-tipitaka-parser` in `bootstrap-assets-resources/thai-tipitaka/`, with its own git repo (§4.3a item 18b).
+12. **Release with DN and MN only?** The maintainer decides when the release is ready. The description line (item 24) names the collections by short labels ("DN, MN"), so it holds whichever collections a release carries.

@@ -62,6 +62,35 @@ Item {
     // would act on the old page before it is replaced.
     property bool load_in_progress: false
 
+    // A page that opens romanized (the Romanize display setting is on) is
+    // preceded by a placeholder page with the romanizing message, loaded with
+    // loadHtml(): rendering and laying out a long Siam Rath text takes seconds
+    // on a slow phone. The real URL waits here until the placeholder has had a
+    // chance to paint. See docs/thai-tipitaka-bundle.md §6.3.
+    property string pending_url: ""
+
+    Timer {
+        id: pending_url_timer
+        repeat: false
+        onTriggered: root.open_pending_url()
+    }
+
+    function open_pending_url() {
+        pending_url_timer.stop();
+        if (root.pending_url === "") {
+            return;
+        }
+        const url = root.pending_url;
+        root.pending_url = "";
+        web.url = url;
+    }
+
+    // Any other load replaces a pending one.
+    function cancel_pending_url() {
+        pending_url_timer.stop();
+        root.pending_url = "";
+    }
+
     Timer {
         id: scroll_timer
         interval: 300
@@ -241,6 +270,8 @@ Item {
             uid = "";
         }
 
+        root.cancel_pending_url();
+
         // For empty UID, use loadHtml to avoid 404 from API endpoint
         if (uid === "") {
             var html = SuttaBridge.get_sutta_html(root.window_id, "");
@@ -257,10 +288,21 @@ Item {
             let anchor_value = root.anchor.startsWith('#') ? root.anchor.substring(1) : root.anchor;
             url = `${url}?anchor=${encodeURIComponent(anchor_value)}#${anchor_value}`;
         }
+        if (SuttaBridge.sutta_page_will_romanize(uid)) {
+            // Shown until the romanized page replaces it. The fallback
+            // interval opens the page even if the placeholder's load event
+            // never arrives.
+            root.pending_url = url;
+            web.loadHtml(SuttaBridge.get_romanizing_html());
+            pending_url_timer.interval = 1500;
+            pending_url_timer.restart();
+            return;
+        }
         web.url = url;
     }
 
     function load_word_uid(uid) {
+        root.cancel_pending_url();
         if (uid == "Word") {
             // Initial blank page
             uid = "";
@@ -287,11 +329,13 @@ Item {
     }
 
     function load_timeline() {
+        root.cancel_pending_url();
         const api_url = SuttaBridge.get_api_url();
         web.url = `${api_url}/navigation_timeline?window_id=${encodeURIComponent(root.window_id)}`;
     }
 
     function load_book_spine_uid(spine_item_uid) {
+        root.cancel_pending_url();
         // Check if this is a PDF book
         const api_url = SuttaBridge.get_api_url();
         if (SuttaBridge.is_spine_item_pdf(spine_item_uid)) {
@@ -515,6 +559,12 @@ if (document.SSP) {
                 // reported as data:/about:blank/empty).
                 let load_url = loadRequest.url.toString();
                 if (!load_url.startsWith("http://") && !load_url.startsWith("https://")) {
+                    // The romanizing placeholder has loaded: give it a frame
+                    // to paint, then open the page it stands in for.
+                    if (root.pending_url !== "") {
+                        pending_url_timer.interval = 50;
+                        pending_url_timer.restart();
+                    }
                     return;
                 }
                 // Android QtWebView fires a spurious LoadSucceededStatus for

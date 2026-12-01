@@ -48,8 +48,13 @@ const HTML_ENGLISH_ONLY: &str = "dummy-mn2/en/bodhi";
 const PALI_MS_NO_ENGLISH: &str = "dummy-mn3/pli/ms";
 const PALI_MS_AI_ENGLISH: &str = "dummy-mn4/pli/ms";
 const AI_ENGLISH_ONLY: &str = "dummy-mn4/en/opentipitaka";
+const PALI_SIAM: &str = "dummy-mn5/pli/siam";
+const ROYAL_THAI: &str = "dummy-mn5/th/royal";
+const SIAM_ENGLISH: &str = "dummy-mn5/en/bodhi";
+const PALI_SIAM_NO_ROYAL: &str = "dummy-mn6/pli/siam";
+const SIAM_NO_ROYAL_ENGLISH: &str = "dummy-mn6/en/bodhi";
 
-const ALL_UIDS: [&str; 18] = [
+const ALL_UIDS: [&str; 23] = [
     PALI_CST,
     ENGLISH_OT,
     COMMENTARY_ENGLISH_OT,
@@ -68,6 +73,11 @@ const ALL_UIDS: [&str; 18] = [
     PALI_MS_NO_ENGLISH,
     PALI_MS_AI_ENGLISH,
     AI_ENGLISH_ONLY,
+    PALI_SIAM,
+    ROYAL_THAI,
+    SIAM_ENGLISH,
+    PALI_SIAM_NO_ROYAL,
+    SIAM_NO_ROYAL_ENGLISH,
 ];
 
 fn delete_fixture() {
@@ -164,6 +174,12 @@ fn set_up() -> Fixture {
     insert_text(PALI_MS_AI_ENGLISH, "pli", "ms", Some(&segmented_json(["ms-one", "ms-two"])), Some(sc_tmpl), None);
     insert_text(AI_ENGLISH_ONLY, "en", "opentipitaka", Some(&segmented_json(["ot-one", "ot-two"])), Some(&english_tmpl), None);
 
+    insert_text(PALI_SIAM, "pli", "siam", None, None, Some("<p>siam</p>"));
+    insert_text(ROYAL_THAI, "th", "royal", None, None, Some("<p>royal</p>"));
+    insert_text(SIAM_ENGLISH, "en", "bodhi", None, None, Some("<p>bodhi</p>"));
+    insert_text(PALI_SIAM_NO_ROYAL, "pli", "siam", None, None, Some("<p>siam</p>"));
+    insert_text(SIAM_NO_ROYAL_ENGLISH, "en", "bodhi", None, None, Some("<p>bodhi</p>"));
+
     for (uid, position) in [
         (NAV_FIRST_COMMENTARY, 1),
         (NAV_FIRST_MULA, 1),
@@ -195,6 +211,7 @@ fn explicit_options(layout: SuttaLayout, columns: &[&str]) -> SuttaDisplayOption
         columns: columns.iter().map(|c| c.to_string()).collect(),
         repeat_pali: RepeatPali::Off,
         show_references: false,
+        romanize_thai_pali: false,
     }
 }
 
@@ -204,6 +221,7 @@ fn requested_overrides(layout: SuttaLayout, columns: &[&str]) -> SuttaDisplayOve
         columns: Some(columns.iter().map(|c| c.to_string()).collect()),
         repeat_pali: Some(RepeatPali::Off),
         show_references: Some(false),
+        romanize_thai_pali: None,
     }
 }
 
@@ -213,6 +231,7 @@ fn default_overrides(layout: SuttaLayout) -> SuttaDisplayOverrides {
         columns: None,
         repeat_pali: Some(RepeatPali::Off),
         show_references: Some(false),
+        romanize_thai_pali: None,
     }
 }
 
@@ -580,6 +599,74 @@ fn an_english_with_no_segments_is_a_block_in_columns_and_dropped_in_lines() {
     assert!(render_default(PALI_MS_HTML_ENGLISH, SuttaLayout::SideBySide).contains("sbs-blocks"));
 
     assert_eq!(default_columns(PALI_MS_HTML_ENGLISH, SuttaLayout::LineByLine), [PALI_MS_HTML_ENGLISH]);
+}
+
+#[test]
+#[serial]
+fn a_siam_rath_text_opens_beside_the_royal_thai() {
+    let _fixture = set_up();
+
+    // Siam Rath has no segments, so Lines shows the same block columns as
+    // Columns instead of the Pāli alone.
+    for layout in [SuttaLayout::LineByLine, SuttaLayout::SideBySide] {
+        assert_eq!(default_columns(PALI_SIAM, layout), [PALI_SIAM, ROYAL_THAI]);
+        assert!(render_default(PALI_SIAM, layout).contains("sbs-blocks"));
+    }
+    // Without the Royal translation, the English as for any Pāli text.
+    assert_eq!(default_columns(PALI_SIAM_NO_ROYAL, SuttaLayout::SideBySide), [PALI_SIAM_NO_ROYAL, SIAM_NO_ROYAL_ENGLISH]);
+}
+
+#[test]
+#[serial]
+fn a_thai_translation_with_no_segments_opens_beside_the_siam_rath_pali() {
+    let _fixture = set_up();
+
+    for layout in [SuttaLayout::LineByLine, SuttaLayout::SideBySide] {
+        assert_eq!(default_columns(ROYAL_THAI, layout), [PALI_SIAM, ROYAL_THAI]);
+    }
+}
+
+#[test]
+#[serial]
+fn the_siam_rath_pali_is_the_repeated_pali_column() {
+    let _fixture = set_up();
+    let app_data = get_app_data();
+    let arranged = |columns: Option<&[&str]>, repeat_pali: RepeatPali| {
+        let overrides = SuttaDisplayOverrides {
+            layout: Some(SuttaLayout::SideBySide),
+            columns: columns.map(|cols| cols.iter().map(|c| c.to_string()).collect()),
+            repeat_pali: Some(repeat_pali),
+            show_references: Some(false),
+            romanize_thai_pali: None,
+        };
+        app_data.resolve_sutta_display_options(&sutta(ROYAL_THAI), &overrides).columns
+    };
+
+    assert_eq!(arranged(None, RepeatPali::AtEnd), [PALI_SIAM, ROYAL_THAI, PALI_SIAM]);
+    assert_eq!(
+        arranged(Some(&[ROYAL_THAI, PALI_SIAM, SIAM_ENGLISH]), RepeatPali::Alternate),
+        [PALI_SIAM, ROYAL_THAI, PALI_SIAM, SIAM_ENGLISH]
+    );
+}
+
+#[test]
+#[serial]
+fn a_second_pali_edition_is_a_column_of_its_own() {
+    let _fixture = set_up();
+    let app_data = get_app_data();
+
+    let options = app_data.resolve_sutta_display_options(
+        &sutta(PALI_MS),
+        &requested_overrides(SuttaLayout::SideBySide, &[PALI_MS, ENGLISH_SUJATO, PALI_CST]),
+    );
+    assert_eq!(options.columns, [PALI_MS, ENGLISH_SUJATO, PALI_CST]);
+
+    // The repeated anchor still collapses, and the other edition keeps its place.
+    let options = app_data.resolve_sutta_display_options(
+        &sutta(PALI_MS),
+        &requested_overrides(SuttaLayout::SideBySide, &[PALI_MS, PALI_CST, PALI_MS, ENGLISH_SUJATO]),
+    );
+    assert_eq!(options.columns, [PALI_MS, PALI_CST, ENGLISH_SUJATO]);
 }
 
 #[test]

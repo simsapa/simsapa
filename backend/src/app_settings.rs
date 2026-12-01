@@ -275,6 +275,10 @@ pub struct AppSettings {
     pub include_cst_mula_in_translations: bool,
     /// Include Mahāsaṅgīti (MS) Mūla Pāli texts in search results
     pub include_ms_mula_in_search_results: bool,
+    /// Include the Siam Rath Pāli texts (`/pli/siam`, Thai Tipiṭaka bundle) in
+    /// search results. See docs/thai-tipitaka-bundle.md.
+    #[serde(default = "default_true")]
+    pub include_siam_mula_in_search_results: bool,
     /// Include DPD bold-definition (commentary) entries in Dictionary search results.
     /// (Originally backed the "Commentary Definitions in Search" checkbox in the
     /// advanced options; relocated to the Dictionaries panel in the StarDict
@@ -581,6 +585,11 @@ pub struct SuttaDisplayDefaults {
     /// navigation forces them on for that render regardless of this default;
     /// see `docs/sutta-display-settings-and-multi-column-view.md`.
     pub show_references: bool,
+    /// Whether a Siam Rath Pāli record (`/pli/siam`, Thai script) is shown
+    /// romanized. The stored text stays in Thai script; the renderer
+    /// romanizes it (`thai_pali_html_to_roman()`). See
+    /// docs/thai-tipitaka-bundle.md §6.3.
+    pub romanize_thai_pali: bool,
     pub pali_font: SuttaFontGroup,
     pub translation_font: SuttaFontGroup,
     /// Per-author text ("ink") colors, e.g. "sujato" -> "#663399".
@@ -596,6 +605,7 @@ impl Default for SuttaDisplayDefaults {
             repeat_pali: RepeatPali::default(),
             width_percent: 100,
             show_references: false,
+            romanize_thai_pali: false,
             // Matches the stylesheet's un-overridden look: Pāli cells render
             // in "Source Sans 3 SSP" at 0.8em (see _suttacentral.sass),
             // translations in the serif body font at 1em. The CSS custom
@@ -1078,6 +1088,7 @@ table tr td \{ text-align: left; padding: 0.1em 0.5em; }
             include_cst_commentary_in_search_results: true,
             include_cst_mula_in_translations: false,
             include_ms_mula_in_search_results: true,
+            include_siam_mula_in_search_results: true,
             include_comm_bold_definitions_in_search_results: true,
             dict_search_dpd_enabled: true,
             dict_search_dict_enabled: IndexMap::new(),
@@ -1470,6 +1481,20 @@ mod tests {
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"show_references\":true"), "{}", json);
 
+        let back: SuttaDisplayDefaults = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, d);
+    }
+
+    #[test]
+    fn sutta_display_defaults_romanize_thai_pali_round_trip() {
+        let stored_before_the_field = r#"{"layout": "lines", "show_references": true}"#;
+        let d: SuttaDisplayDefaults = serde_json::from_str(stored_before_the_field).unwrap();
+        assert!(!d.romanize_thai_pali, "an old settings row must default to off");
+
+        let mut d = SuttaDisplayDefaults::default();
+        d.romanize_thai_pali = true;
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("\"romanize_thai_pali\":true"), "{}", json);
         let back: SuttaDisplayDefaults = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
     }

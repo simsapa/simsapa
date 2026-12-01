@@ -22,8 +22,15 @@ reached, often an hour in, after the previous build has already been wiped.
   translations (SuttaCentral, CST/OpenTipitaka, suttas-core, dhammatalks.org)
   is never optional: a skip silently ships a release without that content.
 - List it under the step flag that runs it (`appdata`, `dpd`,
-  `sc_languages`, `hungarian` in `PreflightSteps`), so `--skip-*` /
-  `--only-languages` runs do not demand sources they never read.
+  `sc_languages`, `hungarian`, `thai_tipitaka` in `PreflightSteps`), so
+  `--skip-*` / `--only-languages` / `--only-bundles` runs do not demand sources
+  they never read. A sutta bundle's flag is set by its language (`th` brings
+  `thai_tipitaka`) and by `--only-bundles`; `--only-bundles` alone selects no
+  language.
+- A source two steps read is listed once: under the second step only when the
+  first is not selected (the CST fragments DB is `appdata`'s, and
+  `thai_tipitaka`'s when `appdata` is skipped). `test_no_source_listed_twice`
+  checks it.
 - A new service the bootstrap connects to (like the SuttaCentral ArangoDB,
   checked in `run_preflight()`) gets a connection check there too.
 

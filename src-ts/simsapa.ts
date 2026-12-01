@@ -156,6 +156,10 @@ function footnote_bottom_bar_refresh(): void {
 // loads, but only call these from event handlers.
 (window as any).ssp_word_at_offset = pali_word.word_at_offset;
 (window as any).ssp_expand_selection_to_word = pali_word.expand_selection_to_word;
+// The record a selection or a tapped word is in, sent with lookups so the
+// backend romanizes a Siam Rath (`/pli/siam`) selection.
+(window as any).ssp_source_uid_of_node = pali_word.source_uid_of_node;
+(window as any).ssp_selection_source_uid = pali_word.selection_source_uid;
 
 document.addEventListener('DOMContentLoaded', () => {
     // h.log_info('[simsapa] DOMContentLoaded event fired');
@@ -183,13 +187,17 @@ document.addEventListener('DOMContentLoaded', () => {
         footnote_bottom_bar.init();
     }
 
+    // A romanized Siam Rath page is rendered with the romanizing message
+    // shown; it goes once the whole page has been laid out and painted.
+    content_reload.init_progress_notice();
+
     // Display-settings cogwheel panel: only present on sutta pages
     // (init is a no-op when the chrome is absent). Layout / Repeat Pāli /
-    // Show references changes re-render the content block through the
-    // localhost API.
+    // Show references / Romanize changes re-render the content block through
+    // the localhost API.
     if (document.getElementById('displaySettingsButton')) {
-        display_settings.set_rerender_handler((layout, repeat_pali, show_references) => {
-            content_reload.refetch_with_params(layout, repeat_pali, show_references);
+        display_settings.set_rerender_handler((layout, repeat_pali, show_references, romanize_thai_pali) => {
+            content_reload.refetch_with_params(layout, repeat_pali, show_references, romanize_thai_pali);
         });
         display_settings.init_display_settings();
     }
