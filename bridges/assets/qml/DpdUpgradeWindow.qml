@@ -44,6 +44,7 @@ ApplicationWindow {
     property string step_message: ""
     property real step_done: 0
     property real step_total: 0
+    property string step_count: ""
     property real overall: 0
 
     // Result screens
@@ -102,6 +103,7 @@ ApplicationWindow {
                 root.step_message = p.message;
                 root.step_done = p.done;
                 root.step_total = p.total;
+                root.step_count = p.count;
                 root.overall = p.overall;
                 root.can_cancel = p.can_cancel;
             } catch (e) {
@@ -235,7 +237,7 @@ ApplicationWindow {
 
                 Label {
                     text: root.step_message
-                        + (root.step_total > 0 ? " (" + root.step_done + " / " + root.step_total + ")" : "")
+                        + (root.step_count.length > 0 ? " (" + root.step_count + ")" : "")
                     font.pointSize: root.pointSize - 1
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true

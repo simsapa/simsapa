@@ -318,9 +318,16 @@ pub fn ensure_free_space(dir: &Path, needed_bytes: Option<u64>) -> Result<(), St
     Ok(())
 }
 
-/// One decimal place, binary units — used only in user-facing messages.
+/// Decimal units with the usual names (1 MB = 1,000,000 bytes), one decimal
+/// place: the sizes GitHub shows for the same files, and the units users know.
+/// Never KiB/MiB, which users do not recognise. The QML copies
+/// (`human_size()` in DictionariesWindow.qml, `human_bytes()` in
+/// DictionaryImportDialog.qml) and the download progress in
+/// DownloadAppdataWindow.qml and SuttaLanguagesWindow.qml use the same units.
+/// See docs/dictionary-import-pipeline.md.
+/// Used only in user-facing messages.
 pub fn human_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
+    const KB: f64 = 1000.0;
     let b = bytes as f64;
     if b < KB {
         format!("{bytes} bytes")

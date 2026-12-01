@@ -75,8 +75,10 @@ ApplicationWindow {
         target: manager
 
         function onDownloadProgressChanged(op_msg: string, downloaded_bytes: int, total_bytes: int) {
-            let downloaded_bytes_mb_str = (downloaded_bytes / 1024 / 1024).toFixed(2);
-            let total_bytes_mb_str = (total_bytes / 1024 / 1024).toFixed(2);
+            // Decimal MB (1,000,000 bytes), as GitHub shows the file sizes;
+            // see import_staging::human_bytes().
+            let downloaded_bytes_mb_str = (downloaded_bytes / 1000 / 1000).toFixed(2);
+            let total_bytes_mb_str = (total_bytes / 1000 / 1000).toFixed(2);
             var frac = total_bytes > 0 ? downloaded_bytes / total_bytes : 0;
             download_progress_frame.progress_value = frac;
             if (downloaded_bytes == total_bytes) {

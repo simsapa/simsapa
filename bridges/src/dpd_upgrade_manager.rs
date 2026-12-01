@@ -56,7 +56,7 @@ pub mod qobject {
         #[qinvokable]
         fn cancel(self: &DpdUpgradeManager);
 
-        /// `{ step, step_label, message, done, total, overall, can_cancel }`
+        /// `{ step, step_label, message, done, total, count, overall, can_cancel }`
         #[qsignal]
         #[cxx_name = "upgradeProgress"]
         fn upgrade_progress(self: Pin<&mut DpdUpgradeManager>, progress_json: QString);
@@ -86,6 +86,7 @@ fn progress_json(p: &UpgradeProgress) -> String {
         "message": p.message,
         "done": p.done,
         "total": p.total,
+        "count": p.count,
         "overall": p.overall,
         // The pipeline ignores the cancel flag from the Apply step on.
         "can_cancel": !matches!(p.step, Step::Apply | Step::Reindex),
@@ -159,6 +160,7 @@ impl qobject::DpdUpgradeManager {
                 message: format!("Looking up DPD {} on GitHub", tag),
                 done: 0,
                 total: 0,
+                count: String::new(),
                 overall: 0.0,
             });
 

@@ -407,6 +407,18 @@ itself removes the killed run's staging folder when it takes the lock.
 - Cancel is disabled once a progress report from the Apply step arrives
   (`can_cancel`), since the pipeline ignores the flag from then on, and the
   window refuses to close while the run is going.
+- The step's count is `UpgradeProgress.count`, formatted by the pipeline
+  (`progress_count()`): decimal MB for Download and Extract (1 MB = 1,000,000
+  bytes, the sizes GitHub shows; never MiB, see the size-units rule in
+  dictionary-import-pipeline.md), as the asset download window shows it, plain numbers for the rest. The window and both CLIs print
+  it as is. The two downloads are counted together, from 0 to the release's
+  download size, under one message ("Downloading the new dictionary").
+- `overall` never goes back. A step runs several operations, each counting
+  from 0 to its own total; `StepFraction` gives each new one half of what the
+  step has left, instead of `done / total` of the current one. A new operation
+  is a new total or a `done` that goes down, never a new message: the
+  downloads and the page replacement in `apply.rs` keep one count across
+  their messages. The run's last report (`Reporter::finish`) is 100%.
 - The keep-screen-on hold `dpd-upgrade-window` is released in the completion
   handlers, on success and failure.
 - A `reindex_failed` error says the new release is installed and the search

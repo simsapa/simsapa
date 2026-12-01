@@ -76,7 +76,8 @@ pub struct StagedInputs {
 }
 
 /// Download both assets of `candidate` into `staging`. `progress` gets the
-/// asset name and the bytes done and expected.
+/// asset name and the bytes done and expected of both downloads together, so
+/// the count runs once from 0 to the release's download size.
 pub fn download_release(
     candidate: &ReleaseCandidate,
     staging: &Path,
@@ -85,8 +86,11 @@ pub fn download_release(
 ) -> Result<Downloads, UpgradeError> {
     let dpd_db_archive = staging.join(DPD_DB_ASSET);
     let goldendict_zip = staging.join(GOLDENDICT_ASSET);
-    download_one(&candidate.dpd_db.url, &dpd_db_archive, candidate.dpd_db.size, cancel, progress)?;
-    download_one(&candidate.goldendict.url, &goldendict_zip, candidate.goldendict.size, cancel, progress)?;
+    let rest = candidate.goldendict.size;
+    let first = download_one(&candidate.dpd_db.url, &dpd_db_archive, candidate.dpd_db.size, cancel,
+        &|name, done, total| progress(name, done, total + rest))?;
+    download_one(&candidate.goldendict.url, &goldendict_zip, candidate.goldendict.size, cancel,
+        &|name, done, total| progress(name, first + done, first + total))?;
     Ok(Downloads { dpd_db_archive, goldendict_zip })
 }
 
@@ -96,7 +100,7 @@ fn download_one(
     expected: u64,
     cancel: &AtomicBool,
     progress: &dyn Fn(&str, u64, u64),
-) -> Result<(), UpgradeError> {
+) -> Result<u64, UpgradeError> {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let fail = |m: String| UpgradeError::failed(Step::Download, m);
 
@@ -165,7 +169,7 @@ fn download_one(
         return Err(fail(format!("The download of {} was empty.", name)));
     }
     info(&format!("dpd_upgrade: downloaded {} ({})", name, human_bytes(bytes)));
-    Ok(())
+    Ok(bytes)
 }
 
 /// Put the release's `dpd.db` and `dpd/` folder in place for the import.

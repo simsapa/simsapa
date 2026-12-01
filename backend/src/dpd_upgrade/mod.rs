@@ -273,8 +273,76 @@ pub struct UpgradeProgress {
     pub message: String,
     pub done: u64,
     pub total: u64,
-    /// The whole run's progress, 0.0 to 1.0.
+    /// `done` and `total` for display: sizes for the steps that count bytes
+    /// ("12.30 / 169.92 MB"), plain numbers for the others, empty when the
+    /// size is unknown.
+    pub count: String,
+    /// The whole run's progress, 0.0 to 1.0. It never goes back during a run.
     pub overall: f64,
+}
+
+impl Step {
+    /// Whether this step's `done` and `total` are bytes.
+    pub fn counts_bytes(self) -> bool {
+        matches!(self, Step::Download | Step::Extract)
+    }
+}
+
+/// `done / total` for display, as in [`UpgradeProgress::count`].
+pub fn progress_count(step: Step, done: u64, total: u64) -> String {
+    if total == 0 {
+        String::new()
+    } else if step.counts_bytes() {
+        // Decimal MB, as GitHub shows the release's files and as the asset
+        // download window counts (see `import_staging::human_bytes()`).
+        const MB: f64 = 1000.0 * 1000.0;
+        format!("{:.2} / {:.2} MB", done as f64 / MB, total as f64 / MB)
+    } else {
+        format!("{} / {}", done, total)
+    }
+}
+
+/// The fraction of one step done, from its progress reports.
+///
+/// A step runs several operations one after the other, and each counts its
+/// own `done` from 0 to its own `total`, so `done / total` alone would send
+/// the overall bar back each time the next one starts. A report starts a new
+/// operation when its total changes or its `done` goes down; the new operation
+/// then fills half of what the step has left, so the fraction only goes up, and
+/// the end of the step takes it to 1.
+///
+/// The message is not part of it: some counts run on across a message change
+/// (the two downloads; the old pages removed and the new ones written in
+/// `apply.rs`, one count over both).
+#[derive(Debug, Default)]
+struct StepFraction {
+    /// The total of the current counted operation.
+    current: Option<u64>,
+    last_done: u64,
+    /// The step's fraction when the current operation started.
+    base: f64,
+    /// The share of the step the current operation fills.
+    share: f64,
+    fraction: f64,
+}
+
+impl StepFraction {
+    fn update(&mut self, done: u64, total: u64) -> f64 {
+        // An unknown size moves nothing.
+        if total == 0 {
+            return self.fraction;
+        }
+        let same = self.current == Some(total) && done >= self.last_done;
+        if !same {
+            self.base = self.fraction;
+            self.share = (1.0 - self.base) * 0.5;
+            self.current = Some(total);
+        }
+        self.last_done = done;
+        let f = self.base + self.share * (done as f64 / total as f64).clamp(0.0, 1.0);
+        self.fraction = self.fraction.max(f);
+        self.fraction
+    }
 }
 
 /// A local `dpd.db`: the release's archive, or the extracted file.
@@ -408,14 +476,41 @@ pub fn estimate_space(paths: &DpdUpgradePaths, source: &DpdSource) -> SpaceEstim
 struct Reporter<'a> {
     callback: Mutex<&'a mut dyn FnMut(UpgradeProgress)>,
     last: Mutex<Option<(Step, Instant)>>,
+    /// The current step's fraction, and the overall fraction last reported.
+    fraction: Mutex<(Option<Step>, StepFraction, f64)>,
 }
 
 impl<'a> Reporter<'a> {
     fn new(callback: &'a mut dyn FnMut(UpgradeProgress)) -> Self {
-        Self { callback: Mutex::new(callback), last: Mutex::new(None) }
+        Self {
+            callback: Mutex::new(callback),
+            last: Mutex::new(None),
+            fraction: Mutex::new((None, StepFraction::default(), 0.0)),
+        }
     }
 
     fn report(&self, step: Step, message: &str, done: u64, total: u64) {
+        self.send(step, message, done, total, false);
+    }
+
+    /// The last report of the run: the whole run is done.
+    fn finish(&self, step: Step, message: &str) {
+        self.send(step, message, 1, 1, true);
+    }
+
+    fn send(&self, step: Step, message: &str, done: u64, total: u64, finished: bool) {
+        // Every report moves the fraction, throttled or not.
+        let overall = {
+            let mut g = self.fraction.lock().unwrap();
+            let (cur_step, step_fraction, overall) = &mut *g;
+            if *cur_step != Some(step) {
+                *cur_step = Some(step);
+                *step_fraction = StepFraction::default();
+            }
+            let f = if finished { 1.0 } else { step_fraction.update(done, total) };
+            *overall = overall.max(step.overall(f));
+            *overall
+        };
         {
             let mut last = self.last.lock().unwrap();
             let now = Instant::now();
@@ -428,13 +523,13 @@ impl<'a> Reporter<'a> {
             }
             *last = Some((step, now));
         }
-        let fraction = if total > 0 { done as f64 / total as f64 } else { 0.0 };
         let p = UpgradeProgress {
             step,
             message: message.to_string(),
             done,
             total,
-            overall: step.overall(fraction),
+            count: progress_count(step, done, total),
+            overall,
         };
         (self.callback.lock().unwrap())(p);
     }
@@ -769,8 +864,8 @@ fn run_steps(
         DpdSource::Release(c) => {
             let t = Instant::now();
             reporter.start(Step::Download, "Downloading the new dictionary");
-            let d = archives::download_release(c, &staging, cancel, &|name, done, total| {
-                reporter.report(Step::Download, &format!("Downloading {}", name), done, total)
+            let d = archives::download_release(c, &staging, cancel, &|_name, done, total| {
+                reporter.report(Step::Download, "Downloading the new dictionary", done, total)
             })?;
             timed(Step::Download, t);
             check_cancel(Step::Download, cancel)?;
@@ -852,7 +947,7 @@ fn run_steps(
             report.removed_headword_selections.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
         ));
     }
-    reporter.report(Step::Reindex, "Done", 1, 1);
+    reporter.finish(Step::Reindex, "Done");
     timed(Step::Reindex, t);
 
     Ok(())
@@ -898,6 +993,75 @@ mod tests {
             }
         }
         assert!((Step::Reindex.overall(1.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn overall_progress_never_goes_back_within_a_step() {
+        let mut seen = Vec::new();
+        {
+            let mut cb = |p: UpgradeProgress| seen.push(p.overall);
+            let r = Reporter::new(&mut cb);
+            r.start(Step::PrepareHtml, "start");
+            // Each operation counts from 0 again; one repeats a message.
+            for (msg, total) in [("Reading the dictionary pages", 100), ("Converting the sutta links", 40),
+                                 ("Converting the sutta links", 40), ("Preparing the search text", 7)] {
+                for done in [0, total / 2, total] {
+                    r.report(Step::PrepareHtml, msg, done, total);
+                }
+                r.report(Step::PrepareHtml, "Checking", 0, 0);
+            }
+            r.start(Step::PrepareData, "start");
+            r.report(Step::PrepareData, "Converting the word data", 5, 10);
+        }
+        // The throttle drops most reports; the step changes are always sent.
+        assert!(seen.len() >= 2);
+        for w in seen.windows(2) {
+            assert!(w[1] >= w[0], "{:?}", seen);
+        }
+        assert!(seen.last().unwrap() >= &Step::PrepareHtml.overall(1.0));
+    }
+
+    #[test]
+    fn a_step_fraction_only_goes_up_across_its_operations() {
+        let mut f = StepFraction::default();
+        let mut last = 0.0;
+        // The second operation has the first one's total.
+        for total in [100, 100, 40, 7] {
+            for done in [0, total / 2, total] {
+                let v = f.update(done, total);
+                assert!(v >= last, "{}/{}: {} < {}", done, total, v, last);
+                last = v;
+            }
+            assert_eq!(f.update(0, 0), last);
+        }
+        assert!(last > 0.9 && last < 1.0, "{}", last);
+
+        // One count across two messages is one operation.
+        let mut f = StepFraction::default();
+        f.update(0, 200);
+        f.update(100, 200);
+        assert!((f.update(200, 200) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_last_report_of_a_run_is_complete() {
+        let mut seen = Vec::new();
+        {
+            let mut cb = |p: UpgradeProgress| seen.push(p.overall);
+            let r = Reporter::new(&mut cb);
+            r.start(Step::Reindex, "start");
+            r.report(Step::Reindex, "Indexing", 0, 0);
+            r.finish(Step::Reindex, "Done");
+        }
+        assert!((seen.last().unwrap() - 1.0).abs() < 1e-9, "{:?}", seen);
+    }
+
+    #[test]
+    fn progress_count_shows_sizes_for_byte_steps() {
+        assert_eq!(progress_count(Step::Download, 1_000_000, 3_000_000), "1.00 / 3.00 MB");
+        assert_eq!(progress_count(Step::Extract, 0, 500_000), "0.00 / 0.50 MB");
+        assert_eq!(progress_count(Step::PrepareHtml, 12, 90), "12 / 90");
+        assert_eq!(progress_count(Step::Download, 5, 0), "");
     }
 
     #[test]

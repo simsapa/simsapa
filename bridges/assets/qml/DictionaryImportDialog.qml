@@ -170,10 +170,11 @@ ApplicationWindow {
         return url_str;
     }
 
-    // Binary units, one decimal — matches the backend's own `human_bytes`, and
-    // is only ever shown to the user.
+    // Decimal KB/MB/GB, one decimal (1 MB = 1,000,000 bytes, as GitHub shows
+    // sizes; never KiB/MiB, which users do not recognise) — matches the
+    // backend's own `human_bytes`, and is only ever shown to the user.
     function human_bytes(n: real): string {
-        const kb = 1024;
+        const kb = 1000;
         if (n < kb) return Math.round(n) + " bytes";
         if (n < kb * kb) return (n / kb).toFixed(1) + " KB";
         if (n < kb * kb * kb) return (n / (kb * kb)).toFixed(1) + " MB";

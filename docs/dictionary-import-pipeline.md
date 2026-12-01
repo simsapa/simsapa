@@ -733,6 +733,14 @@ deleted, with no refresh path of its own.
   rows show the backend's `size_text`; the combined-size line and the progress
   frame are formatted in QML. They are on screen together and must agree to the
   digit.
+- **Sizes are decimal KB / MB / GB** (1 MB = 1,000,000 bytes), never KiB / MiB:
+  users do not recognise the binary names, and decimal units are the sizes
+  GitHub shows for the same release files. `human_bytes()`, its two QML copies
+  (`human_size()` here, `human_bytes()` in `DictionaryImportDialog`), the asset
+  and language download progress, the language bundle sizes
+  (`LanguageBundleHelper`) and the DPD upgrade's count all use them. Firefox's
+  download bar divides by 1024 and still says "MB", so its figures are about 5%
+  lower than ours for the same file.
 - **Resolution is asynchronous only.** There is no synchronous getter for the
   catalogue: a resolution that is not cached blocks on a GitHub request, so it is
   reachable only through `refresh_available_dictionaries()` and its signal.

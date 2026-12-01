@@ -22,7 +22,7 @@ fn printer() -> impl FnMut(UpgradeProgress) {
     let mut last_print = Instant::now() - Duration::from_secs(60);
     move |p: UpgradeProgress| {
         if p.message != last_msg || last_print.elapsed() >= Duration::from_secs(10) {
-            let count = if p.total > 0 { format!(" {}/{}", p.done, p.total) } else { String::new() };
+            let count = if p.count.is_empty() { String::new() } else { format!(" {}", p.count) };
             println!(
                 "[{:>6.0}s {:>3.0}%] {}: {}{}",
                 started.elapsed().as_secs_f64(), p.overall * 100.0, p.step.label(), p.message, count

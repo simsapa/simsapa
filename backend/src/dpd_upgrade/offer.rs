@@ -26,7 +26,7 @@ pub struct DpdUpdateOffer {
     pub needed_bytes: u64,
     pub available_bytes: Option<u64>,
     pub enough_space: bool,
-    /// The sizes in words ("440.2 MB"), so the GUI does not format them.
+    /// The sizes in words ("441.0 MB"), so the GUI does not format them.
     pub download_size: String,
     pub space_needed: String,
     pub space_available: Option<String>,

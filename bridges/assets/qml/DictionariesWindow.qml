@@ -230,7 +230,7 @@ ApplicationWindow {
     // the combined-size line and the progress frame are formatted here, and
     // the two appear on the same screen, so they must not disagree.
     function human_size(bytes: real): string {
-        const KB = 1024;
+        const KB = 1000;
         if (bytes < KB) return Math.round(bytes) + " bytes";
         if (bytes < KB * KB) return (bytes / KB).toFixed(1) + " KB";
         if (bytes < KB * KB * KB) return (bytes / (KB * KB)).toFixed(1) + " MB";
