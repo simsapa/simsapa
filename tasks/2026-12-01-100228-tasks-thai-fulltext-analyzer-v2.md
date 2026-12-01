@@ -27,6 +27,9 @@ the two versions.
 - `docs/pali-sandhi-and-quote-marks.md`, `docs/simsapa-cli-and-localhost-api.md` - The fulltext query is parsed leniently (task A).
 - `backend/src/helpers.rs` (task A) - `sn12:2` / `SN12:2` added to the reference-to-uid test.
 - `backend/src/search/thai_segmenter.rs` - The newmm tokenizer (`ThaiSeg1Tokenizer`, `seg1_word_ranges()`). Gets the v2 tokenizer: the fold pre-pass with an offset map (FR-2), the phinthu removal for `content` (FR-6.1), the whole-token Pāli words for `content_exact` (FR-6.2) and the compound splitting (FR-1). Unit tests in the same file.
+- `backend/src/search/thai_fold.rs` - **New** (task 2.0). `thai_fold()`, `FoldedText` (folded text + `to_original` byte map), `FoldOptions`, the `THAI_PUA_FOLDS` table (U+F700–U+F71A, the legacy Windows Thai font layout; only U+F700 occurs in the dist data, Mahamakut 828). Not called yet. Unit tests in the same file.
+- `backend/src/search/mod.rs` - Declares `thai_fold` (task 2.0).
+- `PROJECT_MAP.md` (task 2.0) - `thai_fold.rs` listed.
 - `backend/src/search/thai_words/` - The pinned word lists and their README. A never-split list (if S-1 keeps one) goes here, pinned the same way.
 - `backend/src/search/tokenizer.rs` - Analyzer names, `analyzer_set_for_target()`, `register_versioned_analyzers()`, `register_tokenizers()`. Registers the v2 names; the analyzer set is extended to dictionary and library schemas (FR-4). Unit tests in the same file.
 - `backend/src/search/schema.rs` - `build_sutta_schema_with()`, `build_dict_schema()`, `build_library_schema()` (FR-4).
@@ -160,7 +163,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 1.1 Ask the maintainer whether any build with `th_seg1` was distributed (Android beta package, AppImage, CLI npm). Record the answer in the PRD's Open Question 1.
   - [x] 1.2 Write the decision at the top of this file. **Default if a build went out:** add `th_seg2_*` / `pli_thai2_*`, keep v1 registered unchanged. **If none went out:** the maintainer may choose to replace v1 in place; then every task below that says "v2 name" means the v1 name, and the v1 code is removed rather than kept.
 
-- [ ] 2.0 Character fold pre-pass with an offset map (FR-2, FR-6.1)
+- [x] 2.0 Character fold pre-pass with an offset map (FR-2, FR-6.1)
 
   **Spec:**
   - New `pub fn thai_fold(text: &str, opts: FoldOptions) -> FoldedText` in `backend/src/search/thai_segmenter.rs` (or a new `thai_fold.rs` beside it, then add it to `search/mod.rs`).
@@ -169,11 +172,11 @@ Update the file after completing each sub-task, not just after completing an ent
   - Folds, in this order: private-use glyphs (a fixed table, U+F700 → U+0E10 first; list only the variants with one standard character, e.g. U+F70F → ญ, U+F700 → ฐ; check each against the Thai PUA convention before adding it); `ํา` → `ำ`; Thai digits → ASCII digits; tone mark (U+0E48–U+0E4B) before an upper vowel (U+0E31, U+0E34–U+0E37, U+0E47) or a lower vowel (U+0E38, U+0E39) swapped; a combining mark repeated directly → once; phinthu removed.
   - Depends on: nothing. Nothing calls it yet, so the app is unchanged after this task.
 
-  - [ ] 2.1 Write `thai_fold()` and `FoldedText` with the offset map. Keep the fold table a `const` slice so it can be pinned with the analyzer.
-  - [ ] 2.2 Unit tests, each as a pair (variant → standard, standard unchanged): `ป\u{F700}ม` → `ปฐม`; `กําหนด` → `กำหนด`; `อริยสัจ ๔` → `อริยสัจ 4`; `ที่` typed tone-first → `ที่`; doubled `ิิ` → `ิ`; `ปฏิจฺจ` → `ปฏิจจ` only with `strip_phinthu`.
-  - [ ] 2.3 Offset tests: for text `กําหนด ๑๒ ปฐม`, every folded token range maps back to a char-boundary range of the original whose original text is the variant spelling. Include a fold at the very start and at the very end.
-  - [ ] 2.4 Test that a text with no foldable character comes back unchanged with an identity map (the common case must stay cheap: skip the copy when nothing folds, if the profiler shows it matters).
-  - [ ] 2.5 `cd backend && cargo test thai_fold` passes.
+  - [x] 2.1 Write `thai_fold()` and `FoldedText` with the offset map. Keep the fold table a `const` slice so it can be pinned with the analyzer.
+  - [x] 2.2 Unit tests, each as a pair (variant → standard, standard unchanged): `ป\u{F700}ม` → `ปฐม`; `กําหนด` → `กำหนด`; `อริยสัจ ๔` → `อริยสัจ 4`; `ที่` typed tone-first → `ที่`; doubled `ิิ` → `ิ`; `ปฏิจฺจ` → `ปฏิจจ` only with `strip_phinthu`.
+  - [x] 2.3 Offset tests: for text `กําหนด ๑๒ ปฐม`, every folded token range maps back to a char-boundary range of the original whose original text is the variant spelling. Include a fold at the very start and at the very end.
+  - [x] 2.4 Test that a text with no foldable character comes back unchanged with an identity map (the common case must stay cheap: skip the copy when nothing folds, if the profiler shows it matters).
+  - [x] 2.5 `cd backend && cargo test thai_fold` passes.
 
 - [ ] 3.0 Pāli-word detection and the compound-splitting candidates (FR-6.2, FR-1)
 
