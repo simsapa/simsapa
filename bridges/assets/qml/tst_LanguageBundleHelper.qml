@@ -158,8 +158,8 @@ Item {
         function test_texts() {
             const b = test_case.bundles[0];
             compare(helper.size_text(b), "Download: 4.4 MB, about 89.6 MB once installed");
-            verify(helper.description_text(b).indexOf("Collections: DN, MN.") > -1);
-            verify(helper.description_text(b).indexOf("and the Mahamakut commentaries") > -1);
+            verify(helper.description_text(b).indexOf("Siam Rath Pāli, MCU and MBU Thai currently includes collections: DN, MN.") > -1);
+            verify(helper.description_text(b).indexOf("and the Mahāmakut commentaries") > -1);
             compare(helper.removal_label("ไทย", "th", b),
                     "ไทย (th): SuttaCentral texts and the Thai Tipiṭaka, including the Siam Rath Pāli");
             compare(helper.removal_label("Deutsch", "de", null), "Deutsch (de)");
