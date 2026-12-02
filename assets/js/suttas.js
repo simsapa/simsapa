@@ -277,6 +277,15 @@ class HamburgerMenu {
         let uid = "";
         if (action === "summarize-sutta") {
             query_text = this.getAllContentText();
+        } else if (action === "export-page") {
+            // The page's display state as it is on screen (it can differ from
+            // the saved defaults), as JSON; display_settings.ts builds it.
+            // An empty text tells QML the page is not a sutta page.
+            const payload = (typeof window.ssp_export_page_payload === "function")
+                ? window.ssp_export_page_payload()
+                : null;
+            query_text = payload ? JSON.stringify(payload) : "";
+            uid = (typeof SUTTA_UID === "string") ? SUTTA_UID : "";
         } else {
             query_text = this.getSelectedText();
             uid = this.getSelectedTextUid();

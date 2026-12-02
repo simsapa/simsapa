@@ -737,42 +737,58 @@ pub(crate) fn qurl_to_local_path(url: &QUrl) -> String {
     path_str
 }
 
-/// Write bytes to a file in a user-chosen folder, shared by the text
-/// (`save_file`) and binary (`export_gloss_docx`) export paths.
+/// A user-chosen folder in a form that can be moved to a worker thread
+/// (a `QUrl` is not `Send`).
 ///
 /// Android: FolderDialog returns a SAF content:// tree URI (not a path);
 /// scoped storage forbids std::fs writes there. Route through the
-/// ContentResolver. Pass the *fully-encoded* URI (to_encoded) — .path()
+/// ContentResolver. Keep the *fully-encoded* URI (to_encoded) — .path()
 /// drops scheme/authority and toString() pretty-decodes %3A/%2F.
-fn save_bytes_to_folder(folder_url: &QUrl, filename: &str, bytes: &[u8]) -> bool {
+enum SaveFolder {
+    Local(PathBuf),
     #[cfg(target_os = "android")]
-    {
-        if folder_url.scheme().map(|s| s.to_string()).as_deref() == Some("content") {
-            let tree_uri = String::from_utf8_lossy(folder_url.to_encoded().as_slice()).to_string();
-            let mime = simsapa_backend::android_saf::mime_from_filename(filename);
-            return match simsapa_backend::android_saf::write_to_tree_uri(
-                &tree_uri, filename, mime, bytes) {
-                Ok(_) => true,
-                Err(e) => {
-                    error(&format!("save_bytes_to_folder SAF write failed for {}: {}", filename, e));
-                    false
-                }
-            };
+    SafTree(String),
+}
+
+impl SaveFolder {
+    /// Must be called on the thread that owns the `QUrl`.
+    fn from_qurl(folder_url: &QUrl) -> SaveFolder {
+        #[cfg(target_os = "android")]
+        {
+            if folder_url.scheme().map(|s| s.to_string()).as_deref() == Some("content") {
+                return SaveFolder::SafTree(String::from_utf8_lossy(folder_url.to_encoded().as_slice()).to_string());
+            }
         }
+        SaveFolder::Local(PathBuf::from(qurl_to_local_path(folder_url)))
     }
 
-    let folder_path = PathBuf::from(qurl_to_local_path(folder_url));
-    let output_path = folder_path.join(filename);
-    match output_path.to_str() {
-        Some(p) => match save_to_file_checked(bytes, p) {
-            Ok(_) => true,
-            Err(e) => {
-                error(&format!("save_bytes_to_folder failed to write {}: {}", p, e));
-                false
+    fn write(&self, filename: &str, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "android")]
+            SaveFolder::SafTree(tree_uri) => {
+                let mime = simsapa_backend::android_saf::mime_from_filename(filename);
+                simsapa_backend::android_saf::write_to_tree_uri(tree_uri, filename, mime, bytes)
+                    .map(|_| ())
+                    .map_err(|e| format!("SAF write failed: {}", e))
             }
-        },
-        None => {
-            error(&format!("save_bytes_to_folder: output path is not valid UTF-8: {:?}", output_path));
+            SaveFolder::Local(folder_path) => {
+                let output_path = folder_path.join(filename);
+                let p = output_path
+                    .to_str()
+                    .ok_or_else(|| format!("output path is not valid UTF-8: {:?}", output_path))?;
+                save_to_file_checked(bytes, p).map_err(|e| format!("failed to write {}: {}", p, e))
+            }
+        }
+    }
+}
+
+/// Write bytes to a file in a user-chosen folder, shared by the text
+/// (`save_file`) and binary (`export_gloss_docx`) export paths.
+fn save_bytes_to_folder(folder_url: &QUrl, filename: &str, bytes: &[u8]) -> bool {
+    match SaveFolder::from_qurl(folder_url).write(filename, bytes) {
+        Ok(()) => true,
+        Err(e) => {
+            error(&format!("save_bytes_to_folder {}: {}", filename, e));
             false
         }
     }
@@ -905,6 +921,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "ankiCsvExportReady"]
         fn anki_csv_export_ready(self: Pin<&mut SuttaBridge>, results_json: QString);
+
+        #[qsignal]
+        #[cxx_name = "suttaPageExportReady"]
+        fn sutta_page_export_ready(self: Pin<&mut SuttaBridge>, result_json: QString);
 
         #[qsignal]
         #[cxx_name = "ankiPreviewReady"]
@@ -1662,6 +1682,12 @@ pub mod qobject {
 
         #[qinvokable]
         fn export_anki_csv_background(self: Pin<&mut SuttaBridge>, input_json: &QString);
+
+        #[qinvokable]
+        fn sutta_page_export_file_names(self: &SuttaBridge, request_json: &QString) -> QString;
+
+        #[qinvokable]
+        fn sutta_page_export_background(self: Pin<&mut SuttaBridge>, folder_url: &QUrl, request_json: &QString);
 
         #[qinvokable]
         fn render_anki_preview_background(self: Pin<&mut SuttaBridge>, front_template: &QString, back_template: &QString);
@@ -5787,6 +5813,62 @@ impl qobject::SuttaBridge {
             });
 
             info("SuttaBridge::export_anki_csv_background() end");
+        });
+    }
+
+    /// The file names a page export request writes, as a JSON array, for the
+    /// overwrite check before it starts. `[]` if the request does not parse.
+    pub fn sutta_page_export_file_names(&self, request_json: &QString) -> QString {
+        let names = match serde_json::from_str::<simsapa_backend::sutta_export::SuttaExportRequest>(&request_json.to_string()) {
+            Ok(req) => simsapa_backend::sutta_export::sutta_export_file_names(&req),
+            Err(e) => {
+                error(&format!("sutta_page_export_file_names: bad request JSON: {}", e));
+                Vec::new()
+            }
+        };
+        QString::from(serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string()))
+    }
+
+    /// Export the reader page in every format the request names, into the
+    /// chosen folder, on a worker thread: the document is built once. Reports
+    /// `{saved: [...], failed: [{name, error}]}` with `suttaPageExportReady`.
+    /// See docs/sutta-page-export.md.
+    pub fn sutta_page_export_background(self: Pin<&mut Self>, folder_url: &QUrl, request_json: &QString) {
+        let qt_thread = self.qt_thread();
+        let folder = SaveFolder::from_qurl(folder_url);
+        let request_str = request_json.to_string();
+
+        thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let result = match serde_json::from_str::<simsapa_backend::sutta_export::SuttaExportRequest>(&request_str) {
+                Ok(req) => {
+                    info(&format!("sutta_page_export_background: {} ({:?}, formats {:?})",
+                                  req.opened_uid, req.layout, req.formats));
+                    simsapa_backend::sutta_export::run_sutta_export(get_app_data(), &req, |name, bytes| folder.write(name, bytes))
+                }
+                Err(e) => simsapa_backend::sutta_export::SuttaExportResult {
+                    export_id: simsapa_backend::sutta_export::sutta_export_request_id(&request_str),
+                    saved: Vec::new(),
+                    failed: vec![simsapa_backend::sutta_export::SuttaExportFailure {
+                        name: "request".to_string(),
+                        error: format!("Failed to parse the export request: {}", e),
+                    }],
+                },
+            };
+            for f in &result.failed {
+                error(&format!("sutta_page_export_background: {}: {}", f.name, f.error));
+            }
+            info(&format!("sutta_page_export_background: saved {}, failed {}, in {} ms",
+                          result.saved.len(), result.failed.len(), started.elapsed().as_millis()));
+
+            let result_json = serde_json::to_string(&result).unwrap_or_else(|e| {
+                format!(r#"{{"export_id":{},"saved":[],"failed":[{{"name":"result","error":"{}"}}]}}"#,
+                        serde_json::to_string(&result.export_id).unwrap_or_else(|_| "\"\"".to_string()),
+                        e.to_string().replace('"', "'"))
+            });
+            crate::queue_or_log(&qt_thread, "sutta_bridge::sutta_page_export_background", move |mut qo| {
+                qo.as_mut().sutta_page_export_ready(QString::from(result_json));
+            });
         });
     }
 

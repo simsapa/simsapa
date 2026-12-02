@@ -160,6 +160,9 @@ function footnote_bottom_bar_refresh(): void {
 // backend romanizes a Siam Rath (`/pli/siam`) selection.
 (window as any).ssp_source_uid_of_node = pali_word.source_uid_of_node;
 (window as any).ssp_selection_source_uid = pali_word.selection_source_uid;
+// The "Export page as..." menu action in suttas.js sends the page's display
+// state as it is on screen.
+(window as any).ssp_export_page_payload = display_settings.export_page_payload;
 
 document.addEventListener('DOMContentLoaded', () => {
     // h.log_info('[simsapa] DOMContentLoaded event fired');
@@ -201,6 +204,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         display_settings.init_display_settings();
     }
+
+    // The hamburger menu's "Export page as...": enabled only on a page that
+    // shows a sutta-table text. Runs on every page, chrome or not, so the
+    // item is disabled on dictionary, book and Timeline pages.
+    display_settings.sync_export_menu_item();
 
     // Bottom column bar: only present on sutta pages (init is a no-op when
     // the chrome is absent). Column changes re-render the content block.

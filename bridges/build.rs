@@ -85,6 +85,7 @@ fn main() {
         "assets/qml/GlossWordInSentenceRow.qml",
         "assets/qml/GlossClearCacheDialog.qml",
         "assets/qml/GlossExportWindow.qml",
+        "assets/qml/SuttaExportWindow.qml",
         "assets/qml/GlossSettingsWindow.qml",
         "assets/qml/GlossWordSelectionDialog.qml",
         "assets/qml/PromptsTab.qml",

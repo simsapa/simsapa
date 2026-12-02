@@ -615,7 +615,7 @@ impl AppData {
     /// `romanize_thai_pali`: a Siam Rath Pāli record (`/pli/siam`) is
     /// romanized, and wrapped in `div.thai-pali-romanized`, which takes the
     /// Thai font off it (suttas.sass). Other records are unchanged.
-    fn render_sutta_standard_body(&self, sutta: &Sutta, show_references: bool, romanize_thai_pali: bool, column: Option<usize>) -> Result<String> {
+    pub(crate) fn render_sutta_standard_body(&self, sutta: &Sutta, show_references: bool, romanize_thai_pali: bool, column: Option<usize>) -> Result<String> {
         let body = if let Some(ref content_json_str) = sutta.content_json {
             if !content_json_str.is_empty() {
                 // Generate standard HTML view (using template within sutta_to_segments_json)
@@ -657,7 +657,7 @@ impl AppData {
     /// opened sutta is reused (not re-queried); unknown uids are an error
     /// (the API maps it to HTTP 404). An empty column set falls back to the
     /// opened sutta alone.
-    fn resolve_column_suttas(&self, sutta: &Sutta, options: &SuttaDisplayOptions) -> Result<Vec<Sutta>> {
+    pub(crate) fn resolve_column_suttas(&self, sutta: &Sutta, options: &SuttaDisplayOptions) -> Result<Vec<Sutta>> {
         let mut column_suttas: Vec<Sutta> = Vec::new();
         for col_uid in &options.columns {
             if col_uid == &sutta.uid {

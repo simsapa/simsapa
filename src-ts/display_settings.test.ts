@@ -722,3 +722,104 @@ describe("apply_css_vars", () => {
     expect(document.documentElement.style.getPropertyValue("--col-1-ink")).toBe("");
   });
 });
+
+describe("Export page as...", () => {
+  function menu_item(): HTMLElement {
+    return document.querySelector<HTMLElement>(".menu-item[data-action='export-page']")!;
+  }
+
+  beforeEach(() => {
+    ds.reset_module_state_for_tests();
+    // Earlier tests leave the page globals set.
+    delete (globalThis as any).SUTTA_UID;
+    delete (globalThis as any).SUTTA_DISPLAY;
+    (globalThis as any).fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => "" });
+    (globalThis as any).API_URL = "http://localhost:4848";
+    document.body.innerHTML = `
+      <div class="menu-item disabled" data-action="export-page" aria-disabled="true">Export page as...</div>
+      <button id="displaySettingsButton"></button>
+      <div id="displaySettingsPanel"></div>`;
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+    delete (globalThis as any).SUTTA_UID;
+    delete (globalThis as any).SUTTA_DISPLAY;
+  });
+
+  test("the menu item is enabled only on a page that shows a sutta-table text", () => {
+    ds.sync_export_menu_item();
+    expect(menu_item().classList.contains("disabled")).toBe(true);
+    expect(menu_item().getAttribute("aria-disabled")).toBe("true");
+    expect(menu_item().getAttribute("title")).toMatch(/Only a sutta/);
+    expect(ds.export_page_payload()).toBeNull();
+
+    (globalThis as any).SUTTA_UID = "mn10/pli/ms";
+    (globalThis as any).SUTTA_DISPLAY = { layout: "solo", columns: [], defaults: {} };
+    ds.sync_export_menu_item();
+    expect(menu_item().classList.contains("disabled")).toBe(false);
+    expect(menu_item().getAttribute("aria-disabled")).toBe("false");
+    expect(menu_item().getAttribute("title")).not.toMatch(/Only a sutta/);
+  });
+
+  test("the payload is the page's state on screen, not the saved defaults", () => {
+    (globalThis as any).SUTTA_UID = "mn10/en/sujato";
+    (globalThis as any).SUTTA_DISPLAY = {
+      layout: "linebyline",
+      repeat_pali: "off",
+      columns: [
+        { uid: "mn10/pli/ms", label: "Pāli", author: "pali", is_pali: true },
+        { uid: "mn10/en/sujato", label: "Sujato", author: "sujato", is_pali: false },
+      ],
+      show_references: false,
+      romanize_thai_pali: false,
+      defaults: { layout: "linebyline", show_references: false },
+    };
+    ds.init_display_settings();
+
+    // Changed on the page and never saved: a re-render updates SUTTA_DISPLAY
+    // (content_reload.ts), the fonts and colours apply as CSS variables.
+    const sd = (globalThis as any).SUTTA_DISPLAY;
+    sd.layout = "sidebyside";
+    sd.show_references = true;
+    sd.columns = sd.columns.slice().reverse();
+    ds.on_scope_changed("this_view");
+    const settings = ds.get_settings();
+    settings.translation_font.size_percent = 112.6;
+    settings.pali_font.bold = true;
+    settings.author_ink_colors["sujato"] = "#123456";
+
+    const payload = ds.export_page_payload()!;
+    expect(payload.opened_uid).toBe("mn10/en/sujato");
+    expect(payload.layout).toBe("sidebyside");
+    expect(payload.shown_uids).toEqual(["mn10/en/sujato", "mn10/pli/ms"]);
+    expect(payload.show_references).toBe(true);
+    expect(payload.romanize_thai_pali).toBe(false);
+    expect(payload.translation_font.size_percent).toBe(113);
+    expect(payload.pali_font.bold).toBe(true);
+    expect(payload.pali_font.family_kind).toBe("sans");
+    expect(payload.author_ink_colors).toEqual({ sujato: "#123456" });
+
+    // The field names are those of SuttaExportRequest.
+    expect(Object.keys(JSON.parse(JSON.stringify(payload))).sort()).toEqual([
+      "author_bg_colors", "author_ink_colors", "layout", "opened_uid", "pali_font",
+      "romanize_thai_pali", "shown_uids", "show_references", "translation_font",
+    ].sort());
+  });
+
+  test("in Solo the shown text is the opened text", () => {
+    (globalThis as any).SUTTA_UID = "mn10/pli/ms";
+    (globalThis as any).SUTTA_DISPLAY = {
+      layout: "solo",
+      columns: [
+        { uid: "mn10/pli/ms", label: "Pāli", author: "pali", is_pali: true },
+        { uid: "mn10/en/sujato", label: "Sujato", author: "sujato", is_pali: false },
+      ],
+      show_references: false,
+      romanize_thai_pali: false,
+      defaults: {},
+    };
+    ds.init_display_settings();
+    expect(ds.export_page_payload()!.shown_uids).toEqual(["mn10/pli/ms"]);
+  });
+});

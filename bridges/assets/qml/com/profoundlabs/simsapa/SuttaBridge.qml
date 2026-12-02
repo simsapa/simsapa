@@ -25,6 +25,7 @@ Item {
     signal dpdLookupReady(query_id: string, results_json: string);
     signal dpdLookupGroupedReady(query_id: string, grouped_json: string);
     signal ankiCsvExportReady(results_json: string);
+    signal suttaPageExportReady(result_json: string);
     signal ankiPreviewReady(preview_html: string);
     signal databaseValidationResult(database_name: string, is_valid: bool, message: string);
     signal showChapterFromLibrary(window_id: string, result_data_json: string);
@@ -886,6 +887,19 @@ Item {
         // Simulate async behavior
         Qt.callLater(function() {
             ankiCsvExportReady('{"success": true, "files": [], "error": null}');
+        });
+    }
+
+    function sutta_page_export_file_names(request_json: string): string {
+        console.log("sutta_page_export_file_names():", request_json.substring(0, 100));
+        return '["mn10_pli_ms.html"]';
+    }
+
+    function sutta_page_export_background(folder_url: url, request_json: string) {
+        console.log("sutta_page_export_background():", folder_url, request_json.substring(0, 100));
+        let export_id = JSON.parse(request_json).export_id || "";
+        Qt.callLater(function() {
+            suttaPageExportReady(JSON.stringify({ export_id: export_id, saved: ["mn10_pli_ms.html"], failed: [] }));
         });
     }
 

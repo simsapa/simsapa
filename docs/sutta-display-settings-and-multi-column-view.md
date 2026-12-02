@@ -13,6 +13,8 @@ Related docs:
 
 - [Localhost API search endpoints](./simsapa-cli-and-localhost-api.md)
   §14.5 — request/response details of the display routes.
+- [Sutta page export](./sutta-page-export.md) — "Export page as...", which
+  follows the layouts, columns and display settings described here.
 
 ## 1. Layouts and settings
 

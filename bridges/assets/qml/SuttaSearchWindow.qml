@@ -1146,6 +1146,19 @@ ApplicationWindow {
         }
     }
 
+    // "Export page as..." from the reader's menu. payload_json is the page's
+    // display state as it is on screen; empty when the page shows no
+    // sutta-table text, which the menu item already prevents.
+    function open_sutta_export_window(payload_json: string) {
+        const tab_key = sutta_html_view_layout.current_key;
+        const view = (tab_key && sutta_html_view_layout.items_map[tab_key]) ? sutta_html_view_layout.items_map[tab_key] : null;
+        if (!view || !view.is_sutta_content() || !payload_json) {
+            sutta_html_view_layout.show_transient_message("Only a sutta page can be exported");
+            return;
+        }
+        sutta_export_window.show_export_window(payload_json, root.is_dark);
+    }
+
     function run_sutta_menu_action(action: string, query_text: string) {
         /* logger.info("run_sutta_menu_action():", action, query_text.slice(0, 30)); */
 
@@ -1208,6 +1221,10 @@ ApplicationWindow {
             sutta_html_view_layout.show_transient_message(`Copied: ${tab_uid}`);
             break;
         }
+
+        case "export-page":
+            root.open_sutta_export_window(query_text);
+            break;
 
         case "lookup-selection":
             sutta_html_view_layout.show_transient_message(`Lookup: ${query_text.slice(0, 30)} ...`);
@@ -2846,6 +2863,19 @@ ${query_text}`;
     ModelsDialog {
         id: models_dialog
         extra_top_margin: root.extra_top_margin
+    }
+
+    SuttaExportWindow {
+        id: sutta_export_window
+        onExport_finished_hidden: function(message) {
+            if (root.visible) {
+                // show_transient_message() puts the text in a JS template literal.
+                sutta_html_view_layout.show_transient_message(
+                    message.replace(/\\/g, "/").replace(/`/g, "'").replace(/\$\{/g, "$ {"));
+            } else {
+                logger.info("SuttaSearchWindow: page export finished while the window was closed");
+            }
+        }
     }
 
     AnkiExportDialog {
