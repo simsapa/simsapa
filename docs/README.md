@@ -605,7 +605,13 @@ substantially.
   *Romanize* setting and the one-off menu action show a `siam` record in Roman
   letters at render time (§6.3); the stored text stays in Thai script. How the
   romanizer works, how it differs from tipitaka-md's Aksharamukha conversion
-  and which source errors it leaves as they are: §6.2.
+  and which source errors it leaves as they are: §6.2. Fulltext over Thai
+  (§8): `th_seg2_*` (a character fold, newmm, compound parts in `content`,
+  phinthu-insensitive) for the Thai sutta folders and Thai dictionaries and
+  books, `pli_thai2_*` (romanized and stemmed, phinthu-insensitive, Roman
+  queries never match) for Siam Rath. **A change to a word list, split list,
+  the fold table or `nlpo3` needs new analyzer names**; the old ones stay
+  registered.
 - [Releases info lookup and the embedded fallback JSON](./releases-info-and-fallback.md) —
   how the app obtains **releases info** (the `github_repo` / `version_tag` used
   to build GitHub asset download URLs for setup and language downloads). The live

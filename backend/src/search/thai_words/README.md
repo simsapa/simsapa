@@ -36,7 +36,7 @@ name, an index built earlier splits some words differently from the query, and
 hits are silently missed.
 
 So a change to any of these files, to the private-use fold table
-(`THAI_PUA_FOLDS` in `thai_fold.rs`), or to the `nlpo3` version, needs a new
+(`THAI_PUA_FOLDS` in `backend/src/thai_pua.rs`), or to the `nlpo3` version, needs a new
 analyzer set (`th_seg3_*`), registered beside the earlier ones, which stay as
 they are so that indexes built earlier keep matching.
 `test_thai_word_lists_are_pinned` holds the sha256 of every list and fails

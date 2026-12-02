@@ -9,6 +9,9 @@ Processing flow:
 - `sutta_html_to_plain_text()` -- removes header/footer boilerplate (see below), then:
 - `compact_rich_text()` -- strips html
 - `compact_plain_text()` -- nomalizes spaces
+- `fold_thai_sara_am()` -- Thai `ํา` → `ำ`, also with a tone mark typed between
+  (`นํ้า` → `น้ำ`); the stored HTML keeps the source's spelling
+  ([thai-tipitaka-bundle.md](./thai-tipitaka-bundle.md) §8.4)
 - `consistent_niggahita()` -- ensures ṁ
 - `normalize_iti_sandhi()` -- `mūlan'ti` → `mūlaṁ ti`
 - `remove_punct()`

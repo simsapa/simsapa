@@ -1615,9 +1615,51 @@ pub fn find_sentence_end(text: &str, char_pos: usize) -> usize {
     text.chars().count()
 }
 
+/// Writes Thai sara am (`ำ`, U+0E33) as one character where a text types it
+/// as niggahita + sara aa (`ํา`, U+0E4D U+0E32), also when a tone mark was
+/// typed between the two (`นํ้า` → `น้ำ`, U+0E4D U+0E49 U+0E32 → U+0E49
+/// U+0E33). Both draw the same letters, so this is an encoding
+/// normalization, applied to `content_plain` and to every query alike; the
+/// stored HTML and `content_json` keep the source's spelling. Thai-script Pāli
+/// never has a niggahita directly before sara aa or a tone mark, so it is
+/// unchanged. See docs/thai-tipitaka-bundle.md §8.4.
+pub fn fold_thai_sara_am(text: &str) -> Cow<'_, str> {
+    const NIKHAHIT: char = '\u{0E4D}';
+    const SARA_AA: char = '\u{0E32}';
+    const SARA_AM: char = '\u{0E33}';
+    if !text.contains(NIKHAHIT) {
+        return Cow::Borrowed(text);
+    }
+    let is_tone_mark = |c: char| ('\u{0E48}'..='\u{0E4B}').contains(&c);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == NIKHAHIT {
+            if chars.get(i + 1) == Some(&SARA_AA) {
+                out.push(SARA_AM);
+                i += 2;
+                continue;
+            }
+            if let (Some(&tone), Some(&SARA_AA)) = (chars.get(i + 1), chars.get(i + 2))
+                && is_tone_mark(tone)
+            {
+                out.push(tone);
+                out.push(SARA_AM);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    Cow::Owned(out)
+}
+
 pub fn normalize_plain_text(text: &str) -> String {
     // NOTE: Not removing non-word chars and digits here, should be applied apart from this step where needed.
-    let text = text.to_lowercase();
+    let text = fold_thai_sara_am(text).to_lowercase();
     let text = consistent_niggahita(Some(text));
     let text = normalize_iti_sandhi(&text);
 
@@ -6961,12 +7003,14 @@ mod tests {
     #[test]
     fn test_normalize_fulltext_query_passes_thai_through() {
         // The Thai analyzers fold Thai text themselves: every Thai character
-        // reaches them unchanged (phinthu, niggahita, decomposed ำ, ฯ, ๆ,
-        // Thai digits, private-use glyphs, tone marks).
+        // reaches them unchanged (phinthu, niggahita, ฯ, ๆ, Thai digits,
+        // private-use glyphs, tone marks). Only a decomposed ำ is written as
+        // one character, as in content_plain (fold_thai_sara_am()).
+        assert_eq!(normalize_fulltext_query("กําหนดรู้"), "กำหนดรู้");
+        assert_eq!(normalize_fulltext_query("นํ้า"), "น้ำ");
         for q in [
             "ปฏิจฺจสมุปฺปาโท",
             "เอวํ เม สุตํ ฯ",
-            "กําหนดรู้",
             "อริยสัจ ๔",
             "ภิกษุ ๆ",
             "ป\u{F700}มฌาน",
@@ -6974,6 +7018,36 @@ mod tests {
             "อรหตฺตํ ปตฺโตติ",
         ] {
             assert_eq!(normalize_fulltext_query(q), q, "{:?}", q);
+        }
+    }
+
+    #[test]
+    fn test_fold_thai_sara_am() {
+        // Decomposed sara am, alone and with a tone mark typed in between.
+        assert_eq!(fold_thai_sara_am("กําหนด"), "กำหนด");
+        assert_eq!(fold_thai_sara_am("นํ้า ตํ่า คํ่า รํ่า"), "น้ำ ต่ำ ค่ำ ร่ำ");
+        assert_eq!(fold_thai_sara_am("ทํา\u{0E4D}\u{0E4B}\u{0E32}"), "ทำ\u{0E4B}\u{0E33}");
+        // The standard spellings are unchanged and borrowed.
+        for s in ["กำหนด", "น้ำ", "ต่ำ", "dhamma"] {
+            assert!(matches!(fold_thai_sara_am(s), Cow::Borrowed(_)), "{:?}", s);
+        }
+        // Thai-script Pāli: a niggahita not before sara aa or a tone mark.
+        for s in ["เอวํ เม สุตํ", "สํยุตฺต", "ภิกฺขุสํฆํ อาห", "เอวํ า"] {
+            assert_eq!(fold_thai_sara_am(s), s, "{:?}", s);
+        }
+        // A tone mark without sara aa after it is left as typed.
+        assert_eq!(fold_thai_sara_am("ก\u{0E4D}\u{0E49}ก"), "ก\u{0E4D}\u{0E49}ก");
+    }
+
+    #[test]
+    fn test_contains_text_and_query_fold_sara_am_alike() {
+        // content_plain and the Contains query both go through
+        // compact_plain_text(), so either spelling finds the other.
+        let text = compact_plain_text("ภิกขุนีผู้จะใช้นํ้าชำระ และกําหนดรู้");
+        assert!(text.contains("น้ำ") && text.contains("กำหนดรู้"), "{:?}", text);
+        for q in ["น้ำ", "นํ้า", "กำหนดรู้", "กําหนดรู้"] {
+            let nq = normalize_query_text(Some(q.to_string()));
+            assert!(text.contains(&nq), "{:?} -> {:?} not in {:?}", q, nq, text);
         }
     }
 
