@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use anyhow::{anyhow, Context, Result};
 use indexmap::IndexMap;
 use scraper::{ElementRef, Html, Node};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::app_data::AppData;
 use crate::app_settings::{RepeatPali, SuttaDisplayDefaults, SuttaFontFamilyKind, SuttaFontGroup, SuttaLayout};
@@ -328,6 +328,40 @@ pub fn aligned_text_blocks(rows: &[AlignedSegment], column: usize) -> Vec<Block>
 
 // --- Building the document -------------------------------------------------
 
+/// The texts on the page: the opened text when the page sent none.
+fn shown_uids(req: &SuttaExportRequest) -> Vec<String> {
+    if req.shown_uids.is_empty() {
+        vec![req.opened_uid.clone()]
+    } else {
+        req.shown_uids.clone()
+    }
+}
+
+/// The text the export is named after and headed by, and whether its
+/// translations go with it. The text is the opened one, unless the column bar
+/// took it off the page: then the page shows the first remaining column.
+fn export_scope(req: &SuttaExportRequest) -> (String, bool) {
+    let shown = shown_uids(req);
+    let chosen = if shown.iter().any(|u| u == &req.opened_uid) {
+        req.opened_uid.clone()
+    } else {
+        shown[0].clone()
+    };
+    let with_translations = req.with_translations && shown.len() >= 2 && req.layout != SuttaLayout::Solo;
+    (chosen, with_translations)
+}
+
+/// The file name without extension: `mn10_pli_ms`,
+/// `mn10_pli_ms_with-translations`.
+pub fn sutta_export_file_stem(req: &SuttaExportRequest) -> String {
+    let (chosen, with_translations) = export_scope(req);
+    let mut stem = chosen.replace('/', "_");
+    if with_translations {
+        stem.push_str("_with-translations");
+    }
+    stem
+}
+
 /// Builds the export document for a request: resolves the chosen text and the
 /// tab's columns, and parses each text once.
 pub fn build_sutta_export(app_data: &AppData, req: &SuttaExportRequest) -> Result<SuttaExportDocument> {
@@ -337,25 +371,17 @@ pub fn build_sutta_export(app_data: &AppData, req: &SuttaExportRequest) -> Resul
         .get_sutta(&req.opened_uid)
         .ok_or_else(|| anyhow!("Unknown sutta uid: {}", req.opened_uid))?;
 
-    let shown: Vec<String> = if req.shown_uids.is_empty() {
-        vec![opened.uid.clone()]
-    } else {
-        req.shown_uids.clone()
-    };
-
-    // The opened text, unless the column bar took it off the page: then the
-    // page shows the first remaining column.
-    let chosen = if shown.iter().any(|u| u == &opened.uid) {
+    let shown = shown_uids(req);
+    let (chosen_uid, with_translations) = export_scope(req);
+    let chosen = if chosen_uid == opened.uid {
         opened.clone()
     } else {
         app_data
             .dbm
             .appdata
-            .get_sutta(&shown[0])
-            .ok_or_else(|| anyhow!("Unknown sutta uid: {}", shown[0]))?
+            .get_sutta(&chosen_uid)
+            .ok_or_else(|| anyhow!("Unknown sutta uid: {}", chosen_uid))?
     };
-
-    let with_translations = req.with_translations && shown.len() >= 2 && req.layout != SuttaLayout::Solo;
 
     let mut texts_suttas: Vec<Sutta> = Vec::new();
     let mut footer: Vec<Block> = Vec::new();
@@ -468,10 +494,7 @@ pub fn build_sutta_export(app_data: &AppData, req: &SuttaExportRequest) -> Resul
         title_text
     };
 
-    let mut file_stem = chosen.uid.replace('/', "_");
-    if with_translations {
-        file_stem.push_str("_with-translations");
-    }
+    let file_stem = sutta_export_file_stem(req);
 
     Ok(SuttaExportDocument {
         title,
@@ -1202,6 +1225,130 @@ fn collapse_whitespace(text: &str) -> String {
     out
 }
 
+// --- Writing the files -----------------------------------------------------
+
+/// A document format the export window offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuttaExportFormat {
+    Html,
+    Markdown,
+    OrgMode,
+    Docx,
+}
+
+impl SuttaExportFormat {
+    pub fn parse(name: &str) -> Result<SuttaExportFormat> {
+        match name.to_lowercase().as_str() {
+            "html" => Ok(SuttaExportFormat::Html),
+            "md" | "markdown" => Ok(SuttaExportFormat::Markdown),
+            "org" | "orgmode" | "org-mode" => Ok(SuttaExportFormat::OrgMode),
+            "docx" | "word" => Ok(SuttaExportFormat::Docx),
+            other => Err(anyhow!("Unknown export format: {}", other)),
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            SuttaExportFormat::Html => "html",
+            SuttaExportFormat::Markdown => "md",
+            SuttaExportFormat::OrgMode => "org",
+            SuttaExportFormat::Docx => "docx",
+        }
+    }
+
+    /// The document in this format, as the bytes of its file.
+    pub fn render(self, doc: &SuttaExportDocument) -> Result<Vec<u8>> {
+        use crate::sutta_export_docx::sutta_export_docx;
+        use crate::sutta_export_text::sutta_export_text;
+        use crate::text_export::TextFormat;
+        let text = |format| sutta_export_text(doc, format).into_bytes();
+        Ok(match self {
+            SuttaExportFormat::Html => text(TextFormat::Html),
+            SuttaExportFormat::Markdown => text(TextFormat::Markdown),
+            SuttaExportFormat::OrgMode => text(TextFormat::OrgMode),
+            SuttaExportFormat::Docx => sutta_export_docx(doc)?,
+        })
+    }
+}
+
+/// The request's formats, each once, in the order given. A name that is not a
+/// format is returned as its error.
+fn requested_formats(req: &SuttaExportRequest) -> Vec<(String, Result<SuttaExportFormat>)> {
+    let mut seen: Vec<SuttaExportFormat> = Vec::new();
+    let mut out = Vec::new();
+    for name in &req.formats {
+        match SuttaExportFormat::parse(name) {
+            Ok(f) if seen.contains(&f) => {}
+            Ok(f) => {
+                seen.push(f);
+                out.push((name.clone(), Ok(f)));
+            }
+            Err(e) => out.push((name.clone(), Err(e))),
+        }
+    }
+    out
+}
+
+/// The names of the files the request writes, in the order of its formats,
+/// for the overwrite check before the export starts. Needs no database.
+pub fn sutta_export_file_names(req: &SuttaExportRequest) -> Vec<String> {
+    let stem = sutta_export_file_stem(req);
+    requested_formats(req)
+        .into_iter()
+        .filter_map(|(_, f)| f.ok())
+        .map(|f| format!("{}.{}", stem, f.extension()))
+        .collect()
+}
+
+/// A file that could not be written, by its file name (or the format name, if
+/// it was not a format), with the reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuttaExportFailure {
+    pub name: String,
+    pub error: String,
+}
+
+/// What an export wrote: the file names saved, and those that failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SuttaExportResult {
+    pub saved: Vec<String>,
+    pub failed: Vec<SuttaExportFailure>,
+}
+
+/// Builds the export document once and writes every requested format with
+/// `write(file_name, bytes)`. A failure in one format does not stop the
+/// others; when the document cannot be built, every format fails with that
+/// error.
+pub fn run_sutta_export<W>(app_data: &AppData, req: &SuttaExportRequest, mut write: W) -> SuttaExportResult
+where
+    W: FnMut(&str, &[u8]) -> std::result::Result<(), String>,
+{
+    let mut result = SuttaExportResult::default();
+    let formats = requested_formats(req);
+    let stem = sutta_export_file_stem(req);
+    let doc = build_sutta_export(app_data, req);
+
+    for (name, format) in formats {
+        let format = match format {
+            Ok(f) => f,
+            Err(e) => {
+                result.failed.push(SuttaExportFailure { name, error: e.to_string() });
+                continue;
+            }
+        };
+        let file_name = format!("{}.{}", stem, format.extension());
+        let written = match &doc {
+            Ok(doc) => format.render(doc).and_then(|bytes| write(&file_name, &bytes).map_err(|e| anyhow!(e))),
+            Err(e) => Err(anyhow!("{:#}", e)),
+        };
+        match written {
+            Ok(()) => result.saved.push(file_name),
+            Err(e) => result.failed.push(SuttaExportFailure { name: file_name, error: format!("{:#}", e) }),
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1515,5 +1662,57 @@ mod tests {
         s.copyright = Some("Bhikkhu Bodhi".into());
         s.source_info = Some(" ".into());
         assert_eq!(licence_line(&s).as_deref(), Some("© Bhikkhu Bodhi · Licence: CC BY-NC-ND 3.0"));
+    }
+
+    fn files_request(opened: &str, shown: &[&str], layout: &str, with_translations: bool, formats: &[&str]) -> SuttaExportRequest {
+        serde_json::from_value(serde_json::json!({
+            "opened_uid": opened,
+            "shown_uids": shown,
+            "layout": layout,
+            "with_translations": with_translations,
+            "formats": formats,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn file_names_follow_the_chosen_text_and_the_formats() {
+        let req = files_request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true,
+                                &["html", "md", "org", "docx"]);
+        assert_eq!(sutta_export_file_names(&req), vec![
+            "mn10_pli_ms_with-translations.html",
+            "mn10_pli_ms_with-translations.md",
+            "mn10_pli_ms_with-translations.org",
+            "mn10_pli_ms_with-translations.docx",
+        ]);
+
+        let req = files_request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", false, &["docx"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_pli_ms.docx"]);
+    }
+
+    #[test]
+    fn file_names_without_translations_when_one_text_is_shown() {
+        // Solo, or one column: the translations option does not apply.
+        let req = files_request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "solo", true, &["md"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_pli_ms.md"]);
+        let req = files_request("mn10/pli/ms", &["mn10/pli/ms"], "sidebyside", true, &["md"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_pli_ms.md"]);
+        let req = files_request("mn10/pli/ms", &[], "solo", false, &["md"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_pli_ms.md"]);
+    }
+
+    #[test]
+    fn file_names_use_the_first_shown_text_when_the_opened_one_is_gone() {
+        let req = files_request("mn10/pli/ms", &["mn10/en/sujato"], "sidebyside", false, &["html"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_en_sujato.html"]);
+    }
+
+    #[test]
+    fn file_names_skip_repeated_and_unknown_formats() {
+        let req = files_request("mn10/pli/ms", &[], "solo", false, &["md", "markdown", "csv", "Org"]);
+        assert_eq!(sutta_export_file_names(&req), vec!["mn10_pli_ms.md", "mn10_pli_ms.org"]);
+        let formats = requested_formats(&req);
+        assert_eq!(formats.len(), 3);
+        assert!(formats[1].1.is_err());
     }
 }

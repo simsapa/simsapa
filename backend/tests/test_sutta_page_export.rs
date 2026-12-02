@@ -7,7 +7,7 @@ use serial_test::serial;
 
 use simsapa_backend::get_app_data;
 use simsapa_backend::sutta_export::{
-    build_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
+    build_sutta_export, run_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
 };
 use simsapa_backend::sutta_export_docx::sutta_export_docx;
 use simsapa_backend::sutta_export_text::sutta_export_text;
@@ -351,4 +351,47 @@ fn lines_markdown_alternates_pali_and_english() {
     assert_eq!(lines.len(), 2, "the Pāli line and the English line: {:?}", lines);
     assert!(lines[0].ends_with('\\'), "a hard break after the Pāli: {:?}", lines);
     assert!(lines[1].starts_with('*'), "the English in italics: {:?}", lines);
+}
+
+#[test]
+#[serial]
+fn run_writes_every_format_and_reports_each_failure() {
+    h::app_data_setup();
+    let mut req = request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true);
+    req.formats = vec!["html".into(), "md".into(), "org".into(), "docx".into(), "csv".into()];
+
+    let mut written: Vec<(String, usize)> = Vec::new();
+    let result = run_sutta_export(get_app_data(), &req, |name, bytes| {
+        if name.ends_with(".org") {
+            return Err("disk full".to_string());
+        }
+        written.push((name.to_string(), bytes.len()));
+        Ok(())
+    });
+
+    assert_eq!(result.saved, vec![
+        "mn10_pli_ms_with-translations.html",
+        "mn10_pli_ms_with-translations.md",
+        "mn10_pli_ms_with-translations.docx",
+    ]);
+    assert_eq!(written.len(), 3);
+    assert!(written.iter().all(|(_, len)| *len > 1000));
+    let failed: Vec<(&str, &str)> = result.failed.iter().map(|f| (f.name.as_str(), f.error.as_str())).collect();
+    assert_eq!(failed, vec![
+        ("mn10_pli_ms_with-translations.org", "disk full"),
+        ("csv", "Unknown export format: csv"),
+    ]);
+}
+
+#[test]
+#[serial]
+fn run_fails_every_format_when_the_text_is_unknown() {
+    h::app_data_setup();
+    let mut req = request("dummy-no-such-text/pli/ms", &[], "solo", false);
+    req.formats = vec!["html".into(), "docx".into()];
+    let result = run_sutta_export(get_app_data(), &req, |_, _| Ok(()));
+    assert!(result.saved.is_empty());
+    assert_eq!(result.failed.len(), 2);
+    assert_eq!(result.failed[0].name, "dummy-no-such-text_pli_ms.html");
+    assert!(result.failed[0].error.contains("Unknown sutta uid"));
 }
