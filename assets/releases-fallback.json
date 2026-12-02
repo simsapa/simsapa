@@ -2,8 +2,15 @@
   "application": {
     "releases": [
       {
+        "date": "2026-12-02T08:57:28",
+        "description": "New app version\n",
+        "github_repo": "simsapa/simsapa",
+        "title": "v1.4.0",
+        "version_tag": "v1.4.0"
+      },
+      {
         "date": "2026-11-18T13:16:19",
-        "description": "Public release version\n",
+        "description": "New app version\n",
         "github_repo": "simsapa/simsapa",
         "title": "v1.3.1",
         "version_tag": "v1.3.1"
@@ -111,18 +118,66 @@
   "assets": {
     "releases": [
       {
-        "date": "2026-11-26T07:01:16",
+        "date": "2026-12-02T08:57:28",
         "description": "",
         "github_repo": "simsapa/simsapa-assets",
-        "suttas_lang": [
-          "hu",
-          "th"
-        ],
         "suttas_bundles": [
           "thai_tipitaka"
         ],
+        "suttas_lang": [
+          "af",
+          "ar",
+          "bn",
+          "ca",
+          "cs",
+          "de",
+          "es",
+          "et",
+          "fa",
+          "fi",
+          "fr",
+          "gsw",
+          "gu",
+          "haw",
+          "he",
+          "hi",
+          "hr",
+          "hu",
+          "id",
+          "it",
+          "jpn",
+          "ka",
+          "kan",
+          "ko",
+          "la",
+          "lo",
+          "lt",
+          "lzh",
+          "mr",
+          "my",
+          "nl",
+          "no",
+          "pgd",
+          "pl",
+          "pra",
+          "pt",
+          "ro",
+          "ru",
+          "si",
+          "sk",
+          "sl",
+          "sld",
+          "sr",
+          "sv",
+          "ta",
+          "th",
+          "tr",
+          "vi",
+          "xct",
+          "zh"
+        ],
         "title": "Updates",
-        "version_tag": "v1.4.0-alpha.1"
+        "version_tag": "v1.4.0"
       },
       {
         "date": "2026-11-18T13:16:19",
