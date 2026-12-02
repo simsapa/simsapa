@@ -25,6 +25,11 @@ PRD: [2026-12-02-134701-prd---sutta-page-export.md](./2026-12-02-134701-prd---su
 - `bridges/assets/qml/SuttaHtmlView.qml` — `is_sutta_content()` passed through from the loaded view.
 - `bridges/build.rs` — `assets/qml/SuttaExportWindow.qml` in `qml_files`.
 - `docs/window-lifecycle-and-reuse.md` — §5b row for `SuttaSearchWindow` and the page export.
+- `docs/sutta-page-export.md` — the feature doc: the flow end to end, the on-screen request, which texts in which body, building from the data, notes and variants, layouts and verse lines per format, fonts and colours, `PackageExtras`, the background export and its result guard, the tests.
+- `docs/sutta-display-settings-and-multi-column-view.md` — related-docs link to the page export doc.
+- `docs/README.md` — the index entry for the page export doc.
+- `AGENTS.md` (`CLAUDE.md`) — the page export doc in the feature docs list.
+- `PROJECT_MAP.md` — the export modules, window and test file, `PackageExtras`, `SaveFolder`.
 - `backend/tests/test_sutta_page_export.rs` — the export document against the dist database: Solo, Lines, Columns, block fallback, Lines-mode drop, Repeat Pāli collapse, chosen-text rule, notes and variants, references, AI footer, colours, licence line; `run_sutta_export()` writing every format and reporting each failure; every note marker of the HTML, Markdown, Org and Word writers resolving in each layout; Lines Markdown alternating Pāli and English; the Word Columns table with a row per segment.
 
 ## Instructions for Completing Tasks
@@ -44,4 +49,4 @@ Update the file after completing each sub-task, not just after completing an ent
 - [x] 4.0 Bridge: one background `SuttaBridge` export call — build the document once, write every checked format with `save_bytes_to_folder()` (desktop and Android SAF) on a worker thread, report through `queue_or_log()` with a result signal — plus the qmllint stub
 - [x] 5.0 Reader page: the "Export page as..." menu item, its enabled state keyed on `window.SUTTA_DISPLAY`, and the display-state payload (opened uid, shown texts, layout, references, romanize, fonts, colours) sent in the `text` field of the `export-page` action
 - [x] 6.0 QML: `SuttaExportWindow.qml` (declared inline in `SuttaSearchWindow.qml`) and the `export-page` handling — `is_sutta_content()` guard, formats, content scope with the "this text" rule, read-only layout line, dark-theme colour note, folder pick, overwrite confirm, busy state, keep-screen-awake holder, "initiated here" guard, result message, window-lifecycle §5b row
-- [ ] 7.0 Docs, PROJECT_MAP and the full test run (Rust, TypeScript, QML lint/tests, `make build -B`), plus a timed export of `pli-tv-bu-vb-pj1.tik/en/opentipitaka` beside `/pli/cst` for the commit message
+- [x] 7.0 Docs, PROJECT_MAP and the full test run (Rust, TypeScript, QML lint/tests, `make build -B`), plus a timed export of `pli-tv-bu-vb-pj1.tik/en/opentipitaka` beside `/pli/cst` for the commit message

@@ -833,6 +833,19 @@ substantially.
   backend's `LookupCancel` generation token stops a superseded grouped lookup
   at its next check point. The Dictionary tab cancels the same way but bumps
   its counter **only when the query changes**, never on a page turn.
+- [Sutta page export](./sutta-page-export.md) — the reader's "Export page
+  as..." to HTML, Markdown, Org-Mode and Word: the page sends its **on-screen**
+  display state (layout, column list, references, romanize, fonts, colours;
+  never the saved defaults), and Rust builds one format-neutral document from
+  the segment data, never from the page's HTML (the template is parsed whole,
+  with a placeholder per segment). The columns are resolved as for a render
+  with Repeat Pāli off; Single / aligned Lines and Columns / unaligned bodies;
+  notes, comments and variants (whatever the variants setting says) as
+  footnotes with per-text labels; verse lines per format (Markdown NBSP
+  indents, Org `#+begin_verse`); colours only with the light theme; Word
+  footnotes and fonts through `PackageExtras`, which the Gloss and Prompts
+  packages leave empty so they stay unchanged; the background export, its
+  keep-screen-on holder and its `export_id` result guard.
 - [Sutta display settings & multi-column view](./sutta-display-settings-and-multi-column-view.md) —
   the N-column sutta reading view (Lines / Columns / Solo layouts, Repeat Pāli),
   the in-page cogwheel settings menu and the bottom column bar. Covers the

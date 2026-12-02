@@ -145,6 +145,10 @@ add a line here and an entry there.
 - [Sutta display settings & multi-column view](./docs/sutta-display-settings-and-multi-column-view.md) —
   the column layouts, the settings menu, the text size in one- and
   two-language reading, the anchor jump, CST text families.
+- [Sutta page export](./docs/sutta-page-export.md) — "Export page as...":
+  built from the segment data with the page's on-screen state, never from the
+  page's HTML or the saved settings; Repeat Pāli off; the Gloss and Prompts
+  .docx packages must not change.
 - [WordSummary lookups](./docs/word-summary-lookups.md) — the latest lookup
   always runs and wins.
 
