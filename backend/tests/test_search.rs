@@ -98,7 +98,7 @@ fn test_sutta_index_add_and_search() {
     let query = query_parser.parse_query("bhikkhu").expect("Failed to parse query");
 
     let top_docs = searcher
-        .search(&query, &tantivy::collector::TopDocs::with_limit(10))
+        .search(&query, &tantivy::collector::TopDocs::with_limit(10).order_by_score())
         .expect("Failed to search");
 
     // "bhikkhūnaṁ" should match "bhikkhu" through Pali stemming
@@ -153,7 +153,7 @@ fn test_dict_index_add_and_search() {
     let query = query_parser.parse_query("teaching").expect("Failed to parse query");
 
     let top_docs = searcher
-        .search(&query, &tantivy::collector::TopDocs::with_limit(10))
+        .search(&query, &tantivy::collector::TopDocs::with_limit(10).order_by_score())
         .expect("Failed to search");
 
     assert!(!top_docs.is_empty(), "Should find documents matching 'teaching'");

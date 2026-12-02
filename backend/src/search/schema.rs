@@ -1,6 +1,6 @@
 use tantivy::schema::{IndexRecordOption, Schema, TextFieldIndexing, TextOptions, INDEXED, STORED};
 
-use super::tokenizer::{analyzer_set_for_target, AnalyzerSet};
+use super::tokenizer::{analyzer_set_for_dict_or_library, analyzer_set_for_target, AnalyzerSet};
 
 /// Build the Tantivy schema of a language's own sutta index folder
 /// (`index/suttas/<lang>/`).
@@ -79,8 +79,17 @@ pub fn build_sutta_schema_with(analyzers: &AnalyzerSet) -> Schema {
     builder.build()
 }
 
-/// Build the Tantivy schema for library book chapter indexing with the given language.
+/// Build the Tantivy schema for library book chapter indexing with the given
+/// language. `content` / `content_exact` take `analyzer_set_for_dict_or_library()`.
 pub fn build_library_schema(lang: &str) -> Schema {
+    build_library_schema_with(&analyzer_set_for_dict_or_library(lang))
+}
+
+/// Build the library schema with the given `content` / `content_exact`
+/// analyzers (`analyzers.fold` is not used: the other text fields are
+/// `simple_fold`). Also for tests that need an index as an older version
+/// built it (`th_stem`).
+pub fn build_library_schema_with(analyzers: &AnalyzerSet) -> Schema {
     let mut builder = Schema::builder();
 
     let raw_opts = TextOptions::default()
@@ -102,7 +111,7 @@ pub fn build_library_schema(lang: &str) -> Schema {
     let lang_stem_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_stem"))
+                .set_tokenizer(&analyzers.stem)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();
@@ -110,7 +119,7 @@ pub fn build_library_schema(lang: &str) -> Schema {
     let lang_normalize_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_normalize"))
+                .set_tokenizer(&analyzers.normalize)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();
@@ -129,8 +138,17 @@ pub fn build_library_schema(lang: &str) -> Schema {
     builder.build()
 }
 
-/// Build the Tantivy schema for dictionary word indexing with the given language.
+/// Build the Tantivy schema for dictionary word indexing with the given
+/// language. `content` / `content_exact` take `analyzer_set_for_dict_or_library()`.
 pub fn build_dict_schema(lang: &str) -> Schema {
+    build_dict_schema_with(&analyzer_set_for_dict_or_library(lang))
+}
+
+/// Build the dict schema with the given `content` / `content_exact`
+/// analyzers (`analyzers.fold` is not used: the other text fields are
+/// `simple_fold`). Also for tests that need an index as an older version
+/// built it (`th_stem`).
+pub fn build_dict_schema_with(analyzers: &AnalyzerSet) -> Schema {
     let mut builder = Schema::builder();
 
     let raw_opts = TextOptions::default()
@@ -152,7 +170,7 @@ pub fn build_dict_schema(lang: &str) -> Schema {
     let lang_stem_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_stem"))
+                .set_tokenizer(&analyzers.stem)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();
@@ -160,7 +178,7 @@ pub fn build_dict_schema(lang: &str) -> Schema {
     let lang_normalize_opts = TextOptions::default()
         .set_indexing_options(
             TextFieldIndexing::default()
-                .set_tokenizer(&format!("{lang}_normalize"))
+                .set_tokenizer(&analyzers.normalize)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         )
         .set_stored();

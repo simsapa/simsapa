@@ -51,9 +51,19 @@ D-tipitaka dumps ──► thai-tipitaka-parser ──► thai-tipitaka-aligned.
   missing paragraphs in D-tipitaka, and wrong `sya` references in
   SuttaCentral. Layout normalization (joining pages and line-broken words,
   collapsing justification spaces) is not a repair.
-- **The romanizer has one copy**, `backend/src/thai_pali.rs`
-  (`thai_pali_to_roman()`), which the tool includes by `#[path]`. Keep it
-  std-only. It writes the niggahīta as `ṁ`, the app-wide form (§6.1).
+- **Private-use glyphs are mapped, as an encoding normalization.**
+  Mahamakut writes `ฐ` as U+F700 (the tail-less `ฐ` of the old Windows Thai
+  fonts) 6 811 times; no other dump has a private-use character. The tool
+  maps every Thai glyph variant of U+F700–U+F71A to the character it draws,
+  so the reader shows the letter, and the report lists each mapped character
+  with its count per edition and volume. The defect is reported upstream to
+  kit119/D-tipitaka. The search analyzers fold the same table (§8), for the
+  books and dictionaries users import.
+- **The romanizer and the glyph table have one copy each**,
+  `backend/src/thai_pali.rs` (`thai_pali_to_roman()`) and
+  `backend/src/thai_pua.rs` (`THAI_PUA_FOLDS`), which the tool includes by
+  `#[path]`. Keep both std-only. The romanizer writes the niggahīta as `ṁ`,
+  the app-wide form (§6.1).
 
 ### 1.1 The alignment report and acceptance
 
@@ -591,6 +601,14 @@ setting alone).
   carry over.
 - The language filter's `pli` covers the `pli/siam` records, `th` the Thai
   translations.
+- **A Roman-script query never matches Siam Rath in Fulltext.** Thai users
+  search in Thai script, and a Roman query that found the Thai-script copies
+  would show the same sutta twice. `pli_thai2_stem` drops every token that
+  holds a Latin letter (§8.6). A query of Roman words only then has no term for
+  `content` and matches nothing in `pli.thai_tipitaka`; in a mixed query
+  (`ภิกฺขเว dhamma`) the Roman words drop out. Digits stay, so `4` finds `๔`.
+  Contains search compares letters, so a Roman query never matches Thai script
+  there either.
 
 ## 8. Thai word segmentation
 
@@ -668,12 +686,9 @@ crossings: 467, 409 and 516; ICU dictionary: 2 056, 2 126 and 2 854).
 - **What no word index finds:** a word inside a longer dictionary word, such
   as `ธรรม` in 422 of the 1 981 SuttaCentral `siam_rath` documents that
   contain it. Contains search covers that case.
-- **On the installed data** (dist, `th` with the bundle, 2026-11-30), the
-  query list in Fulltext finds as many documents as Contains for the names
-  and doctrinal terms, and fewer for the short words (`ตา` 525 against
-  1 871), which sit inside longer words. Siam Rath has no stemmer: a Pāli
-  stem matches only as a whole token (`ปฏิจฺจสมุปฺปาท`: Fulltext 0, Contains 4,
-  all inside inflected forms).
+- newmm keeps dictionary compounds whole (`มีสติ`, `ปรินิพพาน`), so a word
+  index of newmm words alone does not find a word inside them. The `content`
+  analyzer of `th_seg2` splits them (§8.5); the results are in §8.8.
 
 Size of the segmenter in a stripped, LTO `aarch64-linux-android` `.so` (raw /
 gzip -9), against an empty library of 0.27 / 0.14 MB and a library linking
@@ -691,36 +706,261 @@ gzip -9), against an empty library of 0.27 / 0.14 MB and a library linking
 ### 8.3 The analyzers
 
 `analyzer_set_for_target(language, folder)` (`backend/src/search/tokenizer.rs`)
-gives the sutta schema its analyzers:
+gives the sutta schema its analyzers, and `analyzer_set_for_dict_or_library()`
+gives the dictionary and library schemas theirs:
 
-| Folder | `content` / `content_exact` | `title` |
+| Index | `content` / `content_exact` | `title` |
 |---|---|---|
-| `th`, `th.thai_tipitaka` | `th_seg1_stem` / `th_seg1_normalize` | `th_seg1_fold` |
-| `pli.thai_tipitaka` | `pli_thai1_stem` / `pli_thai1_normalize` | `simple_fold` |
+| suttas `th`, `th.thai_tipitaka` | `th_seg2_stem` / `th_seg2_normalize` | `th_seg2_fold` |
+| suttas `pli.thai_tipitaka` | `pli_thai2_stem` / `pli_thai2_normalize` | `simple_fold` |
+| dictionaries and library books, `th` | `th_seg2_stem` / `th_seg2_normalize` | `simple_fold` (all other text fields) |
 | any other `<lang>` | `<lang>_stem` / `<lang>_normalize` | `simple_fold` |
 
-- `th_seg1_*`: `nlpo3` newmm (`thai_segmenter.rs`) with PyThaiNLP's
-  `words_th.txt` and the app's `simsapa_words_th.txt`
-  (`backend/src/search/thai_words/`), the segments that hold a letter or digit
-  (not `ฯ`, `ๆ`), `RemoveLongFilter(150)`, `LowerCaser`; `th_seg1_fold` adds
-  `AsciiFoldingFilter` and has no length limit. No stemmer. The dictionary is
-  built on first use, not when an index opens.
-- `pli_thai1_*` (Siam Rath, space separated): `SimpleTokenizer`,
-  `RemoveLongFilter(150)`, `LowerCaser`, and `ฯ`, `ๆ` removed. `pli_stem` is
-  unchanged; its limit of 50 bytes would drop Thai-script tokens over 16
-  characters.
+Fulltext search requires `content` and boosts `content_exact` ×2, so a match
+of the whole word as written ranks above a match of a compound part or of
+another spelling.
+
+- `th_seg2_stem` (`ThaiSeg2ContentTokenizer`): the fold with phinthu removed
+  (§8.4), `nlpo3` newmm (`thai_segmenter.rs`) with PyThaiNLP's `words_th.txt`
+  and the app's `simsapa_words_th.txt` (`backend/src/search/thai_words/`),
+  the segments that hold a letter or digit (not `ฯ`, `ๆ`), each word split
+  into its compound parts (§8.5), `RemoveLongFilter(150)` (after the split),
+  `LowerCaser`. No stemmer.
+- `th_seg2_normalize` (`ThaiSeg2ExactTokenizer`): the fold with phinthu kept,
+  newmm words, no splitting; a whitespace chunk of Thai-script Pāli is one
+  token (§8.7). `RemoveLongFilter(150)`, `LowerCaser`.
+- `th_seg2_fold`: the `th_seg2_stem` tokens with `AsciiFoldingFilter` and no
+  length limit.
+- `pli_thai2_stem` / `pli_thai2_normalize` (Siam Rath): §8.6.
+- The newmm dictionary is built on first use, not when an index opens; the
+  word set for splitting is built from the same lists (no second trie).
+- Every token's offsets point into the original text, through the fold's
+  offset map, so snippets and highlights are right after a fold that changes
+  the length (`ํา` → `ำ`, `๑๒` → `12`).
+- **The debug report** (Query syntax debug, `debug_query()`) shows, for a
+  folder with these analyzers, the query after each field's fold ("Folded
+  text") and the tokens of `content` and `content_exact`, so a match on a
+  compound part can be seen (`มีสติ`: content `มี, สติ`, content_exact
+  `มีสติ`).
+
+Rules:
+
 - **Never change the analyzer behind a name.** A query is tokenized with what
   the app registers under the names in the index's schema, so a changed word
-  list or `nlpo3` version with the same name makes the app split some words
-  differently from the index, and hits are silently missed. A change gets new
-  names (`th_seg2_*`) with its own copy of the lists, and `th_seg1_*` stays
-  registered. `test_thai_word_lists_are_pinned` fails when a list changes.
-- **Every name stays registered on every index**, the legacy `th_stem` /
-  `th_normalize` too: a `th` index built before the versioned names (the 1.3
-  release) and the dictionary and library indexes, which keep `{lang}_*`, name
-  them.
+  list, split list, fold table or `nlpo3` version under the same name makes the
+  app tokenize some words differently from the index, and hits are silently
+  missed. A change gets new names (`th_seg3_*`, `pli_thai3_*`) with its own
+  copy of the lists. `test_thai_word_lists_are_pinned` and
+  `test_thai_pua_fold_table_is_pinned` fail when a list or the table changes.
+- **Every name stays registered on every index**: `th_seg1_*` and
+  `pli_thai1_*` (local indexes built before v2), and the legacy `th_stem` /
+  `th_normalize` (the 1.3 release's `th` indexes, and older dictionary and
+  library indexes).
+- **A full build over a folder built with another schema empties it first**
+  (`open_or_replace_index()`), and the startup reconciliation rebuilds a
+  dictionary folder whose schema differs; see
+  [fulltext-index-storage-and-file-locking.md](./fulltext-index-storage-and-file-locking.md).
 - **Every place that needs an analyzer name reads it from the index's schema**
-  (`field_tokenizer_name()`): the Show All Snippets ranges and the debug
-  report. A name built from the language would not exist for a versioned set.
+  (`field_tokenizer_name()`): the snippet ranges, Show All Snippets and the
+  debug report. A name built from the language would not exist for a
+  versioned set.
 - The word lists add 1.6 MB to the binary; they are compiled into `backend`,
   not put in `assets/`, which the GUI embeds whole.
+
+### 8.4 The character fold
+
+`thai_fold()` (`backend/src/search/thai_fold.rs`) runs before segmentation,
+on the text and on the query alike (the same analyzer does both). It never
+changes the stored text, the displayed text or `content_plain`. In order:
+
+| Fold | Example | Analyzers |
+|---|---|---|
+| a Thai private-use glyph (U+F700–U+F71A, `THAI_PUA_FOLDS` in `backend/src/thai_pua.rs`) → the character it draws | `ป\u{F700}ม` → `ปฐม` | all v2 |
+| `ํา` (U+0E4D U+0E32) → `ำ` | `กําหนด` → `กำหนด` | `th_seg2_*` (Thai-script Pāli never has the pair) |
+| Thai digits → ASCII digits | `อริยสัจ ๔` → `อริยสัจ 4` | all v2 |
+| a tone mark (U+0E48–U+0E4B) before an upper vowel (U+0E31, U+0E34–U+0E37, U+0E47) or a lower vowel (U+0E38, U+0E39) → vowel first | | all v2 |
+| a combining mark written twice in a row → once | `ิิ` → `ิ` | all v2 |
+| phinthu (U+0E3A) removed | `ปฏิจฺจ` → `ปฏิจจ` | `th_seg2_stem`, `th_seg2_fold`, `pli_thai2_stem` |
+
+**`content_plain` and every query are folded for `ำ` before the analyzers
+see them.** `fold_thai_sara_am()` (in `normalize_plain_text()`,
+`backend/src/helpers.rs`) writes `ํา` as `ำ`, and `ํ` + tone mark + `า` as
+tone mark + `ำ` (`นํ้า` → `น้ำ`, `ตํ่า` → `ต่ำ`: the order of a typist who
+enters `ำ` as two keys). Both spellings draw the same letters, so this is an
+encoding normalization of the search text; `content_html` and `content_json`
+keep the source's spelling. Because it runs on the text and on the Contains
+and Fulltext queries alike, Contains search finds `กําหนด` from `กำหนด` too,
+and the analyzers need no new names for it. A change to it changes
+`content_plain` and ships with a re-bootstrap. The analyzer's own `ํา` fold
+stays for text that does not go through `normalize_plain_text()`, such as titles. Sources:
+SuttaCentral's Jayasāro (207, 12 of them with a tone mark between), Dhīranandī
+(14) and Mahamakut (30).
+
+`FoldedText` keeps, for each byte of the folded text, its offset in the
+original. A fold step whose characters do not occur in the text passes it
+through without rebuilding it. `thai_pua.rs` is
+std-only and shared with `thai-tipitaka-parser` by `#[path]`, which maps the
+same glyphs in the source (§1). The analyzer fold stays: it covers imported
+books and dictionaries.
+
+### 8.5 Compound parts
+
+newmm keeps dictionary compounds whole, so `สติ` would not find `มีสติ` or
+`สัมมาสติ`. `th_seg2_stem` splits each newmm word with the rule `min3-rec`
+(`th_seg2_split_rule()`, `split_compound_recursive()`):
+
+- A word is split into the **fewest dictionary words of at least 3 chars**
+  (code points, marks included), ties broken by the longest first part; a
+  word not fully covered by them stays whole (`ตาม`, `เมตตา`, `อนัตตา`).
+- **Each part is split again** the same way, until no part splits. Without
+  this the split is context-dependent: a word typed alone is split, but the
+  same word as a part of a compound is not split again (`ธรรม` alone →
+  `ธร·รม`, inside `ธรรมวินัย` → `ธรรม·วินัย`), and the query misses the
+  compound. The split depends only on the word, never on its neighbours.
+- **Never a part** (`th_seg2_never_part.txt`): `ประ`, `เกีย`, `อันต`, `เณร`,
+  bound prefixes and syllables (`ประการ` stays whole, so `การ` does not find
+  it; `รติ` does not find `เกียรติ`).
+- **Allowed short parts** (`th_seg2_short_parts.txt`): `มี`, `ผล`, `บท`, `ภพ`
+  (`มีสติ` → `มี·สติ`, `อรหัตผล`, `สิกขาบท`, `กามภพ`). A short word is listed
+  only when allowing it splits no unrelated word: the fewest-parts tiling
+  re-tiles other words too (`มา` would give `อุป·มา`, `ทำ` `ทำ·ลาย`, `ตา`
+  `อัต·ตา`).
+- The parts replace the word as consecutive positions (nothing is stacked),
+  so phrase queries work unchanged, and a query word that is a compound splits
+  the same way: `มีสติ` finds `มีสติ` and `มี สติ`.
+- `content_exact` keeps newmm's whole words, so with its ×2 boost a document
+  where the word stands alone ranks above one where it is only a part.
+
+Not taken: the fewest dictionary words of any length splits about 10 500
+distinct words, mostly simple words cut into the syllable entries of
+`words_th.txt` (`เหตุ` → `เห·ตุ`, `อานนท์` → `อา·นนท์`), so short queries
+find unrelated words; a 4-char minimum leaves `สติ`, `นิพพาน`, `ฌาน`, `กาม`
+unfound inside their compounds.
+
+### 8.6 Siam Rath Pāli: `pli_thai2_*`
+
+Siam Rath is space separated, so it needs no segmenter, but it needs a stemmer
+and phinthu-insensitivity: users often leave the phinthu out when they type
+Pāli in Thai script. `pli_thai2_stem` (`PaliThai2ContentTokenizer`,
+`pali_thai_term()` in `backend/src/search/siam_rath_terms.rs`) turns each run
+of letters, digits, Thai marks and private-use glyphs (whitespace and
+punctuation such as `(` split) into one term:
+
+1. A run that holds a Latin letter, checked before romanization, is dropped
+   (§7: a Roman query never matches Siam Rath); a run of Thai punctuation
+   only (`ฯ`) too. A dropped run leaves a hole in the positions, in the text
+   and the query alike.
+2. The fold (§8.4), phinthu removed, no `ํา` fold.
+3. `thai_pali_to_roman()`, lowercase, `NiggahitaNormalizer`.
+4. `skeleton_fold_diacritics()`: undoes the inherent `a` that a missing
+   phinthu leaves inside a cluster, as far as the letters show it. A short
+   `a` between a consonant and the same consonant (or its aspirate) is
+   dropped, and between a nasal and a stop of its own class; `ṁ` before a
+   stop becomes that class's nasal (`saṁkhāra` = `saṅkhāra`). Without it the
+   stemmer reads `-ssa` as `-sasa`. It runs before ASCII folding, so a
+   written `ā` is never dropped and `n ñ ṇ ṅ` stay apart.
+5. ASCII folding and the Pāli Snowball stemmer, as in `pli_stem`.
+
+`ปฏิจฺจสมุปฺปาท` and `ปฏิจจสมุปปาท` then find `ปฏิจฺจสมุปฺปาโท` and
+`ปฏิจฺจสมุปฺปาทํ`. The price: a word whose spelling without phinthu is another
+word is joined with it (`อุปปชฺชติ` "is reborn" / `อุปฺปชฺชติ` "arises",
+`เทวา` / `เทฺว`); phinthu-insensitivity is the requirement, so this is
+accepted. Pāli compounds are not split (`ปฐมชฺฌาน` does not find
+`ปฐมชฺฌานสมาปตฺติยา`), as in Roman Pāli. Thai spelling of a Pāli word
+(`ปฏิจจสมุปบาท`, `ธรรม`) does not find the Pāli spelling.
+
+`pli_thai2_normalize` (`PaliThai2ExactTokenizer`) gives each run folded with
+its phinthu, so the exact spelling ranks first. The steps and their order are
+part of the analyzer.
+
+### 8.7 Pāli inside Thai text, with or without phinthu
+
+The Mahamakut commentary quotes Pāli in Thai script, and other Thai texts
+have a few Pāli words.
+
+- **`content` (`th_seg2_stem`) treats them as Thai**: the fold removes every
+  phinthu, then they are segmented and split like the rest. `ปฏิจฺจสมุปฺปาท`
+  and `ปฏิจจสมุปปาท` become the same string and find the same passages. An
+  inflected form is found by its own spelling, not by its stem.
+- **`content_exact` (`th_seg2_normalize`) keeps the phinthu.** A whitespace
+  chunk, trimmed of punctuation, that holds a phinthu or a niggahita not
+  followed by `า` (`is_thai_script_pali_word()`, tested before phinthu
+  removal) is one whole token, not segmented. A query typed with phinthu then
+  ranks the exact spelling first. The query parser gives the analyzer the
+  same whitespace-separated words, so the text and the query are cut alike.
+- A chunk that joins Pāli to Thai without a space (`บทว่าธมฺโม`; Mahamakut
+  has about 1 700) is one `content_exact` token, so its words are found
+  through `content` only. A chunk over 150 bytes is dropped from
+  `content_exact` (`RemoveLongFilter`); its words stay in `content`.
+- Stemming the quotes is not done. Siam Rath terms stacked on the Thai tokens
+  cannot work: Tantivy's query parser requires every token of a query word at
+  its position, stacked ones included (`generate_literals_for_str()`), so a
+  query would find no other inflection and no text without phinthu. A
+  separate Pāli field OR-ed with `content` would find more (Mahamakut, 52
+  Pāli queries: 2 731 → 2 994 documents) at the cost of a schema, searcher,
+  highlighting and debug report change.
+
+### 8.8 Results
+
+Measured with `backend/examples/thai_analyzer_bench.rs` on the dist database
+(3 790 `th` records; the method of §8.1, with Contains taken on the folded
+text and the 59 queries of §8.1 plus the compound parts and the variant
+words), and with the ignored real-data test
+`backend/tests/test_thai_fulltext_real_data.rs` on the release archives, which
+holds these numbers as floors.
+
+Thai (`th_seg2`), Royal + MCU + Mahamakut + SuttaCentral `siam_rath`:
+
+| | `th_seg1` | `th_seg2` |
+|---|---|---|
+| Aligned, different tokens | 0 | 0 |
+| Documents found / Contains, all queries | 31 773 / 39 709 | 34 201 / 39 709 |
+| Distinct words split | – | 7 450 |
+| Wrong hits of the hand list (`ธรรม` in `ธรรมดา`, `ตา` in `อัตตา` / `ตาม`, …) | 0 | 0 |
+| Compound-part queries led by whole-word matches in the top 10 | 11 / 11 | 11 / 11 |
+| Royal index, size / build | 3.74 MB / 0.61 s | 3.77 MB / 0.92 s |
+| All `th` folders, size | 19.7 MB | 20.3 MB |
+| Slowest query (`พระผู้มีพระภาค`, TopDocs 20 + Count) | 2.6 ms | 3.4 ms |
+
+Compound parts, documents found / Contains:
+
+| Query | `th_seg1` | `th_seg2` | Contains |
+|---|---|---|---|
+| สติ | 517 | 835 | 899 |
+| ทุกข์ | 968 | 1 274 | 1 274 |
+| ธรรม | 2 251 | 2 527 | 2 700 |
+| นิพพาน | 436 | 588 | 588 |
+| ฌาน | 487 | 507 | 510 |
+| สมาธิ | 637 | 788 | 788 |
+| ศีล | 671 | 693 | 701 |
+| กาม | 664 | 798 | 845 |
+| รูป | 1 418 | 1 459 | 1 476 |
+| จิต | 1 158 | 1 171 | 1 244 |
+| ตา | 522 | 521 | 1 866 |
+
+What Fulltext still does not find is a word inside a longer word that the
+rule does not cut into it: a part under 3 chars next to it, a word not in the
+lists, or a word that only looks like it (`ตา` in `ตาม`, `ตาย`, `อัตตา`,
+which it should not find). Contains search covers that case.
+
+Mahamakut, after the source glyph mapping (§1): no record holds a
+private-use glyph; `ปฐมฌาน` finds 98 of the 98 documents Contains finds,
+`ทิฏฐิ` 151 (Contains 149, all of them found). `ฐาน` finds 138 of Contains'
+229; the others hold it only inside another word (`ฐานะ`, `สติปัฏฐาน`,
+`อธิษฐาน`, `หลักฐาน`, `สัณฐาน`).
+
+Pāli with and without phinthu, 52 Pāli queries:
+
+| | Same documents without phinthu | Documents found / Contains |
+|---|---|---|
+| Siam Rath, `pli_thai1` | 34 / 52 | 783 / 2 986 |
+| Siam Rath, `pli_thai2` | 52 / 52 | 2 591 / 2 986 |
+| Mahamakut quotes, `th_seg1` | 25 / 52 | missed 673 |
+| Mahamakut quotes, `th_seg2` | 52 / 52 | missed 452 |
+
+`ปฏิจฺจสมุปฺปาท` finds 4 of the 4 Siam Rath documents Contains finds (all in
+inflected forms), with or without phinthu. Roman queries (`paticcasamuppada`,
+`dhamma`, `Sāriputta`) give no Siam Rath term and no document; `4` and `๔`
+give the same term. A Siam Rath query can find more documents than Contains
+(`ภิกฺขเว` 159 / 90): the stem matches every inflection, Contains only the
+spelling.

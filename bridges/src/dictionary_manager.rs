@@ -431,6 +431,15 @@ fn reconcile_progress_to_signal(p: &ReconcileProgress) -> (String, i32, i32) {
             };
             (stage, *done as i32, *total as i32)
         }
+        ReconcileProgress::RebuildingLanguage { lang, done, total } => {
+            // total = 0 before the words are counted → indeterminate bar.
+            let stage = if *total == 0 {
+                format!("Rebuilding the {} dictionary index, please wait…", lang)
+            } else {
+                format!("Rebuilding the {} dictionary index: {}/{} words", lang, done, total)
+            };
+            (stage, *done as i32, *total as i32)
+        }
         ReconcileProgress::DroppingOrphans { done, total, label } => {
             let stage = match label {
                 Some(l) => format!("Dropping orphan: {}", l),

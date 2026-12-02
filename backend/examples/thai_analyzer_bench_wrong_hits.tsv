@@ -1,0 +1,12 @@
+# Wrong hits for thai_analyzer_bench (spike S-1): a query word, then a word
+# that holds it as a compound part with another meaning. An occurrence of the
+# query found only as a part of such a word is a wrong hit. The containing
+# word is a whole newmm word of the folded text (phinthu removed).
+#
+# query	containing word
+ธรรม	ธรรมดา
+ตา	อัตตา
+ตา	อนัตตา
+ตา	เมตตา
+ตา	ตาม
+ตา	ตาย

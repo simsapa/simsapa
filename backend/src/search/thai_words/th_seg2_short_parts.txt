@@ -1,0 +1,8 @@
+# Words under 3 chars that may still be a part of a compound split by the
+# th_seg2 analyzers (`มีสติ` → `มี·สติ`). Each one was checked to split no
+# other word: the fewest-parts tiling re-tiles other words too.
+# Part of the th_seg2 analyzers: never edit, see README.md.
+มี
+ผล
+บท
+ภพ

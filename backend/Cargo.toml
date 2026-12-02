@@ -66,7 +66,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # The `ai` feature's provider engine (see the reqwest pin above).
 rig-core = { version = "0.30.0", default-features = false, features = ["reqwest-rustls"], optional = true }
 tokio = { version = "1.0", features = ["full"], optional = true }
-tantivy = "0.25"
+tantivy = "0.27"
 # The Thai word segmenter of the Thai sutta analyzers (`th_seg1_*`). Pinned
 # exactly: a different segmenter version can split words differently, which
 # needs new analyzer names. See docs/thai-tipitaka-bundle.md §8.

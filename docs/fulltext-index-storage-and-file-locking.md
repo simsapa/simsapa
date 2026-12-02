@@ -43,17 +43,21 @@ actually used.** If a future feature depends on a filesystem capability, probe
 *that* capability. `storage_probe.rs` now also records the `flock` verdict for
 exactly this reason (see §6).
 
-## 2. The two Tantivy lock sites, and why their failures look different
+## 2. The two Tantivy locks, and why their failures look different
 
-Verified against tantivy 0.25.0. These are the **only two** lock sites in the
-crate:
+Verified against tantivy 0.27.0. Tantivy has two locks, taken at three
+places in the crate, all through `Directory::acquire_lock` (so all three reach
+the wrapper of §3):
 
 | Site | Lock | Blocking? | What a failure looks like |
 |---|---|---|---|
-| `reader/mod.rs:194` — `IndexReader` build and every reload | `META_LOCK` | **yes** | `LockError::IoError(…)` — **the real errno survives** |
-| `index/index.rs:545` — `Index::writer()` | `INDEX_WRITER_LOCK` | no | `LockError::LockBusy` — `try_lock_exclusive().map_err(\|_\| LockBusy)` **discards the errno** |
+| `reader/mod.rs:204` — `IndexReader` build and every reload | `META_LOCK` | **yes** | `LockError::IoError(…)` — **the real errno survives** |
+| `index/index.rs:685` — `Index::writer()` | `INDEX_WRITER_LOCK` | no | `LockError::LockBusy` — `try_lock_exclusive().map_err(\|_\| LockBusy)` (in `directory/mmap_directory/mod.rs`) **discards the errno** |
+| `directory/managed_directory.rs:138` — garbage collection after every commit and merge | `META_LOCK` | **yes** | logged as `Failed to acquire lock for GC`; the commit ignores the error (`let _ = garbage_collect_files(…)`), so it still succeeds and the unused segment files stay until a later collection |
 
-Two consequences, both load-bearing:
+The garbage collector's lock is why the wrapper's fallback must be a real
+mutual exclusion (§3). The two consequences that matter for failures come from
+the first two rows:
 
 - **The read path is what broke.** `META_LOCK` is taken *unconditionally* when a
   reader is built, so `index.reader()` failed for every index — for **reading**,
@@ -343,6 +347,30 @@ from the `pali_edition_twins` table) is such a schema change; it came with
 `INDEX_VERSION` `1.1`. A searcher that finds an index without the field skips
 the Pāli edition filter and logs it once, instead of failing the query. See
 [text-processing-for-contains-match-and-fulltext-match-search.md](./text-processing-for-contains-match-and-fulltext-match-search.md).
+
+`INDEX_VERSION` `1.2` came with the Thai dictionary and library analyzers: a
+`th` dictionary or library index uses `th_seg2_stem` / `th_seg2_normalize` for
+`content` / `content_exact` (`analyzer_set_for_dict_or_library()`), where `1.1`
+built it with `th_stem` / `th_normalize`. The sutta folders `th`,
+`th.thai_tipitaka` and `pli.thai_tipitaka` come with the database download.
+
+The write paths do open with `open_or_create`, so they still meet the
+`SchemaError` of a folder that an older version built, also when the user
+declined the rebuild:
+
+- **A full build** of a sutta, dictionary or library language folder empties
+  the folder and builds it again (`open_or_replace_index()`): it replaces every
+  document anyway.
+- **The dictionary appends** (the startup reconcile pass indexing a new user
+  dictionary) cannot do that: the folder holds the other dictionaries of the
+  language. So the reconcile pass first looks for dictionary folders whose
+  stored schema differs from `build_dict_schema()`
+  (`dict_folders_with_other_schema()`, which reads `meta.json` only), and
+  `reconcile_needed()` counts one as work, so the progress window opens. Each
+  such folder is rebuilt in full from `dictionaries.sqlite3`, which holds the
+  shipped and the user-imported dictionaries of the language ("Rebuilding the
+  th dictionary index: n/m words"); for `pli` the DPD bold definitions are
+  appended again.
 
 ## 9. Benchmark — the wrapper costs nothing on a normal filesystem
 

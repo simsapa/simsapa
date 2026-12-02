@@ -288,11 +288,17 @@ substantially.
   **fallback** for plain-snippet modes (TitleMatch/UidMatch/non-DPD dict) —
   guarded by `snippet.contains("class='match'")` so it never double-wraps (the
   old Fulltext double pass produced nested `<span class='match'>`). Covers
-  per-mode highlight semantics (Contains = literal only; Fulltext = stemmed ∪
-  literal), the "Show All Snippets" per-occurrence expansion (record-based
+  per-mode highlight semantics (Contains = literal only; Fulltext = whole
+  patterns ∪ literal: a query word cut into several tokens or a quoted phrase
+  is highlighted as one occurrence, never as a lone part), the "Show All Snippets" per-occurrence expansion (record-based
   pagination with post-slice expansion, `is_snippet`, focal-only highlight,
   `fragment_around_offset`), the `snippet_exclude` filter, and the `show_header`
-  / `find_query` QML render. Also covers the **snippet-aware find-bar jump**
+  / `find_query` QML render. Fulltext rules: **filters never score**
+  (`filter_clause()`, `ConstScoreQuery`), and a page is **sliced before its
+  records are loaded** (folders return scores, addresses and counts; only the
+  page's records get a document load and a snippet); the normalized query is
+  **parsed leniently** (an unreadable part is dropped and reported, never the
+  whole query); result-cache keys hold the searcher generation. Also covers the **snippet-aware find-bar jump**
   (clicking a snippet opens the sutta and jumps the find bar to *that* snippet's
   text — including the same-sutta "already open, no reload" immediate re-run, and
   the punctuation-tolerant inter-word matching in `src-ts/find.ts`
@@ -599,7 +605,13 @@ substantially.
   *Romanize* setting and the one-off menu action show a `siam` record in Roman
   letters at render time (§6.3); the stored text stays in Thai script. How the
   romanizer works, how it differs from tipitaka-md's Aksharamukha conversion
-  and which source errors it leaves as they are: §6.2.
+  and which source errors it leaves as they are: §6.2. Fulltext over Thai
+  (§8): `th_seg2_*` (a character fold, newmm, compound parts in `content`,
+  phinthu-insensitive) for the Thai sutta folders and Thai dictionaries and
+  books, `pli_thai2_*` (romanized and stemmed, phinthu-insensitive, Roman
+  queries never match) for Siam Rath. **A change to a word list, split list,
+  the fold table or `nlpo3` needs new analyzer names**; the old ones stay
+  registered.
 - [Releases info lookup and the embedded fallback JSON](./releases-info-and-fallback.md) —
   how the app obtains **releases info** (the `github_repo` / `version_tag` used
   to build GitHub asset download URLs for setup and language downloads). The live
@@ -1043,9 +1055,9 @@ substantially.
   explains why every existing check passed: **SQLite locks with `fcntl`, Tantivy
   with `flock`**, so the tier-2 storage probe (a real SQLite database) passes on
   a volume where every index fails — the general lesson being that *a probe
-  proves only the primitive it used*. Covers the **two** Tantivy lock sites and
-  their asymmetric failures (blocking `META_LOCK` at `reader/mod.rs:194` keeps
-  the errno; non-blocking `INDEX_WRITER_LOCK` at `index/index.rs:545` maps
+  proves only the primitive it used*. Covers the **two** Tantivy locks and
+  their asymmetric failures (blocking `META_LOCK` at `reader/mod.rs:204` keeps
+  the errno; non-blocking `INDEX_WRITER_LOCK` at `index/index.rs:685` maps
   everything to `LockBusy` and **discards** it, which is why a probe is needed
   and not just an error check), and that **`Index::open` takes no lock at all**
   — the failure is precisely and only at the reader. Then

@@ -17,6 +17,7 @@ pub mod sutta_bundles;
 pub mod appdata_vacuum;
 pub mod thai_pali;
 pub mod thai_pali_lookup;
+pub mod thai_pua;
 pub mod sutta_uid_renames;
 pub mod footnotes;
 pub mod fulltext_status;
@@ -512,6 +513,7 @@ pub fn close_fulltext_searcher() {
         Ok(mut guard) => *guard = None,
         Err(poisoned) => *poisoned.into_inner() = None,
     }
+    FULLTEXT_SEARCHER_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     info("Fulltext searcher closed");
 }
 
@@ -525,6 +527,16 @@ pub fn close_fulltext_searcher() {
 /// reopen the searcher in the middle of one. See
 /// `docs/fulltext-index-storage-and-file-locking.md`.
 pub static INDEX_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Changes whenever the searcher is opened or closed, so the indexes behind
+/// it may have changed. A cache of search results (pages, a counted total)
+/// holds it in its key and is not reused across a change.
+static FULLTEXT_SEARCHER_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The current [`FULLTEXT_SEARCHER_GENERATION`].
+pub fn fulltext_searcher_generation() -> u64 {
+    FULLTEXT_SEARCHER_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 /// The open itself. **Callers must hold [`SEARCHER_OPEN_LOCK`].**
 fn open_fulltext_searcher() {
@@ -542,6 +554,7 @@ fn open_fulltext_searcher() {
             if let Ok(mut guard) = FULLTEXT_SEARCHER.write() {
                 *guard = Some(searcher);
             }
+            FULLTEXT_SEARCHER_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
             // The counts go in the message, and zero is an ERROR. A bare
             // "Fulltext searcher initialized" at INFO is what let one user run

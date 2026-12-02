@@ -60,7 +60,7 @@ snippets.
                                                    ▼
                               bridges/src/sutta_bridge.rs
                               fetch_and_cache_page(cache_key, …)
-                                 │   (cache_key = query | area | params_json)
+                                 │   (cache_key = query | area | params_json | searcher generation)
                                  │   RESULTS_PAGE_CACHE: page_num → Vec<SearchResult>
                                  ▼
                        backend QueryTask::results_page(page_num)
@@ -107,7 +107,7 @@ writes `<span class='match'>`:
 
 ```
 literal_ranges(text, term)      ─┐
-Tantivy Snippet::highlighted()  ─┤
+pattern ranges (phrase-aware)   ─┤
 focal range (one occurrence)    ─┤
                                  ▼
                           merge_ranges()         ← coalesce overlapping/adjacent
@@ -127,7 +127,7 @@ impossible by construction. Producers choose **which ranges** to pass:
 |-------------------------|---------------------------------------------------------|
 | ContainsMatch, single   | `literal_ranges` of the query (all occurrences)         |
 | ContainsMatch, all-snip | one **focal** range (the occurrence this snippet is for)|
-| FulltextMatch, single   | Tantivy stemmed ranges ∪ `literal_ranges`, merged       |
+| FulltextMatch, single   | pattern ranges in the fragment ∪ `literal_ranges`, merged |
 | FulltextMatch, all-snip | one **focal** range (this occurrence)                   |
 
 ### The fallback
@@ -201,46 +201,107 @@ the producer only wraps literal ranges.
 `fulltext_suttas()` / `fulltext_library()` → `search/searcher.rs`:
 
 1. **Build the dual-field query** in `search_single_index()`: `content` (stemmed,
-   `Must`) + `content_exact` (`Should`, boosted) + filter term-queries.
+   `Must`) + `content_exact` (`Should`, boosted) + the filters.
    *Purpose:* the stemmer surfaces inflections (`pajahati` → `pajahitvā`) while
    the exact field boosts literal hits.
-2. **Per-language gather + cross-language merge** in `search_indexes()`: fetch
-   `limit = (page_num+1)*page_len` per language index, collect `(score, …)`,
-   sort by score, then `skip(page_num*page_len).take(page_len)`.
-   *Purpose:* a single ranked page across all language indexes.
-3. **Record-level slice is mandatory.** The slice must operate on **one entry per
-   record** so a page always holds `page_len` records. Snippet expansion happens
-   **after** the slice.
+   **The typed query is parsed leniently** (`parse_lenient()`): a part the
+   grammar cannot read (an unbalanced `"` or `(`, a trailing `+` / `-`, an
+   unknown `field:`) is dropped and the rest is searched; the strict parser
+   failed the whole query, and every folder returned nothing. A query the
+   strict parser reads is still parsed strictly, so a valid query is exactly
+   what it was; only a failed one goes to Tantivy's `parse_query_lenient()`,
+   which builds its query by another path (no AST simplification). It only ever sees the query after
+   `normalize_fulltext_query()`, whose Pāli rules it does not know (on the raw
+   query `dhammā'ti` finds 580 records instead of 16 651). `+`, `-` and `"…"`
+   keep their meaning, and a query of excluded words only (`-dhamma`) matches
+   every record without them. The dropped parts are logged at debug level,
+   and `debug_query()` returns the first one as its error ("Part of the query
+   was ignored: …"), which the Query tab and the search button's warning icon
+   show while the results are listed. A whole query that is a sutta
+   reference (`sn12:2`, `SN 56:11`) never gets here: the Sutta Search window
+   turns it into a Uid Match first (`query_text_to_uid_field_query()`).
+   **Filters never score.** Every required filter clause goes through
+   `filter_clause()`, which wraps it in `ConstScoreQuery(…, 0.0)`; `MustNot`
+   clauses are never scored. A scored filter term would add a BM25 amount that
+   depends on its frequency in that folder (and per record, on which
+   dictionary it belongs to), so it would reorder hits within a folder and
+   across folders. The score is the content match only: a filtered search
+   lists its records in the same order as the unfiltered one.
+2. **Per-folder gather + cross-folder merge** in `search_indexes()`: each index
+   folder returns its hit count (Tantivy `Count`) and only the `(score,
+   DocAddress)` of its top `limit = (page_num+1)*page_len` hits, with the
+   `Searcher` they belong to (a `DocAddress` is valid only with it). The hits
+   are merged, sorted by score, then `skip(page_num*page_len).take(page_len)`.
+   *Purpose:* a single ranked page across all folders.
+3. **Slice first, then load.** Only the page's records are loaded
+   (`load_result()`: stored document + snippet, one `SnippetGenerator` and
+   one set of highlight patterns per folder on the page, from one parse of
+   the query: `folder_highlight()`). The search and the count take well under a
+   millisecond; loading a record and building its snippet is what a page
+   costs, so loading every gathered hit made page *n* cost *n*+1 pages in
+   every folder. The slice is **one entry per record**, so a page always holds
+   `page_len` records; snippet expansion happens **after** the slice.
 
    ```
-   gather (per lang)      merge+sort         slice (records)     expand (page only)
-   ┌─────────────┐        ┌──────────┐       ┌────────────┐      ┌──────────────────┐
-   │ docs×limit  │  ───►  │ by score │  ───► │ page_len   │ ───► │ N snippets/record│
-   │ (+DocAddr)  │        └──────────┘       │ records    │      │ (is_snippet=true)│
-   └─────────────┘                           └────────────┘      └──────────────────┘
+   gather (per folder)    merge+sort         slice (records)     load + expand (page only)
+   ┌──────────────┐       ┌──────────┐       ┌────────────┐      ┌──────────────────┐
+   │ (score,      │  ───► │ by score │  ───► │ page_len   │ ───► │ doc + snippet;   │
+   │  DocAddress) │       └──────────┘       │ records    │      │ N snippets/record│
+   │ + count      │                          └────────────┘      │ (is_snippet=true)│
+   └──────────────┘                                              └──────────────────┘
    ```
 
-   To expand post-slice, each scored result carries a `(lang_key, DocAddress)`
-   handle so it can be re-associated with its own `(index, reader)` to re-fetch
-   the stored `content`. *Purpose:* correctness (record-based pages) **and** a
-   bounded cost — only `page_len` records get the heavy per-occurrence work,
-   regardless of page depth or number of language indexes.
-4. **Snippet production (producer-owned highlight) in `render_snippet`:**
-   - **Single-snippet:** take Tantivy `Snippet::fragment()` +
-     `Snippet::highlighted()` (stemmed ranges) **∪** `literal_ranges(fragment,
-     query)`, `merge_ranges`, `wrap_ranges`. Highlights stemmed **and** literal
-     occurrences in the one fragment, non-nested. `is_snippet = false`.
-     (`render_snippet` is shared by the sutta/dict/library/bold doc-builders, so
-     this also fixes Dictionary fulltext nesting.)
-   - **All-snippets:** enumerate **all** occurrences across the doc's full
-     `content` by re-tokenizing it with the analyzer the index's schema names
-     for its `content` field (`pli_stem`, `th_seg1_stem`: never built from the
-     language, the names are versioned) and matching tokens
-     whose stem equals a query term's stem (every term, for AND queries). For
-     each occurrence, window via `fragment_around_offset()` and highlight **only
-     the focal** occurrence. One `SearchResult` per occurrence,
-     `is_snippet = true`. *Zero-occurrence fallback:* emit the single best
-     snippet.
+   Each sliced entry carries its folder key, so it is loaded (and, for
+   per-occurrence expansion, re-read) with its own index and `Searcher`.
+   *Purpose:* correctness (record-based pages) **and** a bounded cost — only
+   `page_len` records are loaded, regardless of page depth or the number of
+   folders.
+4. **Snippet production (producer-owned highlight), by patterns.** A query
+   word that the `content` analyzer cuts into several tokens (`ได้สดับ` →
+   `ได้`·`สดับ`) and a quoted phrase (`"evaṁ me sutaṁ"`) are searched as a
+   phrase, so a highlight is **one occurrence of a whole pattern, never a lone
+   part of it** (`backend/src/search/phrase_highlight.rs`).
+   - **The patterns** (`query_patterns()`) come from the query text, not the
+     parsed `Query` (Tantivy does not expose a phrase's term positions): split
+     at whitespace outside `"…"`, the way the query parser reads it; a quoted
+     span is one pattern, a bare word is one pattern; a word marked `-` is
+     never highlighted; `+`, `(`, `)`, a `field:` prefix and a trailing `^n` /
+     `~n` are stripped; a phrase with slop (`"a b"~2`) gives one pattern per
+     word. Each pattern is run through the folder's `content` analyzer, keeping
+     each token's **position**: a token the analyzer removes (the `ฯ` stop
+     word of `pli_thai1_*`, a too-long token) leaves a hole, as it does in the
+     indexed text. A pattern any of whose tokens is not among the parsed
+     `content` query's terms (`query_terms()`) is dropped, so a part the
+     lenient parser dropped is never highlighted.
+   - **A pattern occurrence** (`pattern_ranges()`): the text's tokens at
+     positions `b + p_i` equal the pattern's tokens; the range runs from the
+     first token's start to the last token's end. Compound parts and the words
+     of a phrase are consecutive positions, so `ได้สดับ` matches `ได้สดับ` and
+     `ได้ สดับ`, never a lone `ได้`. A one-token pattern matches every token
+     with its stem, so stemmed forms still highlight (`pajahati` →
+     `pajahitvā`).
+   - **Fallback:** when no pattern survives the check, the patterns are the
+     query's single tokens and the single snippet keeps Tantivy's own
+     highlights (`Snippet::highlighted()`), so a query shape this misses is
+     never worse than per-term highlighting.
+   - **Single snippet** (`render_snippet`): Tantivy picks the fragment; the
+     highlights are the pattern occurrences inside it (the fragment is
+     tokenized) **∪** `literal_ranges(fragment, query)`, merged by
+     `wrap_ranges`, non-nested. Tantivy scores fragments by term, so it can
+     pick one holding only lone parts: then the whole stored `content` is
+     tokenized and the snippet is re-windowed around its first occurrence with
+     `fragment_around_offset()` in the same 200-character budget. When the
+     document holds none, Tantivy's highlights are kept. `is_snippet = false`.
+     (`render_snippet` is shared by the sutta/dict/library/bold doc-builders.)
+   - **All-snippets** (`expand_doc_occurrences`): one row per pattern
+     occurrence in the doc's full `content`, windowed via
+     `fragment_around_offset()`, highlighting **only the focal** occurrence
+     (the whole phrase). `is_snippet = true`. *Zero-occurrence fallback:* emit
+     the single best snippet.
+   - **Cost:** the single snippet tokenizes its fragment, and the whole
+     document only when the fragment holds no occurrence; at most `page_len`
+     records a page. Measured on the dist sutta folders (page_len 20), no page
+     is more than ~15 % slower than per-term highlighting.
 5. Return `(Vec<SearchResult>, record_total)` to `results_page()`.
 
 ---
@@ -280,8 +341,9 @@ QML-side while appending:
   when true, so a record's follow-on snippet rows read as one group. Item height
   is unchanged.
 - **`find_query`** = parsed from the snippet HTML by
-  `FulltextResults.derive_find_query()`: the first `<span class='match'>` word
-  plus the following 1–2 words (tags stripped, ellipses/punctuation dropped;
+  `FulltextResults.derive_find_query()`: the text of the first
+  `<span class='match'>` (in Fulltext a whole pattern occurrence, so a phrase
+  such as `ได้สดับ`, never a lone part of it) plus the following 1–2 words (tags stripped, ellipses/punctuation dropped;
   `""` when there is no match span). It is a **model role** consumed via
   `current_result_data()` (like `is_snippet`), not a delegate-rendered property.
 
@@ -325,10 +387,16 @@ Two behaviours make the jump robust:
 ## 8. Caching & invalidation
 
 `RESULTS_PAGE_CACHE` (in `sutta_bridge.rs`) stores highlighted pages keyed by
-`query | area | params_json`. Because `show_all_snippets` and `snippet_exclude`
+`query | area | params_json | searcher generation`. Because `show_all_snippets` and `snippet_exclude`
 live inside `SearchParams` (hence inside `params_json`), toggling either one
 changes the key and **invalidates cached pages automatically** — no extra
 plumbing. Prev/next navigation re-serves cached pages without recomputation.
+
+The searcher generation (`fulltext_searcher_generation()`, `backend/src/lib.rs`)
+changes whenever the fulltext searcher is opened or closed: a rebuild, a
+dictionary or book import, any `reinit_fulltext_searcher()`. Both
+`RESULTS_PAGE_CACHE` and `COMBINED_CACHE` keys hold it, so no cached page or
+total outlives the indexes it came from.
 
 ---
 
@@ -752,7 +820,7 @@ the same search for a compound part with no `lookup` row
 | Highlight fallback              | `query_task.rs` `highlight_row`                                 |
 | Contains handlers               | `query_task.rs` `suttas_contains_match_fts5`, `book_spine_items_contains_match_fts5` |
 | Fulltext handlers / snippet     | `backend/src/search/searcher.rs` `search_indexes`, `render_snippet` |
-| Occurrence enumerator (stemmed) | `searcher.rs` + `search/tokenizer.rs` analyzer                  |
+| Fulltext highlight patterns     | `backend/src/search/phrase_highlight.rs` `query_patterns` / `pattern_ranges`; `searcher.rs` `folder_highlight`, `expand_doc_occurrences` |
 | Page assembly / exclusion       | `query_task.rs` `results_page`                                  |
 | Cache                           | `bridges/src/sutta_bridge.rs` `RESULTS_PAGE_CACHE`              |
 | Dictionary stream splicing      | `query_task.rs` `split_page_across_streams`, `dpd_lookup_with_bold` |

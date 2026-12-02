@@ -1535,7 +1535,7 @@ pub fn run_wrapper_open(area: IndexArea, lang: &str, dir: &Path) -> WrapperOpenR
 
     // Before the `QueryParser` is constructed, not merely before the query
     // runs: the parser resolves the analyzers the schema read out of
-    // `meta.json` names (`{lang}_stem`, `th_seg1_stem`, …) off this `Index` at
+    // `meta.json` names (`{lang}_stem`, `th_seg2_stem`, …) off this `Index` at
     // parse time. `lang` is the folder name; `th.thai_tipitaka` registers `th`.
     register_tokenizers(&index, crate::search::searcher::folder_language(lang));
 
@@ -2589,6 +2589,31 @@ tmpfs /run tmpfs rw,nosuid,nodev,mode=755 0 0
             vec!["MmapDirectory::open", "Index::open", "index.reader()"]
         );
         assert!(report.all_ok(), "steps: {:?}", report.steps);
+    }
+
+    /// A `th` dictionary or library index names `th_seg2_*` in its schema:
+    /// the probe registers them, so both terms parse and run.
+    #[test]
+    fn the_wrapper_open_reads_a_th_seg2_dictionary_and_library_index() {
+        for (area, schema) in [
+            (IndexArea::DictWords, crate::search::schema::build_dict_schema("th")),
+            (IndexArea::Library, crate::search::schema::build_library_schema("th")),
+        ] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let index = crate::search::indexer::open_or_create_index(dir.path(), schema, "th").expect("index");
+            let content = index.schema().get_field("content").unwrap();
+            let mut writer: tantivy::IndexWriter = index.writer(15_000_000).expect("writer");
+            writer.add_document(tantivy::doc!(content => "นิโรธ ความดับทุกข์ nirodha")).expect("add");
+            writer.commit().expect("commit");
+            drop(writer);
+            drop(index);
+
+            let report = run_wrapper_open(area, "th", dir.path());
+            assert!(report.all_ok(), "{area:?} steps: {:?}", report.steps);
+            assert_eq!(report.num_docs, Some(1));
+            assert!(!report.any_query_errored(), "{area:?} queries: {:?}", report.queries);
+            assert!(report.any_hits(), "{area:?} queries: {:?}", report.queries);
+        }
     }
 
     #[test]

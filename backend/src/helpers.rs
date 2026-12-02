@@ -1476,6 +1476,9 @@ pub fn split_possessive_apostrophe(text: &str) -> String {
 /// `manopubbaṅ'gamā`), and dropping them keeps mid-word Pāli compounds joined
 /// (`manopubbaṅ'gamā` → `manopubbaṅgamā`), matching the stored text.
 ///
+/// A slash at the edge of a word is removed (see `remove_edge_slashes()`), so
+/// tantivy never reads `/dhamma/` as a regex.
+///
 /// Kept as one function so the live search path and the query-syntax debug view
 /// (`FulltextSearcher::debug_query`) parse the *identical* string.
 pub fn normalize_fulltext_query(text: &str) -> String {
@@ -1485,7 +1488,53 @@ pub fn normalize_fulltext_query(text: &str) -> String {
         .chars()
         .filter(|c| !matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '\u{02BC}' | '`'))
         .collect();
+    let text = remove_edge_slashes(&text);
     RE_SPACES.replace_all(&text, " ").trim().to_string()
+}
+
+/// Keep only the slashes that are inside a word: one `/` between two word
+/// characters (`mn1/pli/ms`, `and/or`). It cannot open a regex.
+///
+/// Tantivy's query grammar reads `/…/` as a regex when the closing slash is
+/// followed by a space, `)`, `^` or the end, and the pattern may hold spaces
+/// (`a / b / c`). The parser rejects regexes, so such a query would fail. The
+/// analyzers drop a slash at a word's edge anyway, so the query finds the same
+/// words without it.
+///
+/// Every other run of slashes is removed. It becomes a space when it stood
+/// between two words (`a//b` → `a b`, `(a)/(b)` → `(a) (b)`), so removing it
+/// never joins them. Otherwise it is dropped, which keeps `+`, `-` and `"` on
+/// their word (`+/dhamma/` → `+dhamma`).
+fn remove_edge_slashes(text: &str) -> String {
+    if !text.contains('/') {
+        return text.to_string();
+    }
+    let is_word_char = |c: char| !c.is_whitespace() && !matches!(c, '(' | ')' | '"' | '^' | '+' | '-' | '/');
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '/' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] == '/' {
+            i += 1;
+        }
+        let before = start.checked_sub(1).map(|j| chars[j]);
+        let after = chars.get(i).copied();
+        let ends_word = before.is_some_and(|c| is_word_char(c) || c == ')');
+        let starts_word = after.is_some_and(|c| is_word_char(c) || c == '(');
+        let inside_word = i - start == 1 && before.is_some_and(is_word_char) && after.is_some_and(is_word_char);
+        if inside_word {
+            out.push('/');
+        } else if ends_word && starts_word {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1566,9 +1615,51 @@ pub fn find_sentence_end(text: &str, char_pos: usize) -> usize {
     text.chars().count()
 }
 
+/// Writes Thai sara am (`ำ`, U+0E33) as one character where a text types it
+/// as niggahita + sara aa (`ํา`, U+0E4D U+0E32), also when a tone mark was
+/// typed between the two (`นํ้า` → `น้ำ`, U+0E4D U+0E49 U+0E32 → U+0E49
+/// U+0E33). Both draw the same letters, so this is an encoding
+/// normalization, applied to `content_plain` and to every query alike; the
+/// stored HTML and `content_json` keep the source's spelling. Thai-script Pāli
+/// never has a niggahita directly before sara aa or a tone mark, so it is
+/// unchanged. See docs/thai-tipitaka-bundle.md §8.4.
+pub fn fold_thai_sara_am(text: &str) -> Cow<'_, str> {
+    const NIKHAHIT: char = '\u{0E4D}';
+    const SARA_AA: char = '\u{0E32}';
+    const SARA_AM: char = '\u{0E33}';
+    if !text.contains(NIKHAHIT) {
+        return Cow::Borrowed(text);
+    }
+    let is_tone_mark = |c: char| ('\u{0E48}'..='\u{0E4B}').contains(&c);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == NIKHAHIT {
+            if chars.get(i + 1) == Some(&SARA_AA) {
+                out.push(SARA_AM);
+                i += 2;
+                continue;
+            }
+            if let (Some(&tone), Some(&SARA_AA)) = (chars.get(i + 1), chars.get(i + 2))
+                && is_tone_mark(tone)
+            {
+                out.push(tone);
+                out.push(SARA_AM);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    Cow::Owned(out)
+}
+
 pub fn normalize_plain_text(text: &str) -> String {
     // NOTE: Not removing non-word chars and digits here, should be applied apart from this step where needed.
-    let text = text.to_lowercase();
+    let text = fold_thai_sara_am(text).to_lowercase();
     let text = consistent_niggahita(Some(text));
     let text = normalize_iti_sandhi(&text);
 
@@ -6910,6 +7001,78 @@ mod tests {
     }
 
     #[test]
+    fn test_normalize_fulltext_query_passes_thai_through() {
+        // The Thai analyzers fold Thai text themselves: every Thai character
+        // reaches them unchanged (phinthu, niggahita, ฯ, ๆ, Thai digits,
+        // private-use glyphs, tone marks). Only a decomposed ำ is written as
+        // one character, as in content_plain (fold_thai_sara_am()).
+        assert_eq!(normalize_fulltext_query("กําหนดรู้"), "กำหนดรู้");
+        assert_eq!(normalize_fulltext_query("นํ้า"), "น้ำ");
+        for q in [
+            "ปฏิจฺจสมุปฺปาโท",
+            "เอวํ เม สุตํ ฯ",
+            "อริยสัจ ๔",
+            "ภิกษุ ๆ",
+            "ป\u{F700}มฌาน",
+            "ข้าพเจ้าได้สดับมาอย่างนี้",
+            "อรหตฺตํ ปตฺโตติ",
+        ] {
+            assert_eq!(normalize_fulltext_query(q), q, "{:?}", q);
+        }
+    }
+
+    #[test]
+    fn test_fold_thai_sara_am() {
+        // Decomposed sara am, alone and with a tone mark typed in between.
+        assert_eq!(fold_thai_sara_am("กําหนด"), "กำหนด");
+        assert_eq!(fold_thai_sara_am("นํ้า ตํ่า คํ่า รํ่า"), "น้ำ ต่ำ ค่ำ ร่ำ");
+        assert_eq!(fold_thai_sara_am("ทํา\u{0E4D}\u{0E4B}\u{0E32}"), "ทำ\u{0E4B}\u{0E33}");
+        // The standard spellings are unchanged and borrowed.
+        for s in ["กำหนด", "น้ำ", "ต่ำ", "dhamma"] {
+            assert!(matches!(fold_thai_sara_am(s), Cow::Borrowed(_)), "{:?}", s);
+        }
+        // Thai-script Pāli: a niggahita not before sara aa or a tone mark.
+        for s in ["เอวํ เม สุตํ", "สํยุตฺต", "ภิกฺขุสํฆํ อาห", "เอวํ า"] {
+            assert_eq!(fold_thai_sara_am(s), s, "{:?}", s);
+        }
+        // A tone mark without sara aa after it is left as typed.
+        assert_eq!(fold_thai_sara_am("ก\u{0E4D}\u{0E49}ก"), "ก\u{0E4D}\u{0E49}ก");
+    }
+
+    #[test]
+    fn test_contains_text_and_query_fold_sara_am_alike() {
+        // content_plain and the Contains query both go through
+        // compact_plain_text(), so either spelling finds the other.
+        let text = compact_plain_text("ภิกขุนีผู้จะใช้นํ้าชำระ และกําหนดรู้");
+        assert!(text.contains("น้ำ") && text.contains("กำหนดรู้"), "{:?}", text);
+        for q in ["น้ำ", "นํ้า", "กำหนดรู้", "กําหนดรู้"] {
+            let nq = normalize_query_text(Some(q.to_string()));
+            assert!(text.contains(&nq), "{:?} -> {:?} not in {:?}", q, nq, text);
+        }
+    }
+
+    #[test]
+    fn test_normalize_fulltext_query_edge_slashes() {
+        // A slash at a word's edge is removed, so tantivy cannot read a regex.
+        assert_eq!(normalize_fulltext_query("/dhamma/"), "dhamma");
+        assert_eq!(normalize_fulltext_query("sati /dhamma/"), "sati dhamma");
+        assert_eq!(normalize_fulltext_query("a / b / c"), "a b c");
+        assert_eq!(normalize_fulltext_query("(/dhamma/)"), "(dhamma)");
+        assert_eq!(normalize_fulltext_query("+/dhamma/ -/sati/"), "+dhamma -sati");
+        assert_eq!(normalize_fulltext_query("\"/evaṁ me/\""), "\"evaṁ me\"");
+        // A removed run between two words leaves a space, never joins them.
+        assert_eq!(normalize_fulltext_query("a//b"), "a b");
+        assert_eq!(normalize_fulltext_query("sati///dhamma"), "sati dhamma");
+        assert_eq!(normalize_fulltext_query("(a)/(b)"), "(a) (b)");
+        assert_eq!(normalize_fulltext_query("a/(b)"), "a (b)");
+        assert_eq!(normalize_fulltext_query("//dhamma//"), "dhamma");
+        // A slash inside a word is kept.
+        assert_eq!(normalize_fulltext_query("mn1/pli/ms"), "mn1/pli/ms");
+        assert_eq!(normalize_fulltext_query("and/or"), "and/or");
+        assert_eq!(normalize_fulltext_query("ที่/ทำ"), "ที่/ทำ");
+    }
+
+    #[test]
     fn test_word_uid() {
         assert_eq!(word_uid("kammavācā", "PTS"), "kammavācā/pts");
         assert_eq!(word_uid("paṭisallāna", "dpd"), "paṭisallāna/dpd");
@@ -8903,6 +9066,8 @@ mod tests {
         assert_eq!(query_text_to_uid_field_query("SN 30.7-16", &suttas), "uid:sn30.7-16");
         assert_eq!(query_text_to_uid_field_query("AN 1.1-10", &suttas), "uid:an1.1-10");
         assert_eq!(query_text_to_uid_field_query("SN 56:11", &suttas), "uid:sn56.11");
+        assert_eq!(query_text_to_uid_field_query("sn12:2", &suttas), "uid:sn12.2");
+        assert_eq!(query_text_to_uid_field_query("SN12:2", &suttas), "uid:sn12.2");
         assert_eq!(query_text_to_uid_field_query("AN 5:114", &suttas), "uid:an5.114");
         assert_eq!(query_text_to_uid_field_query("DN 1.", &suttas), "uid:dn1");
     }

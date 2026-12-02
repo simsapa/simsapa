@@ -211,6 +211,9 @@ fn reconcile_message(p: &ReconcileProgress) -> String {
         ReconcileProgress::RestoringDictionaries { done, total } => {
             format!("Restoring imported dictionaries ({}/{})", done, total)
         }
+        ReconcileProgress::RebuildingLanguage { lang, done, total } => {
+            format!("Rebuilding the {} dictionary index ({}/{} words)", lang, done, total)
+        }
         ReconcileProgress::DroppingOrphans { done, total, .. } => {
             format!("Removing deleted dictionaries from the index ({}/{})", done, total)
         }
