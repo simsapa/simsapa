@@ -5847,6 +5847,7 @@ impl qobject::SuttaBridge {
                     simsapa_backend::sutta_export::run_sutta_export(get_app_data(), &req, |name, bytes| folder.write(name, bytes))
                 }
                 Err(e) => simsapa_backend::sutta_export::SuttaExportResult {
+                    export_id: simsapa_backend::sutta_export::sutta_export_request_id(&request_str),
                     saved: Vec::new(),
                     failed: vec![simsapa_backend::sutta_export::SuttaExportFailure {
                         name: "request".to_string(),
@@ -5861,7 +5862,8 @@ impl qobject::SuttaBridge {
                           result.saved.len(), result.failed.len(), started.elapsed().as_millis()));
 
             let result_json = serde_json::to_string(&result).unwrap_or_else(|e| {
-                format!(r#"{{"saved":[],"failed":[{{"name":"result","error":"{}"}}]}}"#,
+                format!(r#"{{"export_id":{},"saved":[],"failed":[{{"name":"result","error":"{}"}}]}}"#,
+                        serde_json::to_string(&result.export_id).unwrap_or_else(|_| "\"\"".to_string()),
                         e.to_string().replace('"', "'"))
             });
             crate::queue_or_log(&qt_thread, "sutta_bridge::sutta_page_export_background", move |mut qo| {

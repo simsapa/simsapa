@@ -897,8 +897,9 @@ Item {
 
     function sutta_page_export_background(folder_url: url, request_json: string) {
         console.log("sutta_page_export_background():", folder_url, request_json.substring(0, 100));
+        let export_id = JSON.parse(request_json).export_id || "";
         Qt.callLater(function() {
-            suttaPageExportReady('{"saved": ["mn10_pli_ms.html"], "failed": []}');
+            suttaPageExportReady(JSON.stringify({ export_id: export_id, saved: ["mn10_pli_ms.html"], failed: [] }));
         });
     }
 

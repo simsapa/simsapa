@@ -7,7 +7,7 @@ use serial_test::serial;
 
 use simsapa_backend::get_app_data;
 use simsapa_backend::sutta_export::{
-    build_sutta_export, run_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
+    build_sutta_export, run_sutta_export, sutta_export_request_id, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
 };
 use simsapa_backend::sutta_export_docx::sutta_export_docx;
 use simsapa_backend::sutta_export_text::sutta_export_text;
@@ -389,9 +389,61 @@ fn run_fails_every_format_when_the_text_is_unknown() {
     h::app_data_setup();
     let mut req = request("dummy-no-such-text/pli/ms", &[], "solo", false);
     req.formats = vec!["html".into(), "docx".into()];
+    req.export_id = "export-7".into();
     let result = run_sutta_export(get_app_data(), &req, |_, _| Ok(()));
+    assert_eq!(result.export_id, "export-7", "the window that started it takes the result");
     assert!(result.saved.is_empty());
     assert_eq!(result.failed.len(), 2);
     assert_eq!(result.failed[0].name, "dummy-no-such-text_pli_ms.html");
     assert!(result.failed[0].error.contains("Unknown sutta uid"));
+}
+
+#[test]
+#[serial]
+fn the_notes_list_of_a_stored_html_text_becomes_footnotes() {
+    // Ānandajoti's pages: `sup.footnote-reference` markers and a
+    // `section.notes` list, numbered from where the previous page stopped.
+    let doc = build(&request("dhp1-20.att/en/anandajoti", &["dhp1-20.att/en/anandajoti"], "solo", false));
+    assert_eq!(doc.texts[0].notes.len(), 83);
+    assert_notes_resolve(&doc, 0);
+    let first = &doc.texts[0].notes[0];
+    assert_eq!(first.kind, NoteKind::Note);
+    let Inline::Text { text, .. } = &first.inlines[0] else { panic!("the note has no text") };
+    assert!(text.starts_with("AJ:"), "{}", text);
+    let body = all_text(&doc);
+    assert!(!body.contains('↩'), "the back-links are left out");
+    assert!(!body.contains("AJ: normally the commentary"), "the notes are not in the body");
+    let ExportBody::Single(blocks) = &doc.body else { panic!("not one text") };
+    assert!(!blocks.iter().any(|b| b.inlines == [Inline::text("Notes")]), "the notes heading is left out");
+
+    for format in [TextFormat::Markdown, TextFormat::OrgMode, TextFormat::Html] {
+        let out = sutta_export_text(&doc, format);
+        assert!(!out.contains('↩') || format == TextFormat::Html, "{:?}", format);
+    }
+    let md = sutta_export_text(&doc, TextFormat::Markdown);
+    assert_eq!(md.matches("]: ").count(), 83);
+}
+
+#[test]
+#[serial]
+fn a_note_written_at_its_anchor_becomes_a_footnote() {
+    // `span.footnote-anchor` with the note in `span.footnote`.
+    let doc = build(&request("snp5.5/en/mills", &["snp5.5/en/mills"], "solo", false));
+    assert_eq!(doc.texts[0].notes.len(), 1);
+    assert_notes_resolve(&doc, 0);
+    let note: String = doc.texts[0].notes[0]
+        .inlines
+        .iter()
+        .filter_map(|i| if let Inline::Text { text, .. } = i { Some(text.as_str()) } else { None })
+        .collect();
+    assert!(note.starts_with("Sujato: The term translated"), "{}", note);
+    let body = all_text(&doc);
+    assert!(!body.contains("Sujato: The term translated"), "the note is not in the verse");
+    assert!(!body.contains("end*"), "the anchor's mark is left out");
+}
+
+#[test]
+fn the_export_id_is_read_from_a_request_that_does_not_parse() {
+    assert_eq!(sutta_export_request_id(r#"{"export_id": "e1", "layout": "no-such-layout"}"#), "e1");
+    assert_eq!(sutta_export_request_id("not json"), "");
 }

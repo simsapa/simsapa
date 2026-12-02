@@ -54,6 +54,9 @@ ApplicationWindow {
     // Set while this window's export runs. It is also the "initiated here"
     // guard: suttaPageExportReady is a signal of the shared bridge.
     property bool is_exporting: false
+    // The id of the running export, which its result echoes: another reader
+    // window can export at the same time, on the same bridge signal.
+    property string export_id: ""
     // The request of the running export, kept from the folder pick to the
     // overwrite confirmation.
     property string pending_request_json: ""
@@ -168,18 +171,27 @@ ApplicationWindow {
 
     function start_export() {
         if (root.is_exporting) return;
+        let req = JSON.parse(root.pending_request_json);
+        root.export_id = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+        req.export_id = root.export_id;
         root.is_exporting = true;
         screen_manager.set_keep_screen_on("sutta_page_export", true);
-        logger.info("SuttaExportWindow: export started");
-        SuttaBridge.sutta_page_export_background(root.pending_folder, root.pending_request_json);
+        logger.info("SuttaExportWindow: export started: " + root.export_id);
+        SuttaBridge.sutta_page_export_background(root.pending_folder, JSON.stringify(req));
     }
 
-    function result_message(result_json: string): string {
-        let result = { saved: [], failed: [] };
+    // The export result, or null if it is not JSON.
+    function parse_result(result_json: string): var {
         try {
-            result = JSON.parse(result_json);
+            return JSON.parse(result_json);
         } catch (e) {
             logger.error("SuttaExportWindow: invalid export result: " + e);
+            return null;
+        }
+    }
+
+    function result_message(result: var): string {
+        if (!result) {
             return "Export failed: the result could not be read.";
         }
         let saved = Array.isArray(result.saved) ? result.saved : [];
@@ -195,10 +207,15 @@ ApplicationWindow {
         target: SuttaBridge
         function onSuttaPageExportReady(result_json: string) {
             if (!root.is_exporting) return;
+            let result = root.parse_result(result_json);
+            // Another window's export. A result that cannot be read is taken:
+            // waiting on would hold the screen awake for good.
+            if (result && result.export_id !== root.export_id) return;
             root.is_exporting = false;
+            root.export_id = "";
             screen_manager.set_keep_screen_on("sutta_page_export", false);
             root.pending_request_json = "";
-            let message = root.result_message(result_json);
+            let message = root.result_message(result);
             logger.info("SuttaExportWindow: export finished: " + message);
             if (root.visible) {
                 result_dialog.text = message;

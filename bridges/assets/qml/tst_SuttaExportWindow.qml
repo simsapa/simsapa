@@ -106,6 +106,21 @@ TestCase {
         compare(hidden_spy.count, 0);
     }
 
+    function test_result_of_another_export_is_ignored() {
+        win.show_export_window(page_state("solo", ["mn10/pli/ms"]), false);
+        win.set_format_checked("html", true);
+        win.pending_request_json = win.build_request_json();
+        win.start_export();
+        verify(win.export_id !== "");
+        // Another reader window's export reports on the same bridge signal.
+        SuttaBridge.suttaPageExportReady('{"export_id": "other", "saved": ["x.html"], "failed": []}');
+        compare(win.is_exporting, true);
+        win.close();
+        hidden_spy.wait(2000);
+        compare(win.is_exporting, false);
+        compare(hidden_spy.signalArguments[0][0], "Exported as: mn10_pli_ms.html");
+    }
+
     function test_result_goes_to_the_reader_when_closed() {
         win.show_export_window(page_state("solo", ["mn10/pli/ms"]), false);
         win.set_format_checked("html", true);
@@ -119,8 +134,9 @@ TestCase {
     }
 
     function test_result_message_lists_failures() {
-        let msg = win.result_message('{"saved": ["a.md"], "failed": [{"name": "a.docx", "error": "disk full"}]}');
+        let msg = win.result_message(win.parse_result('{"saved": ["a.md"], "failed": [{"name": "a.docx", "error": "disk full"}]}'));
         compare(msg, "Exported as: a.md\n\nExport failed: a.docx (disk full)");
-        compare(win.result_message('{"saved": [], "failed": []}'), "Export failed: No files saved");
+        compare(win.result_message(win.parse_result('{"saved": [], "failed": []}')), "Export failed: No files saved");
+        compare(win.result_message(win.parse_result("not json")), "Export failed: the result could not be read.");
     }
 }

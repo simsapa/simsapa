@@ -74,6 +74,22 @@ pub struct SuttaExportRequest {
     /// bridge, not by the document builder.
     #[serde(default)]
     pub formats: Vec<String>,
+    /// Echoed in the result, so that the window that started this export
+    /// takes its result and no other: the result signal is on the shared
+    /// bridge, and two reader windows can export at once.
+    #[serde(default)]
+    pub export_id: String,
+}
+
+/// The `export_id` of a request that may not parse as a whole, so that a
+/// failure is still reported to the window that started the export.
+pub fn sutta_export_request_id(request_json: &str) -> String {
+    #[derive(Deserialize)]
+    struct IdOnly {
+        #[serde(default)]
+        export_id: String,
+    }
+    serde_json::from_str::<IdOnly>(request_json).map(|r| r.export_id).unwrap_or_default()
 }
 
 fn default_pali_font() -> SuttaFontGroup {
@@ -773,11 +789,21 @@ impl NoteCollector {
     }
 
     /// From the definitions list the standard rendering puts after the text
-    /// (`definitions_html()`): `section.ssp-footnotes li[value]`.
+    /// (`definitions_html()`): `section.ssp-footnotes li[value]`; and from the
+    /// notes list in the stored HTML of Ānandajoti's pages:
+    /// `section.notes li[value]`.
     fn from_definitions(fragment: &Html) -> Self {
         let mut sources = HashMap::new();
         for el in fragment.root_element().descendants().filter_map(ElementRef::wrap) {
-            if el.value().name() != "li" || !el.value().classes().any(|c| c == "ssp-fn-def") {
+            if el.value().name() != "li" {
+                continue;
+            }
+            let in_notes_section = || {
+                el.ancestors().filter_map(ElementRef::wrap).any(|a| {
+                    a.value().name() == "section" && a.value().classes().any(|c| c == "notes")
+                })
+            };
+            if !el.value().classes().any(|c| c == "ssp-fn-def") && !in_notes_section() {
                 continue;
             }
             let Some(number) = el.value().attr("value").and_then(|v| v.trim().parse::<u32>().ok()) else {
@@ -801,6 +827,18 @@ impl NoteCollector {
             inlines,
         });
         Some(number)
+    }
+
+    /// Whether the text has notes defined in a list (read before the walk).
+    fn has_sources(&self) -> bool {
+        !self.sources.is_empty()
+    }
+
+    /// A note given where it is referenced, not in a list.
+    fn inline_note(&mut self, inlines: Vec<Inline>) -> u32 {
+        let number = self.notes.len() as u32 + 1;
+        self.notes.push(ExportNote { number, kind: NoteKind::Note, inlines });
+        number
     }
 
     fn variant(&mut self, reading: Vec<Inline>) -> u32 {
@@ -913,9 +951,12 @@ impl<'n> Walker<'n> {
 
         // The page hides `a.ref` (the source's own anchors, such as "Nya 1"
         // or "Vin.2.49"); the references it shows are `span.reference`.
+        // The notes lists are read into the notes before the walk (and a
+        // note's back-link is not text of the note).
         if SKIPPED_ELEMENTS.contains(&name)
-            || (name == "a" && has_class("ref"))
+            || (name == "a" && (has_class("ref") || has_class("footnote-backref")))
             || has_class("ssp-footnotes")
+            || (name == "section" && has_class("notes") && self.notes.has_sources())
             || has_class("gloss-wrap")
             || (name == "div" && has_class("gloss"))
         {
@@ -943,10 +984,28 @@ impl<'n> Walker<'n> {
             return;
         }
 
-        if name == "span" && has_class("footnote-reference") {
+        // The renderer's `span.footnote-reference`, and the
+        // `sup.footnote-reference` of the stored HTML of Ānandajoti's pages.
+        if (name == "span" || name == "sup") && has_class("footnote-reference") {
             if let Some(source) = marker_number(el)
                 && let Some(number) = self.notes.note(source)
             {
+                self.note_ref(number);
+            }
+            return;
+        }
+        // A note written where it is referenced, in the stored HTML of a few
+        // texts: `span.footnote-anchor` holds the mark (`*`) and the note in
+        // `span.footnote`. The mark is not exported.
+        if name == "span" && has_class("footnote-anchor") {
+            let note = el
+                .descendants()
+                .filter_map(ElementRef::wrap)
+                .find(|d| d.value().name() == "span" && d.value().classes().any(|c| c == "footnote"))
+                .map(|n| html_to_inlines(&n.inner_html()))
+                .unwrap_or_default();
+            if !note.is_empty() {
+                let number = self.notes.inline_note(note);
                 self.note_ref(number);
             }
             return;
@@ -1311,6 +1370,8 @@ pub struct SuttaExportFailure {
 /// What an export wrote: the file names saved, and those that failed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SuttaExportResult {
+    /// The request's `export_id`.
+    pub export_id: String,
     pub saved: Vec<String>,
     pub failed: Vec<SuttaExportFailure>,
 }
@@ -1323,7 +1384,7 @@ pub fn run_sutta_export<W>(app_data: &AppData, req: &SuttaExportRequest, mut wri
 where
     W: FnMut(&str, &[u8]) -> std::result::Result<(), String>,
 {
-    let mut result = SuttaExportResult::default();
+    let mut result = SuttaExportResult { export_id: req.export_id.clone(), ..Default::default() };
     let formats = requested_formats(req);
     let stem = sutta_export_file_stem(req);
     let doc = build_sutta_export(app_data, req);
