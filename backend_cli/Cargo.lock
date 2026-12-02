@@ -3492,7 +3492,7 @@ checksum = "e320a6c5ad31d271ad523dcf3ad13e2767ad8b1cb8f047f75a8aeaf8da139da2"
 
 [[package]]
 name = "simsapa_api"
-version = "1.4.0-alpha.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "percent-encoding",
@@ -3506,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "simsapa_backend"
-version = "1.4.0-alpha.1"
+version = "1.4.0"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -3564,7 +3564,7 @@ dependencies = [
 
 [[package]]
 name = "simsapa_backend_cli"
-version = "1.4.0-alpha.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "bzip2",
