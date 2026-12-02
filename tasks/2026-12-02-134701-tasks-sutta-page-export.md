@@ -1,0 +1,26 @@
+# Tasks: Export the Sutta Page ("Export page as...")
+
+PRD: [2026-12-02-134701-prd---sutta-page-export.md](./2026-12-02-134701-prd---sutta-page-export.md)
+
+## Relevant Files
+
+(To be filled in with the sub-tasks.)
+
+## Instructions for Completing Tasks
+
+**IMPORTANT:** As you complete each task, you must check it off in this markdown file by changing `- [ ]` to `- [x]`. This helps track progress and ensures you don't skip any steps.
+
+Example:
+- `- [ ] 1.1 Read file` → `- [x] 1.1 Read file` (after completing)
+
+Update the file after completing each sub-task, not just after completing an entire parent task.
+
+## Tasks
+
+- [ ] 1.0 Backend: the export request and the export document model (`backend/src/sutta_export.rs`) — resolve the chosen text and the tab's columns (with `repeat_pali = Off`) into a format-neutral document: header (incl. licence fields where present), Solo / interleaved Lines / aligned Columns / unaligned blocks, footnotes incl. variants collected whatever `show_all_variant_readings` says (glosses left out), verse lines, references, romanization, Thai-script flag, light-theme-only colours; each text's HTML parsed once; unit tests
+- [ ] 2.0 Backend: HTML (with its own small `<style>`, fonts named not embedded), Markdown and Org-Mode writers for the export document — verse lines as NBSP indents + hard breaks (Markdown) and `#+begin_verse` (Org), escaping, per-text footnote labels — with fixed-input unit tests
+- [ ] 3.0 Backend: Word (.docx) writer — per-segment column table, interleaved Lines, real Word footnotes (separators, `footnotePr`, rels, content types, styles), fonts (Crimson Pro, Source Sans 3, Sarabun for Thai script; only the styles used are embedded) and author colours — with `build_docx_package()` taking these as optional inputs so the Gloss and Prompts .docx output is unchanged (pinned by a test)
+- [ ] 4.0 Bridge: one background `SuttaBridge` export call — build the document once, write every checked format with `save_bytes_to_folder()` (desktop and Android SAF) on a worker thread, report through `queue_or_log()` with a result signal — plus the qmllint stub
+- [ ] 5.0 Reader page: the "Export page as..." menu item, its enabled state keyed on `window.SUTTA_DISPLAY`, and the display-state payload (opened uid, shown texts, layout, references, romanize, fonts, colours) sent in the `text` field of the `export-page` action
+- [ ] 6.0 QML: `SuttaExportWindow.qml` (declared inline in `SuttaSearchWindow.qml`) and the `export-page` handling — `is_sutta_content()` guard, formats, content scope with the "this text" rule, read-only layout line, dark-theme colour note, folder pick, overwrite confirm, busy state, keep-screen-awake holder, "initiated here" guard, result message, window-lifecycle §5b row
+- [ ] 7.0 Docs, PROJECT_MAP and the full test run (Rust, TypeScript, QML lint/tests, `make build -B`), plus a timed export of `pli-tv-bu-vb-pj1.tik/en/opentipitaka` beside `/pli/cst` for the commit message
