@@ -9,6 +9,7 @@ use simsapa_backend::get_app_data;
 use simsapa_backend::sutta_export::{
     build_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
 };
+use simsapa_backend::sutta_export_docx::sutta_export_docx;
 use simsapa_backend::sutta_export_text::sutta_export_text;
 use simsapa_backend::text_export::TextFormat;
 
@@ -278,6 +279,45 @@ fn assert_text_formats_resolve(doc: &SuttaExportDocument) {
     }
     assert_eq!(refs, note_count);
     assert!(!out.contains("://"), "the HTML file opens offline");
+
+    let docx = sutta_export_docx(doc).unwrap();
+    let document = docx_part(&docx, "word/document.xml").unwrap();
+    let refs = document.matches("<w:footnoteReference ").count();
+    assert_eq!(refs, note_count, "Word footnote references of {}", doc.file_stem);
+    if note_count > 0 {
+        let footnotes = docx_part(&docx, "word/footnotes.xml").unwrap();
+        for id in 1..=note_count {
+            assert_eq!(document.matches(&format!(r#"<w:footnoteReference w:id="{}"/>"#, id)).count(), 1);
+            assert_eq!(footnotes.matches(&format!(r#"<w:footnote w:id="{}">"#, id)).count(), 1);
+        }
+        assert_eq!(footnotes.matches("<w:footnote w:id=").count(), note_count);
+    }
+}
+
+fn docx_part(docx: &[u8], name: &str) -> Option<String> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
+    let mut file = archive.by_name(name).ok()?;
+    let mut content = String::new();
+    file.read_to_string(&mut content).unwrap();
+    Some(content)
+}
+
+#[test]
+#[serial]
+fn word_columns_is_a_table_row_per_segment() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true));
+    let ExportBody::Aligned { rows, .. } = &doc.body else { panic!("not aligned") };
+    let document = docx_part(&sutta_export_docx(&doc).unwrap(), "word/document.xml").unwrap();
+    assert_eq!(document.matches("<w:tbl>").count(), 1);
+    // The label row and one row per segment (mn10 has no introduction).
+    assert_eq!(document.matches("<w:tr>").count(), 1 + rows.len());
+    assert_eq!(document.matches("<w:tc>").count(), 2 * (1 + rows.len()));
+
+    // Lines and one text alone have no table.
+    let lines = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "linebyline", true));
+    let document = docx_part(&sutta_export_docx(&lines).unwrap(), "word/document.xml").unwrap();
+    assert!(!document.contains("<w:tbl>"));
 }
 
 #[test]

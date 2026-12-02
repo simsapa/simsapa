@@ -1,6 +1,6 @@
 //! HTML, Markdown and Org-Mode writers for the sutta page export. They turn
 //! the format-neutral [`SuttaExportDocument`] into one file each; the Word
-//! writer is in `docx_export.rs`. See docs/sutta-page-export.md.
+//! writer is in `sutta_export_docx.rs`. See docs/sutta-page-export.md.
 //!
 //! The body, per layout:
 //! - one text (Solo, "This text only", the Lines-mode drop): the text as one
@@ -76,7 +76,7 @@ fn plan(doc: &SuttaExportDocument) -> Plan<'_> {
 
 /// The document title, and the lines under it: reference and uid, the texts,
 /// and each licence line that is present.
-fn header(doc: &SuttaExportDocument) -> (String, Vec<String>) {
+pub(crate) fn header(doc: &SuttaExportDocument) -> (String, Vec<String>) {
     let title = if doc.title.trim().is_empty() { doc.uid.clone() } else { doc.title.trim().to_string() };
     let mut lines = Vec::new();
     if doc.reference.trim().is_empty() {
@@ -119,7 +119,7 @@ fn note_label(prefix: &str, number: u32) -> String {
 
 /// A Lines cell with the segment's reference in front of it, after a leading
 /// indent marker so that the reference stays on the first line.
-fn with_reference(cell: &[Inline], reference: Option<&String>) -> Vec<Inline> {
+pub(crate) fn with_reference(cell: &[Inline], reference: Option<&String>) -> Vec<Inline> {
     let mut out = cell.to_vec();
     if let Some(reference) = reference {
         let at = if matches!(out.first(), Some(Inline::Line { .. })) { 1 } else { 0 };
@@ -130,7 +130,7 @@ fn with_reference(cell: &[Inline], reference: Option<&String>) -> Vec<Inline> {
 
 /// The non-empty cells of a Lines row, with their column, the reference on
 /// the first one.
-fn row_cells(row: &AlignedSegment) -> Vec<(usize, Vec<Inline>)> {
+pub(crate) fn row_cells(row: &AlignedSegment) -> Vec<(usize, Vec<Inline>)> {
     let mut first = true;
     let mut cells = Vec::new();
     for (column, cell) in row.cells.iter().enumerate() {

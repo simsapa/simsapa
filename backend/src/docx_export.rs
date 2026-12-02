@@ -1,4 +1,5 @@
-//! DOCX export for the Gloss and Prompts tabs.
+//! DOCX export for the Gloss and Prompts tabs, and the package and fonts that
+//! the sutta page export's Word writer (`sutta_export_docx.rs`) shares.
 //!
 //! The whole package (`[Content_Types].xml`, rels, `word/document.xml`,
 //! `word/styles.xml`, `word/settings.xml`, `word/fontTable.xml` and the
@@ -13,7 +14,10 @@
 //! `word/fontTable.xml` maps family names to the embedded parts and
 //! `word/settings.xml` sets `<w:embedTrueTypeFonts/>`. Word and LibreOffice
 //! de-obfuscate with the same fontKey, so the document renders identically on
-//! machines without the fonts installed.
+//! machines without the fonts installed. The Gloss and Prompts packages embed
+//! Abhaya Libre X and Crimson Pro; the sutta page export passes its own font
+//! set, a footnotes part and extra styles in [`PackageExtras`], which the
+//! Gloss and Prompts packages leave empty.
 //!
 //! Named paragraph styles (`w:styleId` / UI name):
 //! - `Title` / "Title" — document title (Abhaya Libre X, bottom rule)
@@ -60,7 +64,7 @@ pub fn generate_gloss_docx(gloss_json: &str) -> Result<Vec<u8>> {
         serde_json::from_str(gloss_json).context("Failed to parse gloss export JSON")?;
     let mut numbering = NumberingRegistry::default();
     let document_xml = generate_document_xml(&data, &mut numbering);
-    build_docx_package(&document_xml, &numbering_xml(&numbering))
+    build_docx_package(&document_xml, &numbering_xml(&numbering), &PackageExtras::default())
 }
 
 /// Generate the DOCX bytes for a chat export JSON (`chat_export_data()` shape).
@@ -69,68 +73,126 @@ pub fn generate_chat_docx(chat_json: &str) -> Result<Vec<u8>> {
         serde_json::from_str(chat_json).context("Failed to parse chat export JSON")?;
     let mut numbering = NumberingRegistry::default();
     let document_xml = generate_chat_document_xml(&data, &mut numbering);
-    build_docx_package(&document_xml, &numbering_xml(&numbering))
+    build_docx_package(&document_xml, &numbering_xml(&numbering), &PackageExtras::default())
 }
 
 // --- Package assembly and embedded fonts ------------------------------------
 
-/// An embedded font: part name, `w:fontKey` GUID and the TTF bytes.
-struct EmbeddedFont {
-    part: &'static str,
+/// An embedded font: `w:fontKey` GUID and the TTF bytes. The parts are named
+/// `word/fonts/fontN.odttf`, numbered in the order the families list them.
+#[derive(Clone, Copy)]
+pub(crate) struct EmbeddedFont {
     font_key: &'static str,
     ttf: &'static [u8],
 }
 
 /// The `w:embedRegular`/`w:embedBold`/… slots of one `w:font` family entry.
-struct FontFamily {
+#[derive(Clone, Copy)]
+pub(crate) struct FontFamily {
     name: &'static str,
+    /// The `w:family` generic class: `roman` (serif) or `swiss` (sans).
+    generic: &'static str,
     regular: EmbeddedFont,
-    bold: EmbeddedFont,
+    bold: Option<EmbeddedFont>,
     italic: Option<EmbeddedFont>,
     bold_italic: Option<EmbeddedFont>,
 }
 
-fn embedded_font_families() -> [FontFamily; 2] {
-    [
+impl FontFamily {
+    /// The family with only the styles named here (regular is always kept).
+    pub(crate) fn with_styles(self, bold: bool, italic: bool, bold_italic: bool) -> Self {
         FontFamily {
-            name: "Abhaya Libre X",
-            regular: EmbeddedFont {
-                part: "font1.odttf",
-                font_key: "{1DF903F4-2E50-4C22-9B6E-95C11F26A201}",
-                ttf: include_bytes!("../../assets/fonts/abhaya-libre/AbhayaLibreX-Regular.ttf"),
-            },
-            bold: EmbeddedFont {
-                part: "font2.odttf",
-                font_key: "{2A61C912-7C34-4D6F-8E5A-3B9D40E7B302}",
-                ttf: include_bytes!("../../assets/fonts/abhaya-libre/AbhayaLibreX-Bold.ttf"),
-            },
-            italic: None,
-            bold_italic: None,
-        },
-        FontFamily {
-            name: "Crimson Pro",
-            regular: EmbeddedFont {
-                part: "font3.odttf",
-                font_key: "{3B72DA23-8D45-4E70-9F6B-4CAE51F8C403}",
-                ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Regular.ttf"),
-            },
-            bold: EmbeddedFont {
-                part: "font4.odttf",
-                font_key: "{4C83EB34-9E56-4F81-A07C-5DBF62A9D504}",
-                ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Bold.ttf"),
-            },
-            italic: Some(EmbeddedFont {
-                part: "font5.odttf",
-                font_key: "{5D94FC45-AF67-4092-B18D-6EC073BAE605}",
-                ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Italic.ttf"),
-            }),
-            bold_italic: Some(EmbeddedFont {
-                part: "font6.odttf",
-                font_key: "{6EA50D56-B078-41A3-B29E-7FD184CBF706}",
-                ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-BoldItalic.ttf"),
-            }),
-        },
-    ]
+            bold: self.bold.filter(|_| bold),
+            italic: self.italic.filter(|_| italic),
+            bold_italic: self.bold_italic.filter(|_| bold_italic),
+            ..self
+        }
+    }
+}
+
+pub(crate) const ABHAYA_LIBRE_X: FontFamily = FontFamily {
+    name: "Abhaya Libre X",
+    generic: "roman",
+    regular: EmbeddedFont {
+        font_key: "{1DF903F4-2E50-4C22-9B6E-95C11F26A201}",
+        ttf: include_bytes!("../../assets/fonts/abhaya-libre/AbhayaLibreX-Regular.ttf"),
+    },
+    bold: Some(EmbeddedFont {
+        font_key: "{2A61C912-7C34-4D6F-8E5A-3B9D40E7B302}",
+        ttf: include_bytes!("../../assets/fonts/abhaya-libre/AbhayaLibreX-Bold.ttf"),
+    }),
+    italic: None,
+    bold_italic: None,
+};
+
+pub(crate) const CRIMSON_PRO: FontFamily = FontFamily {
+    name: "Crimson Pro",
+    generic: "roman",
+    regular: EmbeddedFont {
+        font_key: "{3B72DA23-8D45-4E70-9F6B-4CAE51F8C403}",
+        ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Regular.ttf"),
+    },
+    bold: Some(EmbeddedFont {
+        font_key: "{4C83EB34-9E56-4F81-A07C-5DBF62A9D504}",
+        ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Bold.ttf"),
+    }),
+    italic: Some(EmbeddedFont {
+        font_key: "{5D94FC45-AF67-4092-B18D-6EC073BAE605}",
+        ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-Italic.ttf"),
+    }),
+    bold_italic: Some(EmbeddedFont {
+        font_key: "{6EA50D56-B078-41A3-B29E-7FD184CBF706}",
+        ttf: include_bytes!("../../assets/fonts/crimson-pro/CrimsonPro-BoldItalic.ttf"),
+    }),
+};
+
+/// The reader's sans font for Pāli (`"Source Sans 3 SSP"` on the page).
+pub(crate) const SOURCE_SANS_3: FontFamily = FontFamily {
+    name: "Source Sans 3",
+    generic: "swiss",
+    regular: EmbeddedFont {
+        font_key: "{7FB61E67-C189-42B4-83E8-80E295DC0807}",
+        ttf: include_bytes!("../../assets/fonts/source-sans-3/SourceSans3-Regular.ttf"),
+    },
+    bold: Some(EmbeddedFont {
+        font_key: "{80C72F78-D29A-43C5-94F9-91F3A6ED1908}",
+        ttf: include_bytes!("../../assets/fonts/source-sans-3/SourceSans3-Bold.ttf"),
+    }),
+    italic: Some(EmbeddedFont {
+        font_key: "{91D83089-E3AB-44D6-A50A-A204B7FE2A09}",
+        ttf: include_bytes!("../../assets/fonts/source-sans-3/SourceSans3-It.ttf"),
+    }),
+    bold_italic: Some(EmbeddedFont {
+        font_key: "{A2E9419A-F4BC-45E7-B61B-B315C80F3B0A}",
+        ttf: include_bytes!("../../assets/fonts/source-sans-3/SourceSans3-BoldIt.ttf"),
+    }),
+};
+
+/// The complex-script font for Thai script, which the reading fonts lack.
+pub(crate) const SARABUN: FontFamily = FontFamily {
+    name: "Sarabun",
+    generic: "swiss",
+    regular: EmbeddedFont {
+        font_key: "{B3FA52AB-05CD-46F8-C72C-C426D9104C0B}",
+        ttf: include_bytes!("../../assets/fonts/sarabun/Sarabun-Regular.ttf"),
+    },
+    bold: Some(EmbeddedFont {
+        font_key: "{C40B63BC-16DE-4709-D83D-D537EA215D0C}",
+        ttf: include_bytes!("../../assets/fonts/sarabun/Sarabun-Bold.ttf"),
+    }),
+    italic: Some(EmbeddedFont {
+        font_key: "{D51C74CD-27EF-481A-E94E-E648FB326E0D}",
+        ttf: include_bytes!("../../assets/fonts/sarabun/Sarabun-Italic.ttf"),
+    }),
+    bold_italic: Some(EmbeddedFont {
+        font_key: "{E62D85DE-38F0-492B-FA5F-F759AC437F0E}",
+        ttf: include_bytes!("../../assets/fonts/sarabun/Sarabun-BoldItalic.ttf"),
+    }),
+};
+
+/// The fonts of the Gloss and Prompts packages: all of their styles.
+fn gloss_font_families() -> Vec<FontFamily> {
+    vec![ABHAYA_LIBRE_X, CRIMSON_PRO]
 }
 
 /// ECMA-376 font obfuscation: XOR the first 32 bytes with the GUID's 16 bytes
@@ -151,8 +213,22 @@ fn obfuscate_font(ttf: &[u8], font_key: &str) -> Vec<u8> {
     out
 }
 
-fn build_docx_package(document_xml: &str, numbering_xml: &[u8]) -> Result<Vec<u8>> {
-    let families = embedded_font_families();
+/// What a package adds to the fixed Gloss / Prompts parts. The default adds
+/// nothing, and the package is then exactly the Gloss / Prompts one.
+#[derive(Default)]
+pub(crate) struct PackageExtras {
+    /// `word/footnotes.xml`, with its relationship, content type, the
+    /// `w:footnotePr` in the settings, and the footnote styles.
+    pub footnotes_xml: Option<String>,
+    /// `<w:style>` elements added to `styles.xml`.
+    pub styles: String,
+    /// The fonts to embed in place of the Gloss set (`None`: the Gloss set).
+    pub fonts: Option<Vec<FontFamily>>,
+}
+
+pub(crate) fn build_docx_package(document_xml: &str, numbering_xml: &[u8], extras: &PackageExtras) -> Result<Vec<u8>> {
+    let families = extras.fonts.clone().unwrap_or_else(gloss_font_families);
+    let has_footnotes = extras.footnotes_xml.is_some();
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default();
 
@@ -162,20 +238,35 @@ fn build_docx_package(document_xml: &str, numbering_xml: &[u8]) -> Result<Vec<u8
         Ok(())
     };
 
-    write_part(&mut out, "[Content_Types].xml", CONTENT_TYPES_XML.as_bytes())?;
+    let with_footnotes = |xml: &str, close: &str, insert: &str| -> String {
+        if has_footnotes { xml.replace(close, &format!("{}{}", insert, close)) } else { xml.to_string() }
+    };
+    let content_types = with_footnotes(CONTENT_TYPES_XML, "</Types>", FOOTNOTES_CONTENT_TYPE);
+    let document_rels = with_footnotes(DOCUMENT_RELS_XML, "</Relationships>", FOOTNOTES_RELATIONSHIP);
+    let settings = with_footnotes(SETTINGS_XML, "</w:settings>", FOOTNOTE_PR);
+    let mut styles_extra = extras.styles.clone();
+    if has_footnotes {
+        styles_extra.push_str(FOOTNOTE_STYLES);
+    }
+    let styles = STYLES_XML.replace("</w:styles>", &format!("{}</w:styles>", styles_extra));
+
+    write_part(&mut out, "[Content_Types].xml", content_types.as_bytes())?;
     write_part(&mut out, "_rels/.rels", ROOT_RELS_XML.as_bytes())?;
     write_part(&mut out, "word/document.xml", document_xml.as_bytes())?;
-    write_part(&mut out, "word/_rels/document.xml.rels", DOCUMENT_RELS_XML.as_bytes())?;
-    write_part(&mut out, "word/styles.xml", STYLES_XML.as_bytes())?;
+    write_part(&mut out, "word/_rels/document.xml.rels", document_rels.as_bytes())?;
+    write_part(&mut out, "word/styles.xml", styles.as_bytes())?;
     write_part(&mut out, "word/numbering.xml", numbering_xml)?;
-    write_part(&mut out, "word/settings.xml", SETTINGS_XML.as_bytes())?;
+    write_part(&mut out, "word/settings.xml", settings.as_bytes())?;
+    if let Some(footnotes) = &extras.footnotes_xml {
+        write_part(&mut out, "word/footnotes.xml", footnotes.as_bytes())?;
+    }
     write_part(&mut out, "word/fontTable.xml", &font_table_xml(&families))?;
     write_part(&mut out, "word/_rels/fontTable.xml.rels", &font_table_rels_xml(&families))?;
 
-    for font in families.iter().flat_map(font_slots) {
+    for (i, font) in families.iter().flat_map(font_slots).enumerate() {
         write_part(
             &mut out,
-            &format!("word/fonts/{}", font.part),
+            &font_part_name(i),
             &obfuscate_font(font.ttf, font.font_key),
         )?;
     }
@@ -184,8 +275,13 @@ fn build_docx_package(document_xml: &str, numbering_xml: &[u8]) -> Result<Vec<u8
     Ok(cursor.into_inner())
 }
 
+fn font_part_name(index: usize) -> String {
+    format!("word/fonts/font{}.odttf", index + 1)
+}
+
 fn font_slots(family: &FontFamily) -> Vec<&EmbeddedFont> {
-    let mut slots = vec![&family.regular, &family.bold];
+    let mut slots = vec![&family.regular];
+    slots.extend(family.bold.iter());
     slots.extend(family.italic.iter());
     slots.extend(family.bold_italic.iter());
     slots
@@ -204,6 +300,35 @@ const CONTENT_TYPES_XML: &str = concat!(
     r#"<Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>"#,
     r#"</Types>"#,
 );
+
+const FOOTNOTES_CONTENT_TYPE: &str = r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#;
+
+const FOOTNOTES_RELATIONSHIP: &str = r#"<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#;
+
+/// Names the separator footnotes (ids -1 and 0) that `footnotes.xml` starts
+/// with. Follows `w:embedTrueTypeFonts` in the `w:settings` element order.
+const FOOTNOTE_PR: &str = r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>"#;
+
+/// Footnote Text (9 pt, single spaced) and the superscript Footnote Reference.
+const FOOTNOTE_STYLES: &str = concat!(
+    r#"<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:qFormat/>"#,
+    r#"<w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/></w:pPr>"#,
+    r#"<w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>"#,
+    r#"<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/>"#,
+    r#"<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>"#,
+);
+
+/// The start of `word/footnotes.xml`: the separator and continuation
+/// separator that Word expects as footnotes -1 and 0. The real notes follow
+/// from id 1.
+pub(crate) const FOOTNOTES_XML_START: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+    r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+    r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+);
+
+pub(crate) const FOOTNOTES_XML_END: &str = "</w:footnotes>";
 
 const ROOT_RELS_XML: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -242,7 +367,9 @@ fn font_table_xml(families: &[FontFamily]) -> Vec<u8> {
             ));
         };
         slot("embedRegular", &family.regular, &mut rid);
-        slot("embedBold", &family.bold, &mut rid);
+        if let Some(f) = &family.bold {
+            slot("embedBold", f, &mut rid);
+        }
         if let Some(f) = &family.italic {
             slot("embedItalic", f, &mut rid);
         }
@@ -252,10 +379,10 @@ fn font_table_xml(families: &[FontFamily]) -> Vec<u8> {
         fonts.push_str(&format!(
             concat!(
                 r#"<w:font w:name="{}">"#,
-                r#"<w:family w:val="roman"/><w:pitch w:val="variable"/>"#,
+                r#"<w:family w:val="{}"/><w:pitch w:val="variable"/>"#,
                 "{}</w:font>",
             ),
-            family.name, embeds
+            family.name, family.generic, embeds
         ));
     }
     format!(
@@ -271,11 +398,11 @@ fn font_table_xml(families: &[FontFamily]) -> Vec<u8> {
 
 fn font_table_rels_xml(families: &[FontFamily]) -> Vec<u8> {
     let mut rels = String::new();
-    for (i, font) in families.iter().flat_map(font_slots).enumerate() {
+    for (i, _) in families.iter().flat_map(font_slots).enumerate() {
         rels.push_str(&format!(
-            r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/{}"/>"#,
+            r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/font{}.odttf"/>"#,
             i + 1,
-            font.part
+            i + 1
         ));
     }
     format!(
@@ -343,7 +470,7 @@ const STYLES_XML: &str = concat!(
 );
 
 /// Wrap the generated `<w:p>` / `<w:tbl>` runs in the document/section skeleton.
-fn wrap_document_body(body: &str) -> String {
+pub(crate) fn wrap_document_body(body: &str) -> String {
     format!(
         concat!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -704,7 +831,7 @@ fn format_vocab_table(vocabulary: &[GlossExportVocabItem], show_conf: bool) -> S
 /// An empty spacer paragraph after a table (OOXML has no direct "space after
 /// table"). The line is a tiny exact height so the paragraph contributes
 /// essentially only its `w:after` gap — 0.8 cm (454 twips) below the table.
-fn table_spacer(after_twips: u32) -> String {
+pub(crate) fn table_spacer(after_twips: u32) -> String {
     format!(
         r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{}" w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#,
         after_twips
@@ -848,7 +975,7 @@ fn run_props(bold: bool, italic: bool, code: bool, text: &str) -> Option<String>
     Some(format!("<w:r>{}{}</w:r>", rpr, segments.join("<w:br/>")))
 }
 
-fn escape_xml(text: &str) -> String {
+pub(crate) fn escape_xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -923,7 +1050,7 @@ fn summary_html_to_runs(summary: &str) -> Vec<String> {
 // --- Markdown → OOXML body emitter -----------------------------------------
 
 /// Twips of left indent per nesting level (lists, blockquotes).
-const INDENT_STEP_TWIPS: u32 = 360;
+pub(crate) const INDENT_STEP_TWIPS: u32 = 360;
 
 /// One list instance recorded while emitting the body. Each Markdown `List`
 /// node (including every nested list) gets its own `numId` so counters restart
@@ -941,13 +1068,13 @@ struct ListInstance {
 /// matching `word/numbering.xml` can be generated afterwards. `numId` values
 /// start at 1 (0 is not a valid `w:numId`).
 #[derive(Default)]
-struct NumberingRegistry {
+pub(crate) struct NumberingRegistry {
     lists: Vec<ListInstance>,
 }
 
 impl NumberingRegistry {
     /// Allocate a fresh `numId` for a list at nesting depth `ilvl`.
-    fn allocate(&mut self, ordered: bool, ilvl: u32, start: u32) -> u32 {
+    pub(crate) fn allocate(&mut self, ordered: bool, ilvl: u32, start: u32) -> u32 {
         let num_id = self.lists.len() as u32 + 1;
         self.lists.push(ListInstance { num_id, ordered, ilvl, start });
         num_id
@@ -992,7 +1119,7 @@ fn abstract_num_xml(abstract_id: u32, ordered: bool) -> String {
 /// Build `word/numbering.xml` for the lists recorded in `registry`. The two
 /// abstract definitions are always present; ordered lists carry a per-level
 /// `w:startOverride` so each one restarts at its Markdown `start` value.
-fn numbering_xml(registry: &NumberingRegistry) -> Vec<u8> {
+pub(crate) fn numbering_xml(registry: &NumberingRegistry) -> Vec<u8> {
     let mut nums = String::new();
     for list in &registry.lists {
         let (abstract_id, override_xml) = if list.ordered {
@@ -1192,7 +1319,7 @@ fn docx_code(code: &Code, indent: u32) -> String {
 /// Usable text width in twips for the page geometry in `wrap_document_body`
 /// (A4 11906 minus 2 × 850 margins). Markdown table columns share it evenly
 /// so the table never extends past the page edge.
-const TABLE_TEXT_WIDTH_TWIPS: u32 = 10206;
+pub(crate) const TABLE_TEXT_WIDTH_TWIPS: u32 = 10206;
 
 fn docx_markdown_table(table: &Table) -> String {
     let ncols = table
@@ -1231,6 +1358,12 @@ fn docx_markdown_table(table: &Table) -> String {
         format!(r#"<w:gridCol w:w="{}"/>"#, col_width).repeat(ncols)
     );
     borderless_table_with(r#"<w:tblW w:w="5000" w:type="pct"/>"#, &grid, &rows)
+}
+
+/// Checks that tags balance and no stray `<` or `>` is left in text.
+#[cfg(test)]
+pub(crate) fn xml_well_formed_check(xml: &str) {
+    tests::roxmltree_lite_check(xml)
 }
 
 #[cfg(test)]
@@ -1793,6 +1926,30 @@ mod tests {
         assert!(styles.contains(r#"w:ascii="Abhaya Libre X""#));
     }
 
+    /// The Gloss and Prompts packages have no footnotes part and only their
+    /// own two font families, whatever the sutta page export adds.
+    #[test]
+    fn test_gloss_and_chat_docx_have_no_sutta_export_parts() {
+        let chat = serde_json::json!({"messages": [{"role": "user", "content": "hi"}]}).to_string();
+        for docx in [generate_gloss_docx(&sample_json()).unwrap(), generate_chat_docx(&chat).unwrap()] {
+            let mut archive = ZipArchive::new(Cursor::new(&docx)).unwrap();
+            assert!(archive.by_name("word/footnotes.xml").is_err());
+            let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+            let fonts: Vec<&String> = names.iter().filter(|n| n.starts_with("word/fonts/")).collect();
+            assert_eq!(fonts.len(), 6, "{:?}", fonts);
+            for part in ["[Content_Types].xml", "word/_rels/document.xml.rels", "word/settings.xml", "word/styles.xml"] {
+                let xml = read_part(&docx, part);
+                assert!(!xml.contains("footnote"), "{}: {}", part, xml);
+            }
+            let ft = read_part(&docx, "word/fontTable.xml");
+            assert_eq!(ft.matches("<w:font ").count(), 2);
+            assert!(!ft.contains("Source Sans 3"));
+            assert!(!ft.contains("Sarabun"));
+            let styles = read_part(&docx, "word/styles.xml");
+            assert!(!styles.contains("SuttaText"));
+        }
+    }
+
     #[test]
     fn test_obfuscate_font_is_reversible_and_touches_first_32_bytes() {
         let key = "{1DF903F4-2E50-4C22-9B6E-95C11F26A201}";
@@ -1827,7 +1984,7 @@ mod tests {
 
     /// Minimal well-formedness check without adding an XML parser dependency:
     /// tags must balance and no stray `<`/`>` may remain in text content.
-    fn roxmltree_lite_check(xml: &str) {
+    pub(super) fn roxmltree_lite_check(xml: &str) {
         let mut depth: i64 = 0;
         let mut rest = xml;
         // Skip the XML declaration.
@@ -1853,4 +2010,5 @@ mod tests {
         assert!(!rest.contains('>'), "stray '>' after last tag");
     }
 }
+
 
