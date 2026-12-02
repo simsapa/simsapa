@@ -569,3 +569,7 @@ Character variants (occurrences / documents):
 3. Which other private-use glyph variants (U+F701–U+F71A) does the parser find
    when SN, AN, KN, the Vinaya and the Abhidhamma are aligned? The mapping
    table should cover them before those collections join the bundle.
+   **Answer (2026-12-02):** none. A count over every volume of all four
+   D-tipitaka 1.2 dumps found only U+F700, 6 811 times, all in `thai_mbu`
+   (86 of its 91 volumes); `pali_siam`, `thai_royal` and `thai_mcu` have no
+   private-use character. The parser and the analyzers map U+F700–U+F71A.

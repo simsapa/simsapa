@@ -12,7 +12,7 @@ the two versions.
 
 ## Where to continue (handoff, 2026-12-01)
 
-**State (2026-12-02).** Everything is done except 10.7 (the maintainer's hand checks) and the deferred 0.8 / 0.9. The bootstrap of 2026-12-02 (`releases/2026-12-02-dev`) was checked: `index/VERSION` 1.2, the Thai folders name `th_seg2_*` / `pli_thai2_*`, the report has the private-use glyph section. The real-data test (10.1), the real commentary test, the five bundle tests and the Thai index tests pass on it; `make test` and `make build -B` pass. The bench (10.3) gives the same numbers as the spikes; they are in `docs/thai-tipitaka-bundle.md` §8.8. The kit119/D-tipitaka issue draft (9.4) was handed to the maintainer in the session (6 811 U+F700 in `thai_mbu`, 4 498 pages, 86 volumes).
+**State (2026-12-02).** Everything is done except the deferred 0.8 / 0.9; the maintainer did the 10.7 hand checks (looks OK). A re-bootstrap is still due for `fold_thai_sara_am()` (below). The bootstrap of 2026-12-02 (`releases/2026-12-02-dev`) was checked: `index/VERSION` 1.2, the Thai folders name `th_seg2_*` / `pli_thai2_*`, the report has the private-use glyph section. The real-data test (10.1), the real commentary test, the five bundle tests and the Thai index tests pass on it; `make test` and `make build -B` pass. The bench (10.3) gives the same numbers as the spikes; they are in `docs/thai-tipitaka-bundle.md` §8.8. The kit119/D-tipitaka issue draft (9.4) was handed to the maintainer in the session (6 811 U+F700 in `thai_mbu`, 4 498 pages, 86 volumes).
 
 **Added after review (maintainer, 2026-12-02): `fold_thai_sara_am()` in `normalize_plain_text()`.** Jayasāro writes `นํ้า`, `ตํ่า`, `คํ่า` (niggahita, tone mark, `า`) 12 times in `pli-tv-bi-pm/th/jayasaro`, beside the standard `น้ำ`; the analyzer fold handled only `ํา` directly. The search text (`content_plain`) and every query now write `ํา` and `ํ` + tone + `า` as `ำ`, so Contains finds them too; the stored HTML keeps the source spelling, and the analyzers keep their names. **Needs a re-bootstrap** (`content_plain` changes: Jayasāro 207, Dhīranandī 14, Mahamakut 30; Siam Rath 0). Reported upstream to SuttaCentral (draft handed to the maintainer). Docs: `docs/thai-tipitaka-bundle.md` §8.4, `docs/text-processing-for-contains-match-and-fulltext-match-search.md`.
 
@@ -413,7 +413,7 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 9.4 Draft the upstream issue for kit119/D-tipitaka (characters, counts, volumes, examples) for the maintainer to send.
   - [x] 9.5 Update `docs/thai-tipitaka-bundle.md` §1 (the source rules: glyph encoding mapped, not repaired; reported upstream).
 
-- [ ] 10.0 Real-data tests, re-bootstrap, metrics, docs
+- [x] 10.0 Real-data tests, re-bootstrap, metrics, docs
 
   **Spec:** the success metrics of the PRD §8. The re-bootstrap is the maintainer's long job: tell them the memory cap and parallelism before it starts.
 
@@ -425,4 +425,4 @@ Update the file after completing each sub-task, not just after completing an ent
   - [x] 10.4 `docs/thai-tipitaka-bundle.md` §8: the v2 analyzers table, the fold, phinthu handling, compound splitting, the measured results; §7: Roman queries never match Siam Rath. Describe current behaviour only (no history).
   - [x] 10.5 `PROJECT_MAP.md` (new files), `docs/README.md` / `CLAUDE.md` only if a rule changed.
   - [x] 10.6 `make test` passes (QML and Rust); `make build -B` builds.
-  - [ ] 10.7 Ask the maintainer to try a few Thai searches in the app by hand (list them: `สติ`, `ปฐมฌาน`, `กำหนดรู้`, `อริยสัจ 4`, `ปฏิจจสมุปปาท` in Siam Rath).
+  - [x] 10.7 Ask the maintainer to try a few Thai searches in the app by hand (list them: `สติ`, `ปฐมฌาน`, `กำหนดรู้`, `อริยสัจ 4`, `ปฏิจจสมุปปาท` in Siam Rath).
