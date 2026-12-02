@@ -37,6 +37,12 @@ Loader {
         loader.item.web.forceActiveFocus(); // qmllint disable missing-property
     }
 
+    // Whether the view shows a sutta, as opposed to a dictionary word, a book
+    // chapter or the timeline.
+    function is_sutta_content(): bool {
+        return loader.item ? loader.item.is_sutta_content() : false; // qmllint disable missing-property
+    }
+
     function show_transient_message(msg) {
         loader.item.show_transient_message(msg); // qmllint disable missing-property
     }
