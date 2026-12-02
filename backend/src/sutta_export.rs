@@ -888,7 +888,10 @@ impl<'n> Walker<'n> {
         let name = el.value().name();
         let has_class = |c: &str| el.value().classes().any(|x| x == c);
 
+        // The page hides `a.ref` (the source's own anchors, such as "Nya 1"
+        // or "Vin.2.49"); the references it shows are `span.reference`.
         if SKIPPED_ELEMENTS.contains(&name)
+            || (name == "a" && has_class("ref"))
             || has_class("ssp-footnotes")
             || has_class("gloss-wrap")
             || (name == "div" && has_class("gloss"))
@@ -1353,6 +1356,13 @@ mod tests {
     fn references_are_kept() {
         let b = blocks("<p><span class='segment'><span class=\"reference\"><a class=\"sc\" id=\"1.1\" href=\"#1.1\">1.1</a></span>Text</span></p>");
         assert_eq!(b[0].inlines, vec![Inline::Reference("1.1".into()), t("Text")]);
+    }
+
+    #[test]
+    fn hidden_source_anchors_are_left_out() {
+        let b = blocks("<p><a class='ref nya' id='nya1' href='#nya1'>Nya 1</a><span class='evam'>Thus I heard</span>: \
+                        <a class=\"ref pts-vp-pi\" id=\"Vin.2.49\">Vin.2.49</a>text</p>");
+        assert_eq!(b[0].inlines, vec![t("Thus I heard: text")]);
     }
 
     #[test]

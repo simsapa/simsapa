@@ -170,6 +170,7 @@ fn a_text_without_segments_is_a_block_in_columns_and_dropped_in_lines() {
     let ExportBody::Unaligned(bodies) = &doc.body else { panic!("not unaligned") };
     assert_eq!(bodies.len(), 2);
     assert!(!bodies[1].is_empty());
+    assert!(!all_text(&doc).contains("Nya 1"), "the page hides the source's a.ref anchors");
     assert_notes_resolve(&doc, 0);
 
     let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/nyanamoli-thera"], "linebyline", true));
