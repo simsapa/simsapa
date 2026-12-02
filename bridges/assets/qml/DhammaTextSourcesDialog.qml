@@ -80,6 +80,14 @@ ApplicationWindow {
     <li><a href="https://www.opentipitaka.org/">opentipitaka.org</a> English translation of the CST texts, produced by AI</li>
     <li><a href="https://patimokkha.jhana.info/">patimokkha.jhana.info</a>Bhikkhu Pāṭimokkha in Pāli-English, Ṭhānissaro Bhikkhu, 2008</li>
 </ul>
+<h3>Thai Tipiṭaka</h3>
+<ul>
+    <li>Siam Rath (Pāli in Thai script), B.E. 2468–2471 edition, e.g. mn1/pli/siam</li>
+    <li>Royal: Department of Religious Affairs (กรมการศาสนา), B.E. 2525</li>
+    <li>Royal translations from SuttaCentral (SC confusingly calls the Royal translations Siam Rath, e.g. mn1/th/siam_rath)</li>
+    <li>MCU: Mahāchulalongkornrajavidyalaya University</li>
+    <li>MBU: Mahāmakut: Mahāmakut Buddhist University</li>
+</ul>
 <h3>Dictionaries</h3>
 <ul>
     <li><code>DPD</code> Digital Pāḷi Dictionary <a href="https://digitalpalidictionary.github.io/">digitalpalidictionary.github.io</a> </li>

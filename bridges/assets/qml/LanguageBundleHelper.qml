@@ -147,7 +147,7 @@ QtObject {
         }
         let text = "";
         if (bundle.code === "thai_tipitaka") {
-            text = "Siam Rath Pāli in Thai script (e.g. mn1/pli/siam), with the Royal, Mahāchula (MCU) and Mahāmakut (MBU) Thai translations and the Mahāmakut commentaries, including the Royal translations from SuttaCentral (SC calls the Royal translations Siam Rath, e.g. mn1/th/siam_rath). <b>Work in progress.</b>";
+            text = "Siam Rath Pāli in Thai script (e.g. mn1/pli/siam), with the Royal, Mahāchula (MCU) and Mahāmakut (MBU) Thai translations and the Mahāmakut commentaries, including the Royal translations from SuttaCentral (SC confusingly calls the Royal translations Siam Rath, e.g. mn1/th/siam_rath). <b>Work in progress.</b>";
         } else {
             text = bundle.title;
         }
