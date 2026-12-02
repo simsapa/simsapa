@@ -4,7 +4,10 @@ PRD: [2026-12-02-134701-prd---sutta-page-export.md](./2026-12-02-134701-prd---su
 
 ## Relevant Files
 
-(To be filled in with the sub-tasks.)
+- `backend/src/sutta_export.rs` — the export request (the page's display state and the window's choices), the format-neutral export document, and its builder: chosen text, columns resolved with Repeat Pāli off, Single / Aligned (Lines, Columns) / Unaligned bodies, notes and variants, verse lines, references, styles, licence line; unit tests.
+- `backend/src/lib.rs` — registers the `sutta_export` module.
+- `backend/src/app_data.rs` — `render_sutta_standard_body()` and `resolve_column_suttas()` made `pub(crate)` for the export.
+- `backend/tests/test_sutta_page_export.rs` — the export document against the dist database: Solo, Lines, Columns, block fallback, Lines-mode drop, Repeat Pāli collapse, chosen-text rule, notes and variants, references, AI footer, colours, licence line.
 
 ## Instructions for Completing Tasks
 
@@ -17,7 +20,7 @@ Update the file after completing each sub-task, not just after completing an ent
 
 ## Tasks
 
-- [ ] 1.0 Backend: the export request and the export document model (`backend/src/sutta_export.rs`) — resolve the chosen text and the tab's columns (with `repeat_pali = Off`) into a format-neutral document: header (incl. licence fields where present), Solo / interleaved Lines / aligned Columns / unaligned blocks, footnotes incl. variants collected whatever `show_all_variant_readings` says (glosses left out), verse lines, references, romanization, Thai-script flag, light-theme-only colours; each text's HTML parsed once; unit tests
+- [x] 1.0 Backend: the export request and the export document model (`backend/src/sutta_export.rs`) — resolve the chosen text and the tab's columns (with `repeat_pali = Off`) into a format-neutral document: header (incl. licence fields where present), Solo / interleaved Lines / aligned Columns / unaligned blocks, footnotes incl. variants collected whatever `show_all_variant_readings` says (glosses left out), verse lines, references, romanization, Thai-script flag, light-theme-only colours; each text's HTML parsed once; unit tests
 - [ ] 2.0 Backend: HTML (with its own small `<style>`, fonts named not embedded), Markdown and Org-Mode writers for the export document — verse lines as NBSP indents + hard breaks (Markdown) and `#+begin_verse` (Org), escaping, per-text footnote labels — with fixed-input unit tests
 - [ ] 3.0 Backend: Word (.docx) writer — per-segment column table, interleaved Lines, real Word footnotes (separators, `footnotePr`, rels, content types, styles), fonts (Crimson Pro, Source Sans 3, Sarabun for Thai script; only the styles used are embedded) and author colours — with `build_docx_package()` taking these as optional inputs so the Gloss and Prompts .docx output is unchanged (pinned by a test)
 - [ ] 4.0 Bridge: one background `SuttaBridge` export call — build the document once, write every checked format with `save_bytes_to_folder()` (desktop and Android SAF) on a worker thread, report through `queue_or_log()` with a result signal — plus the qmllint stub

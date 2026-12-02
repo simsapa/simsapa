@@ -1,0 +1,240 @@
+// The sutta page export's document: which texts, in which body, with which
+// notes, for the page states the reader can be in. Reads the dist database and
+// writes nothing to it.
+
+use indexmap::IndexMap;
+use serial_test::serial;
+
+use simsapa_backend::get_app_data;
+use simsapa_backend::sutta_export::{
+    build_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
+};
+
+mod helpers;
+use helpers as h;
+
+fn request(opened: &str, shown: &[&str], layout: &str, with_translations: bool) -> SuttaExportRequest {
+    let json = serde_json::json!({
+        "opened_uid": opened,
+        "shown_uids": shown,
+        "layout": layout,
+        "with_translations": with_translations,
+        "light_theme": true,
+    });
+    serde_json::from_value(json).unwrap()
+}
+
+fn build(req: &SuttaExportRequest) -> SuttaExportDocument {
+    h::app_data_setup();
+    build_sutta_export(get_app_data(), req).unwrap()
+}
+
+/// Every note reference of a text, in body order.
+fn note_refs(doc: &SuttaExportDocument, text: usize) -> Vec<u32> {
+    let refs_of = |inlines: &[Inline]| -> Vec<u32> {
+        inlines.iter().filter_map(|i| if let Inline::NoteRef(n) = i { Some(*n) } else { None }).collect()
+    };
+    match &doc.body {
+        ExportBody::Single(blocks) => blocks.iter().flat_map(|b| refs_of(&b.inlines)).collect(),
+        ExportBody::Unaligned(bodies) => bodies[text].iter().flat_map(|b| refs_of(&b.inlines)).collect(),
+        ExportBody::Aligned { rows, .. } => rows.iter().flat_map(|r| refs_of(&r.cells[text])).collect(),
+    }
+}
+
+/// Each note is referenced once, in number order.
+fn assert_notes_resolve(doc: &SuttaExportDocument, text: usize) {
+    let refs = note_refs(doc, text);
+    let expected: Vec<u32> = (1..=doc.texts[text].notes.len() as u32).collect();
+    assert_eq!(refs, expected, "the note references of {}", doc.texts[text].uid);
+}
+
+fn variant_count(uid: &str) -> usize {
+    use diesel::prelude::*;
+    use simsapa_backend::db::appdata_schema::sutta_variants;
+    h::app_data_setup();
+    let conn = &mut get_app_data().dbm.appdata.get_conn().unwrap();
+    let json: Option<String> = sutta_variants::table
+        .filter(sutta_variants::sutta_uid.eq(uid))
+        .select(sutta_variants::content_json)
+        .first::<Option<String>>(conn)
+        .optional()
+        .unwrap()
+        .flatten();
+    let map: IndexMap<String, String> = json.map(|j| serde_json::from_str(&j).unwrap()).unwrap_or_default();
+    map.values().filter(|v| !v.trim().is_empty()).count()
+}
+
+fn all_text(doc: &SuttaExportDocument) -> String {
+    let text_of = |inlines: &[Inline]| -> String {
+        inlines.iter().map(|i| match i {
+            Inline::Text { text, .. } => text.clone(),
+            _ => " ".to_string(),
+        }).collect()
+    };
+    let mut out = String::new();
+    match &doc.body {
+        ExportBody::Single(blocks) => blocks.iter().for_each(|b| out.push_str(&text_of(&b.inlines))),
+        ExportBody::Unaligned(bodies) => bodies.iter().flatten().for_each(|b| out.push_str(&text_of(&b.inlines))),
+        ExportBody::Aligned { rows, .. } => rows.iter().flat_map(|r| r.cells.iter()).for_each(|c| out.push_str(&text_of(c))),
+    }
+    doc.footer.iter().for_each(|b| out.push_str(&text_of(&b.inlines)));
+    out
+}
+
+#[test]
+#[serial]
+fn columns_with_translations_are_aligned_segment_by_segment() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true));
+    let ExportBody::Aligned { layout, rows } = &doc.body else { panic!("not aligned: {:?}", doc.body) };
+    assert_eq!(*layout, AlignedLayout::Columns);
+    assert!(rows.len() > 100);
+    assert!(rows.iter().all(|r| r.cells.len() == 2));
+    let labels: Vec<&str> = doc.texts.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(labels, ["Pāli", "English — Sujato"]);
+    assert_eq!(doc.file_stem, "mn10_pli_ms_with-translations");
+    assert_eq!(doc.uid, "mn10/pli/ms");
+    assert_eq!(doc.reference, "MN 10");
+    assert!(doc.is_multi_text());
+    assert!(doc.footer.is_empty());
+    assert_notes_resolve(&doc, 0);
+    assert_notes_resolve(&doc, 1);
+}
+
+#[test]
+#[serial]
+fn variants_are_notes_whatever_the_variants_setting_says() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "linebyline", true));
+    let variants = doc.texts[0].notes.iter().filter(|n| n.kind == NoteKind::Variant).count();
+    assert!(variants > 0);
+    assert_eq!(variants, variant_count("mn10/pli/ms"));
+    let first = doc.texts[0].notes.iter().find(|n| n.kind == NoteKind::Variant).unwrap();
+    assert_eq!(first.inlines[0], Inline::text("Variant: "));
+    assert!(!all_text(&doc).contains('⧫'));
+}
+
+#[test]
+#[serial]
+fn lines_layout_is_aligned_too() {
+    let doc = build(&request("mn10/en/sujato", &["mn10/pli/ms", "mn10/en/sujato"], "linebyline", true));
+    let ExportBody::Aligned { layout, .. } = &doc.body else { panic!("not aligned") };
+    assert_eq!(*layout, AlignedLayout::Lines);
+    assert_eq!(doc.uid, "mn10/en/sujato", "the title is the opened text's");
+    assert_eq!(doc.texts[0].uid, "mn10/pli/ms", "the texts keep the column order");
+}
+
+#[test]
+#[serial]
+fn the_pali_repeated_by_repeat_pali_is_exported_once() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato", "mn10/pli/ms"], "sidebyside", true));
+    let uids: Vec<&str> = doc.texts.iter().map(|t| t.uid.as_str()).collect();
+    assert_eq!(uids, ["mn10/pli/ms", "mn10/en/sujato"]);
+}
+
+#[test]
+#[serial]
+fn this_text_only_exports_one_text() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", false));
+    assert!(matches!(doc.body, ExportBody::Single(_)));
+    assert_eq!(doc.texts.len(), 1);
+    assert_eq!(doc.texts[0].uid, "mn10/pli/ms");
+    assert_eq!(doc.file_stem, "mn10_pli_ms");
+    assert!(!doc.is_multi_text());
+    assert_notes_resolve(&doc, 0);
+}
+
+#[test]
+#[serial]
+fn solo_exports_one_text_even_with_translations_chosen() {
+    let doc = build(&request("mn10/en/sujato", &["mn10/en/sujato"], "solo", true));
+    assert!(matches!(doc.body, ExportBody::Single(_)));
+    assert_eq!(doc.file_stem, "mn10_en_sujato");
+    assert!(!doc.texts[0].notes.is_empty(), "Sujato's notes are notes in Solo too");
+    assert_notes_resolve(&doc, 0);
+}
+
+#[test]
+#[serial]
+fn without_the_opened_text_the_first_shown_text_is_the_text() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/en/sujato"], "linebyline", false));
+    assert_eq!(doc.texts[0].uid, "mn10/en/sujato");
+    assert_eq!(doc.uid, "mn10/en/sujato");
+    assert_eq!(doc.file_stem, "mn10_en_sujato");
+}
+
+#[test]
+#[serial]
+fn a_text_without_segments_is_a_block_in_columns_and_dropped_in_lines() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/nyanamoli-thera"], "sidebyside", true));
+    let ExportBody::Unaligned(bodies) = &doc.body else { panic!("not unaligned") };
+    assert_eq!(bodies.len(), 2);
+    assert!(!bodies[1].is_empty());
+    assert_notes_resolve(&doc, 0);
+
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/nyanamoli-thera"], "linebyline", true));
+    assert!(matches!(doc.body, ExportBody::Single(_)), "the Lines-mode drop leaves the Pāli alone");
+    assert_eq!(doc.texts.len(), 1);
+}
+
+#[test]
+#[serial]
+fn texts_of_two_families_are_not_aligned() {
+    let doc = build(&request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/opentipitaka"], "sidebyside", true));
+    assert!(matches!(doc.body, ExportBody::Unaligned(_)));
+}
+
+#[test]
+#[serial]
+fn the_ai_footer_is_shown_once() {
+    let doc = build(&request("mn10/pli/cst", &["mn10/pli/cst", "mn10/en/opentipitaka"], "sidebyside", true));
+    assert!(matches!(doc.body, ExportBody::Aligned { .. }));
+    assert_eq!(all_text(&doc).matches("produced by AI").count(), 1);
+
+    let doc = build(&request("mn10/en/opentipitaka", &["mn10/pli/cst", "mn10/en/opentipitaka"], "sidebyside", true));
+    assert_eq!(all_text(&doc).matches("produced by AI").count(), 1, "the opened English's template text is left out");
+
+    let doc = build(&request("mn10/en/opentipitaka", &["mn10/en/opentipitaka"], "solo", false));
+    assert_eq!(all_text(&doc).matches("produced by AI").count(), 1);
+    assert!(doc.texts[0].licence_line.is_some());
+}
+
+#[test]
+#[serial]
+fn references_are_exported_when_shown() {
+    let mut req = request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true);
+    req.show_references = true;
+    let doc = build(&req);
+    let ExportBody::Aligned { rows, .. } = &doc.body else { panic!("not aligned") };
+    assert!(rows.iter().any(|r| r.reference.as_deref() == Some("1.1")));
+
+    req.with_translations = false;
+    let doc = build(&req);
+    let ExportBody::Single(blocks) = &doc.body else { panic!("not single") };
+    assert!(blocks.iter().flat_map(|b| b.inlines.iter()).any(|i| *i == Inline::Reference("1.1".into())));
+
+    req.show_references = false;
+    let doc = build(&req);
+    let ExportBody::Single(blocks) = &doc.body else { panic!("not single") };
+    assert!(!blocks.iter().flat_map(|b| b.inlines.iter()).any(|i| matches!(i, Inline::Reference(_))));
+}
+
+#[test]
+#[serial]
+fn colours_are_left_out_for_the_dark_theme() {
+    let mut req = request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true);
+    req.author_ink_colors.insert("sujato".into(), "#663399".into());
+    let doc = build(&req);
+    assert_eq!(doc.texts[1].style.ink.as_deref(), Some("#663399"));
+    assert!(!doc.colours_left_out);
+
+    req.light_theme = false;
+    let doc = build(&req);
+    assert_eq!(doc.texts[1].style.ink, None);
+    assert!(doc.colours_left_out);
+}
+
+#[test]
+#[serial]
+fn the_licence_line_is_left_out_when_the_record_has_none() {
+    let doc = build(&request("mn10/en/sujato", &["mn10/en/sujato"], "solo", false));
+    assert_eq!(doc.texts[0].licence_line, None);
+}
