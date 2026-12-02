@@ -479,6 +479,93 @@ export function sync_romanize_menu_item(): void {
 }
 
 /**
+ * Whether the page shows a sutta-table text (a sutta, commentary, CST or
+ * bundle text): only a sutta render injects `window.SUTTA_DISPLAY`.
+ * `menu.html` is shared by every reader page, so this is what keeps the
+ * "Export page as..." item enabled or not.
+ */
+export function page_is_sutta_text(): boolean {
+  return !!(globalThis as any).SUTTA_DISPLAY;
+}
+
+const EXPORT_ENABLED_TITLE = "Save this text, and the translations shown, as HTML, Markdown, Org-Mode or Word";
+const EXPORT_DISABLED_TITLE = "Only a sutta or commentary page can be exported, not a dictionary, book or Timeline page";
+
+/**
+ * The hamburger menu's "Export page as..." item: enabled only on a page that
+ * shows a sutta-table text, otherwise disabled and grayed out with a title
+ * saying why. Its click is handled by suttas.js, which sends
+ * export_page_payload() with the `export-page` action.
+ */
+export function sync_export_menu_item(): void {
+  const item = document.querySelector<HTMLElement>(".menu-item[data-action='export-page']");
+  if (!item) {
+    return;
+  }
+  const enabled = page_is_sutta_text();
+  item.classList.toggle("disabled", !enabled);
+  item.setAttribute("aria-disabled", String(!enabled));
+  item.setAttribute("title", enabled ? EXPORT_ENABLED_TITLE : EXPORT_DISABLED_TITLE);
+}
+
+/** The part of the export request the page holds, in the field names of
+ * `SuttaExportRequest` (backend/src/sutta_export.rs). The export window adds
+ * the formats, the content choice and the theme. */
+export interface ExportPagePayload {
+  opened_uid: string;
+  shown_uids: string[];
+  layout: string;
+  show_references: boolean;
+  romanize_thai_pali: boolean;
+  pali_font: SuttaFontGroup;
+  translation_font: SuttaFontGroup;
+  author_ink_colors: Record<string, string>;
+  author_bg_colors: Record<string, string>;
+}
+
+function export_font(group: SuttaFontGroup): SuttaFontGroup {
+  // The server reads the percentages as whole numbers.
+  return {
+    family_kind: group.family_kind,
+    size_percent: Math.round(group.size_percent),
+    line_height_percent: Math.round(group.line_height_percent),
+    bold: group.bold,
+    italic: group.italic,
+  };
+}
+
+/**
+ * The page's display state as it is on screen now, for the "Export page
+ * as..." action. The reader can change all of it without saving it, so it is
+ * read from the page, not from the saved defaults: the render parameters
+ * (layout, columns, Show references, Romanize) from `SUTTA_DISPLAY`, which
+ * content_reload.ts updates after each re-render, and the fonts and colours
+ * from this module's settings, which apply at once as CSS variables.
+ * Null on a page that shows no sutta-table text.
+ */
+export function export_page_payload(): ExportPagePayload | null {
+  const g = globalThis as any;
+  const sd = g.SUTTA_DISPLAY;
+  if (!sd) {
+    return null;
+  }
+  const opened: string = typeof g.SUTTA_UID === "string" ? g.SUTTA_UID : "";
+  return {
+    opened_uid: opened,
+    shown_uids: shown_uids(),
+    layout: typeof sd.layout === "string" && sd.layout ? sd.layout : settings.layout,
+    show_references: typeof sd.show_references === "boolean" ? sd.show_references : settings.show_references,
+    romanize_thai_pali: typeof sd.romanize_thai_pali === "boolean"
+      ? sd.romanize_thai_pali
+      : effective_romanize_thai_pali(),
+    pali_font: export_font(settings.pali_font),
+    translation_font: export_font(settings.translation_font),
+    author_ink_colors: { ...settings.author_ink_colors },
+    author_bg_colors: { ...settings.author_bg_colors },
+  };
+}
+
+/**
  * The Repeat Pāli column arrangement, mirroring the server's
  * `AppData::arrange_repeat_pali` (keep the two in sync): the first Pāli
  * column anchors, translations keep their order, and a second Pāli edition
