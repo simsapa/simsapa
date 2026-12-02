@@ -26,6 +26,7 @@ pub mod dir_list;
 pub mod app_data;
 pub mod sutta_display;
 pub mod sutta_export;
+pub mod sutta_export_text;
 pub mod stardict_parse;
 pub mod dictionary_manager_core;
 pub mod dictionary_catalog;

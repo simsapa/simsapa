@@ -921,7 +921,7 @@ impl<'n> Walker<'n> {
             if let Some(source) = marker_number(el)
                 && let Some(number) = self.notes.note(source)
             {
-                self.current.push(Inline::NoteRef(number));
+                self.note_ref(number);
             }
             return;
         }
@@ -934,7 +934,7 @@ impl<'n> Walker<'n> {
                 .unwrap_or_default();
             if !reading.is_empty() {
                 let number = self.notes.variant(vec![Inline::text(&reading)]);
-                self.current.push(Inline::NoteRef(number));
+                self.note_ref(number);
             }
             return;
         }
@@ -1087,6 +1087,13 @@ impl<'n> Walker<'n> {
             let italic = self.italic > 0;
             self.current.push(Inline::Text { text: " ".to_string(), bold, italic });
         }
+    }
+
+    /// A note marker sits against the word before it: the renderer puts
+    /// whitespace before a segment's variants.
+    fn note_ref(&mut self, number: u32) {
+        self.trim_end();
+        self.current.push(Inline::NoteRef(number));
     }
 
     /// A new line starts. Two markers with nothing between them are one.
@@ -1309,6 +1316,13 @@ mod tests {
         assert_eq!(notes.notes[1].inlines, vec![t("Variant: "), t("other | reading")]);
         assert_eq!(notes.notes[2].inlines, vec![t("A "), italic("note"), t(".")]);
         assert!(!b[0].inlines.iter().any(|i| matches!(i, Inline::Text { text, .. } if text.contains('⧫'))));
+    }
+
+    #[test]
+    fn a_marker_sits_against_the_word_before_it() {
+        let html = "<p>passasati. <span class='variant-wrap'><span class='variant hide'>(sato)</span></span> Next</p>";
+        let b = blocks(html);
+        assert_eq!(b[0].inlines, vec![t("passasati."), Inline::NoteRef(1), t(" Next")]);
     }
 
     #[test]

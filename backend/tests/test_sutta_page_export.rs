@@ -9,6 +9,8 @@ use simsapa_backend::get_app_data;
 use simsapa_backend::sutta_export::{
     build_sutta_export, AlignedLayout, ExportBody, Inline, NoteKind, SuttaExportDocument, SuttaExportRequest,
 };
+use simsapa_backend::sutta_export_text::sutta_export_text;
+use simsapa_backend::text_export::TextFormat;
 
 mod helpers;
 use helpers as h;
@@ -237,4 +239,75 @@ fn colours_are_left_out_for_the_dark_theme() {
 fn the_licence_line_is_left_out_when_the_record_has_none() {
     let doc = build(&request("mn10/en/sujato", &["mn10/en/sujato"], "solo", false));
     assert_eq!(doc.texts[0].licence_line, None);
+}
+
+/// Each footnote marker has one definition, and the definitions are the
+/// notes, comments and variants of the exported texts.
+fn assert_text_formats_resolve(doc: &SuttaExportDocument) {
+    use std::collections::HashMap;
+    let note_count: usize = doc.texts.iter().map(|t| t.notes.len()).sum();
+    for (format, pattern, definition) in [
+        (TextFormat::Markdown, r"\[\^([^\]]+)\]", "]:"),
+        (TextFormat::OrgMode, r"\[fn:([^\]]+)\]", "] "),
+    ] {
+        let out = sutta_export_text(doc, format);
+        let re = regex::Regex::new(pattern).unwrap();
+        let mut seen: HashMap<String, (usize, usize)> = HashMap::new();
+        for m in re.captures_iter(&out) {
+            let whole = m.get(0).unwrap();
+            let at_line_start = whole.start() == 0 || out.as_bytes()[whole.start() - 1] == b'\n';
+            let is_definition = at_line_start && out[whole.end() - 1..].starts_with(definition);
+            let entry = seen.entry(m[1].to_string()).or_default();
+            if is_definition { entry.1 += 1 } else { entry.0 += 1 }
+        }
+        assert_eq!(seen.len(), note_count, "{:?} labels of {}", format, doc.file_stem);
+        for (label, (markers, definitions)) in &seen {
+            assert_eq!((*markers, *definitions), (1, 1), "{:?} {} in {}", format, label, doc.file_stem);
+        }
+    }
+
+    let out = sutta_export_text(doc, TextFormat::Html);
+    assert_eq!(out.matches("<li id=\"fn-").count(), note_count);
+    let re = regex::Regex::new(r##"href="#fn-([^"]+)""##).unwrap();
+    let mut refs = 0;
+    for m in re.captures_iter(&out) {
+        refs += 1;
+        assert_eq!(out.matches(&format!("id=\"fn-{}\"", &m[1])).count(), 1, "{} in {}", &m[1], doc.file_stem);
+        assert_eq!(out.matches(&format!("id=\"fr-{}\"", &m[1])).count(), 1, "{} in {}", &m[1], doc.file_stem);
+    }
+    assert_eq!(refs, note_count);
+    assert!(!out.contains("://"), "the HTML file opens offline");
+}
+
+#[test]
+#[serial]
+fn every_writer_resolves_every_note_in_every_layout() {
+    let pages = [
+        request("mn10/pli/ms", &["mn10/pli/ms"], "solo", false),
+        request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "linebyline", true),
+        request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "sidebyside", true),
+        request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/nyanamoli-thera"], "sidebyside", true),
+    ];
+    for req in &pages {
+        let doc = build(req);
+        assert!(doc.texts.iter().any(|t| !t.notes.is_empty()), "{} has notes", doc.file_stem);
+        assert_text_formats_resolve(&doc);
+    }
+}
+
+#[test]
+#[serial]
+fn lines_markdown_alternates_pali_and_english() {
+    let mut req = request("mn10/pli/ms", &["mn10/pli/ms", "mn10/en/sujato"], "linebyline", true);
+    req.show_references = true;
+    let doc = build(&req);
+    let md = sutta_export_text(&doc, TextFormat::Markdown);
+    let group = md
+        .split("\n\n")
+        .find(|g| g.starts_with("`1.1` "))
+        .unwrap_or_else(|| panic!("no group for segment 1.1:\n{}", &md[..2000.min(md.len())]));
+    let lines: Vec<&str> = group.lines().collect();
+    assert_eq!(lines.len(), 2, "the Pāli line and the English line: {:?}", lines);
+    assert!(lines[0].ends_with('\\'), "a hard break after the Pāli: {:?}", lines);
+    assert!(lines[1].starts_with('*'), "the English in italics: {:?}", lines);
 }

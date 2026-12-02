@@ -40,7 +40,7 @@ impl TextFormat {
 
 /// Collapse runs of 3+ newlines into 2 and trim surrounding whitespace,
 /// mirroring the QML `.trim().replace(/\n\n\n+/g, "\n\n")`.
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     lazy_static! {
         static ref RE_BLANK_LINES: Regex = Regex::new(r"\n{3,}").unwrap();
     }
@@ -72,7 +72,7 @@ fn summary_html_to_orgmode(text: &str) -> String {
 // --- Shared pieces ---------------------------------------------------------
 
 /// Escape text for HTML element content.
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
